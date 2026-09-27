@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 _TEST_DIR = Path(tempfile.mkdtemp(prefix="onsite-tests-"))
 os.environ["ONSITE_STORE_DB"] = str(_TEST_DIR / "onsite.db")
 
-from studio import content, engines, plan_items, planner, server  # noqa: E402
+from studio import content, engines, plan_items, planner, server, store  # noqa: E402
 from studio.runners import py_runner, sql_runner  # noqa: E402
 from studio.runners.common import compare  # noqa: E402
 from studio.validate_content import check_exercise  # noqa: E402
@@ -154,6 +154,12 @@ class SparkStub:
     def request(self, *_args, **_kwargs) -> dict:
         return {"ok": False, "passed": False, "error": "stub", "reason": "stub"}
 
+
+
+@pytest.fixture
+def scratch() -> Path:
+    """Pasta nova dentro da pasta temporaria dos testes (o tmp_path do pytest nao e gravavel em toda maquina)."""
+    return Path(tempfile.mkdtemp(dir=_TEST_DIR))
 
 @pytest.fixture
 def api_client(monkeypatch: pytest.MonkeyPatch):
@@ -398,3 +404,48 @@ def test_yaml_list_item_with_colon_is_rejected() -> None:
     guide = yaml.safe_load("takeaways:\n  - Planeje backfill: lotes e custo\n")
     assert content._text_list_errors(guide["takeaways"], "takeaways")
     assert content._text_list_errors(["texto normal"], "takeaways") == []
+
+
+def test_store_migrates_legacy_db_and_backs_up(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sqlite3
+
+    legacy = scratch / "legacy.db"
+    with sqlite3.connect(legacy) as con:  # banco da versao antiga: tabelas sem user_version
+        con.executescript(store.SCHEMA)
+        con.execute("INSERT INTO attempts (exercise_id, track, passed, ms, reason, ts) "
+                    "VALUES ('sql.x', 'sql', 1, 5, '', '2026-01-01T10:00:00')")
+    monkeypatch.setattr(store, "STORE_DB", legacy)
+
+    assert store.schema_version() == store.SCHEMA_VERSION
+    assert store.status()["sql.x"]["passed"] is True
+    created = store.backup(keep=2)
+    assert created and created.exists()
+    assert store.backup(keep=2) is None  # uma copia por dia
+
+
+def test_store_export_import_roundtrip(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "STORE_DB", scratch / "progress.db")
+    store.record_attempt("sql.a", "sql", False, 10, "diferenca")
+    store.record_attempt("sql.a", "sql", True, 12)
+    store.save_draft("sql.a", "SELECT 1")
+    dump = store.export_data()
+    assert dump["app"] == "delta" and len(dump["tables"]["attempts"]) == 2
+
+    store.record_attempt("sql.b", "sql", True, 1)
+    counts = store.import_data(dump)
+    assert counts["attempts"] == 2
+    assert set(store.status()) == {"sql.a"}
+    assert store.get_draft("sql.a") == "SELECT 1"
+    assert list(store.backup_dir().glob("antes-da-importacao-*.db"))
+    with pytest.raises(ValueError):
+        store.import_data({"tables": {}})
+
+
+def test_api_storage_and_export(api_client: TestClient) -> None:
+    info = api_client.get("/api/storage").json()
+    assert info["schema_version"] == store.SCHEMA_VERSION
+    response = api_client.get("/api/export")
+    assert response.status_code == 200
+    assert "attachment" in response.headers["content-disposition"]
+    assert "attempts" in response.json()["tables"]
+    assert api_client.post("/api/import", json={"app": "outro"}).status_code == 400

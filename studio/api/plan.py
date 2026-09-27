@@ -48,6 +48,7 @@ def sparklab():
 @router.get("/today")
 def today(lang: str = "en"):
     """Plano do dia com o estado de cada item, calculado pela estrategia do tipo (:mod:`studio.plan_items`)."""
+    store.backup()  # servidor aberto por dias seguidos tambem ganha a copia diaria
     cat, st = catalog(), store.status()
     lab = sparklab_state()
     plan = planner.today_plan(cat, st, lab["next"])

@@ -1,6 +1,11 @@
 """Estado do aluno em SQLite (``data/studio/onsite.db``): tentativas, rascunhos, respostas, plano do dia.
 
 Cada funcao abre e fecha a propria conexao (o banco e pequeno e local); escritas sao serializadas por um lock.
+
+O schema e versionado com ``PRAGMA user_version``: cada item de :data:`MIGRATIONS` leva o banco para a versao
+seguinte e roda uma unica vez. Mudancas de schema entram como uma migracao nova no fim da lista, nunca editando as
+antigas, para o progresso de quem ja usa o app nunca quebrar. :func:`backup` guarda uma copia por dia e
+:func:`export_data`/:func:`import_data` levam o progresso para outra maquina.
 """
 from __future__ import annotations
 
@@ -9,6 +14,7 @@ import sqlite3
 import threading
 from contextlib import closing
 from datetime import date, datetime, timedelta
+from pathlib import Path
 
 from studio.paths import STORE_DB
 
@@ -31,7 +37,20 @@ CREATE TABLE IF NOT EXISTS guide_reads (guide_id TEXT PRIMARY KEY, first_ts TEXT
 CREATE TABLE IF NOT EXISTS mock_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, mock_id TEXT, started_at TEXT,
     finished_at TEXT, result TEXT);
 """
-_lock = threading.Lock()
+#: Migracoes em ordem; a de indice ``i`` leva o banco da versao ``i`` para ``i + 1``.
+MIGRATIONS: list[str] = [
+    SCHEMA,
+    """
+    CREATE INDEX IF NOT EXISTS attempts_ts ON attempts (ts);
+    CREATE TABLE IF NOT EXISTS writeup_reviews (id INTEGER PRIMARY KEY AUTOINCREMENT, exercise_id TEXT NOT NULL,
+        content_hash TEXT, model TEXT, review TEXT, ts TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS writeup_reviews_ex ON writeup_reviews (exercise_id);
+    """,
+]
+SCHEMA_VERSION = len(MIGRATIONS)
+BACKUP_KEEP = 14
+_lock = threading.RLock()
+_migrated: set[str] = set()
 
 
 def now() -> str:
@@ -50,16 +69,47 @@ def today() -> str:
     return date.today().isoformat()
 
 
+def migrate(c: sqlite3.Connection) -> int:
+    """Aplica as migracoes pendentes.
+
+    :param c: conexao aberta.
+    :returns: versao do schema depois de migrar.
+    :raises RuntimeError: se o banco e de uma versao mais nova do que este codigo conhece.
+    """
+    version = c.execute("PRAGMA user_version").fetchone()[0]
+    if version > SCHEMA_VERSION:
+        raise RuntimeError(f"onsite.db esta na versao {version}, mas este codigo so conhece ate {SCHEMA_VERSION}. "
+                           "Atualize o app.")
+    for target, script in enumerate(MIGRATIONS[version:], start=version + 1):
+        c.executescript(script)
+        c.execute(f"PRAGMA user_version = {target}")
+        c.commit()
+    return max(version, SCHEMA_VERSION)
+
+
 def _conn() -> sqlite3.Connection:
-    """Abre o SQLite (criando arquivo e tabelas se preciso).
+    """Abre o SQLite (criando o arquivo e migrando o schema na primeira conexao do processo).
 
     :returns: conexao com ``row_factory`` de dicionario.
     """
     STORE_DB.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(STORE_DB, timeout=10)
     c.row_factory = sqlite3.Row
-    c.executescript(SCHEMA)
+    key = str(STORE_DB)
+    if key not in _migrated:
+        with _lock:
+            if key not in _migrated:
+                migrate(c)
+                _migrated.add(key)
     return c
+
+
+def schema_version() -> int:
+    """Versao atual do schema do banco.
+
+    :returns: ``PRAGMA user_version``.
+    """
+    return _read("PRAGMA user_version")[0][0]
 
 
 def _write(sql: str, params: tuple = ()) -> int:
@@ -82,6 +132,86 @@ def _read(sql: str, params: tuple = ()) -> list[sqlite3.Row]:
     """
     with closing(_conn()) as c:
         return c.execute(sql, params).fetchall()
+
+
+# ------------------------------------------------------------------ backup, exportacao e importacao
+def backup_dir() -> Path:
+    """Pasta dos backups diarios (ao lado do banco).
+
+    :returns: caminho da pasta.
+    """
+    return STORE_DB.parent / "backups"
+
+
+def _copy_to(target: Path) -> None:
+    """Copia o banco inteiro para ``target`` com a API de backup do SQLite (segura com o app em uso)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with closing(_conn()) as src, closing(sqlite3.connect(target)) as dst:
+        src.backup(dst)
+
+
+def backup(keep: int = BACKUP_KEEP) -> Path | None:
+    """Copia o banco para ``backups/onsite-AAAA-MM-DD.db`` (uma vez por dia) e apaga as copias alem de ``keep``.
+
+    :param keep: quantas copias diarias manter.
+    :returns: caminho da copia criada, ou ``None`` se a de hoje ja existia ou ainda nao ha banco.
+    """
+    if not STORE_DB.exists():
+        return None
+    target = backup_dir() / f"onsite-{today()}.db"
+    created = None
+    if not target.exists():
+        _copy_to(target)
+        created = target
+    for old in sorted(backup_dir().glob("onsite-*.db"), reverse=True)[keep:]:
+        old.unlink(missing_ok=True)
+    return created
+
+
+def _tables(c: sqlite3.Connection) -> list[str]:
+    """Tabelas de dados do banco (sem as internas do SQLite)."""
+    return [r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table' "
+                                    "AND name NOT LIKE 'sqlite_%' ORDER BY name")]
+
+
+def export_data() -> dict:
+    """Todo o progresso em JSON, para guardar ou levar para outra maquina.
+
+    :returns: ``app``, ``schema_version``, ``exported_at`` e ``tables`` (linhas de cada tabela).
+    """
+    with closing(_conn()) as c:
+        tables = {t: [dict(r) for r in c.execute(f"SELECT * FROM {t}")] for t in _tables(c)}
+    return {"app": "delta", "schema_version": schema_version(), "exported_at": now(), "tables": tables}
+
+
+def import_data(data: dict) -> dict[str, int]:
+    """Substitui o progresso pelo de uma exportacao, guardando antes uma copia do banco atual em ``backups/``.
+
+    So entram tabelas e colunas que existem no banco atual; tudo roda numa transacao.
+
+    :param data: conteudo gerado por :func:`export_data`.
+    :returns: linhas importadas por tabela.
+    :raises ValueError: se o arquivo nao e uma exportacao do delta ou vem de um schema mais novo.
+    """
+    if not isinstance(data, dict) or data.get("app") != "delta" or not isinstance(data.get("tables"), dict):
+        raise ValueError("o arquivo nao e uma exportacao do delta")
+    if int(data.get("schema_version") or 0) > SCHEMA_VERSION:
+        raise ValueError("exportacao feita por uma versao mais nova do app")
+    _copy_to(backup_dir() / f"antes-da-importacao-{now().replace(':', '')}.db")
+    counts: dict[str, int] = {}
+    with _lock, closing(_conn()) as c, c:
+        known = {t: [r[1] for r in c.execute(f"PRAGMA table_info({t})")] for t in _tables(c)}
+        for table, rows in data["tables"].items():
+            if table not in known or not isinstance(rows, list):
+                continue
+            c.execute(f"DELETE FROM {table}")
+            for row in rows:
+                cols = [k for k in row if k in known[table]]
+                if cols:
+                    c.execute(f"INSERT INTO {table} ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})",
+                              [row[k] for k in cols])
+            counts[table] = len(rows)
+    return counts
 
 
 # ------------------------------------------------------------------ tentativas / status

@@ -31,11 +31,13 @@ def _warm_engines() -> None:
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Gera os dados mockados, carrega o conteudo e liga os motores; desliga os motores ao sair.
+    """Gera os dados mockados, faz o backup diario do progresso, carrega o conteudo e liga os motores; desliga os
+    motores ao sair.
 
     Motores ``heavy`` (Spark) so ligam sozinhos com a configuracao ``auto_spark`` ativa.
     """
     datagen.build()
+    store.backup()
     STATE["catalog"] = content.load()
     STATE["schema"] = sql_runner.schema()
     auto_heavy = store.get_setting("auto_spark", "1") == "1"

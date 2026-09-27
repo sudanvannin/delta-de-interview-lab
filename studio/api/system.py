@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 
 from fastapi import APIRouter, Body, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 
 from studio import content, engines, planner, store
 from studio.api.deps import STATE, catalog, index_entry, port_open, render, schema
@@ -75,6 +75,32 @@ def settings(body: dict = Body(...)):
     if "auto_spark" in body:
         store.set_setting("auto_spark", "1" if body["auto_spark"] else "0")
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ progresso do aluno (backup, exportacao)
+@router.get("/api/storage")
+def storage():
+    """Onde o progresso fica, versao do schema e backups diarios existentes."""
+    backups = sorted(p.name for p in store.backup_dir().glob("onsite-*.db")) if store.backup_dir().exists() else []
+    return {"path": str(store.STORE_DB), "schema_version": store.schema_version(), "backups": backups,
+            "backup_dir": str(store.backup_dir())}
+
+
+@router.get("/api/export")
+def export_progress():
+    """Baixa todo o progresso em JSON (``delta-progresso-AAAA-MM-DD.json``)."""
+    return JSONResponse(store.export_data(), headers={
+        "Content-Disposition": f'attachment; filename="delta-progresso-{store.today()}.json"'})
+
+
+@router.post("/api/import")
+def import_progress(body: dict = Body(...)):
+    """Substitui o progresso pelo de uma exportacao (o banco atual vai antes para ``backups/``)."""
+    try:
+        counts = store.import_data(body)
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
+    return {"ok": True, "tables": counts}
 
 
 # ------------------------------------------------------------------ dados mockados
