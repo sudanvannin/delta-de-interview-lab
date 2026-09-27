@@ -625,6 +625,15 @@
     }).join('')}</div></section>`;
   }
 
+  /* Assuntos (tags) com menor taxa de acerto, com exercicios e guia para atacar cada um. */
+  function weakTopicsHtml(topics) {
+    if (!topics.length) return '<div class="empty">Ainda sem dados: aparecem aqui os assuntos em que você mais erra (a partir de 2 tentativas).</div>';
+    return `<div style="display:grid;gap:10px">${topics.map((t) => `<div class="row" style="justify-content:space-between;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border)">
+      <div><b>${A.esc(t.tag)}</b><div class="dim" style="font-size:12px">${t.solved}/${t.attempted} resolvidos · ${t.attempts} tentativas${t.guide ? ` · <a href="#/guide/${encodeURIComponent(t.guide.id)}">${A.esc(t.guide.title)}</a>` : ''}</div>
+      <div class="row" style="margin-top:6px">${t.exercises.map((id) => `<a class="chip" href="#/ex/${encodeURIComponent(id)}">${A.esc(A.exIndex(id)?.title || id)}</a>`).join('')}</div></div>
+      <b class="tnum" style="color:${t.accuracy < 0.5 ? 'var(--bad)' : 'var(--medium)'}">${Math.round(t.accuracy * 100)}%</b></div>`).join('')}</div>`;
+  }
+
   function recentAttemptsHtml(recent) {
     if (!recent?.length) return '<div class="empty">Ainda não há tentativas registradas.</div>';
     return `<div class="recent-list">${recent.map((attempt) => `<div class="recent-item"><span class="state ${attempt.passed ? 'done' : 'tried'}" title="${attempt.passed ? 'Aprovado' : 'Não aprovado'}"></span><div class="recent-title"><a href="#/ex/${encodeURIComponent(attempt.exercise_id)}">${A.esc(attempt.title || attempt.exercise_id)}</a><div class="dim" style="font-size:12px">${A.esc(attempt.track || '')}${attempt.reason ? ` · ${A.esc(attempt.reason)}` : ''}</div></div><div class="recent-meta"><span class="${attempt.passed ? 'recent-pass' : 'recent-fail'}">${attempt.passed ? 'passou' : 'falhou'}</span><span>${A.esc(A.ago(attempt.ts))}</span><span>${A.esc(A.fmtMs(attempt.ms))}</span></div></div>`).join('')}</div>`;
@@ -658,6 +667,7 @@
           <div class="progress-track-grid">${tracks.map(progressTrackHtml).join('')}</div>
           <div class="grid-2"><section class="panel"><div class="panel-head"><h2>Quiz por deck</h2><span class="dim tnum">${quiz.correct}/${quiz.answered}</span></div>${deckRows}</section><section class="panel"><div class="panel-head"><h2>Trilhas extras</h2></div><div class="row" style="justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)"><span><a href="#/sparklab">Spark Lab</a></span><b class="tnum">${spark.done}/${spark.total}</b></div><div class="row" style="justify-content:space-between;padding:10px 0"><span><a href="#/datacamp">DataCamp</a></span><b class="tnum">${datacamp.done} feitos · ${datacamp.doing} fazendo · ${datacamp.total} no total</b></div>${progressBar(spark.done, spark.total, 'cyan')}</section></div>
           <div class="grid-2"><section class="panel"><div class="panel-head"><h2>Tentativas recentes</h2><span class="dim">${(data.recent || []).length}</span></div>${recentAttemptsHtml(data.recent || [])}</section><section class="panel"><div class="panel-head"><h2>Últimos simulados</h2><a class="btn ghost sm" href="#/mocks">Abrir simulados</a></div>${mockTable}</section></div>
+          <section class="panel"><div class="panel-head"><h2>Pontos fracos</h2><span class="dim">${Number(data.reviews_due || 0)} revisão(ões) pendente(s)</span></div>${weakTopicsHtml(data.weak_topics || [])}</section>
           <section class="panel" id="storage-panel"><div class="panel-head"><h2>Seus dados</h2><span class="dim" id="storage-version"></span></div><div id="storage-body" class="dim">Carregando...</div></section>`);
         wireStorage();
       } catch (error) {

@@ -28,6 +28,7 @@ class DayActivity:
     :ivar mocks_finished: simulados encerrados no dia.
     :ivar guides_read: guias lidos no dia.
     :ivar datacamp: estado dos cursos do DataCamp.
+    :ivar passed_today: exercicios aprovados no dia (revisoes contam so se refeitas hoje).
     """
 
     day: str
@@ -38,6 +39,7 @@ class DayActivity:
     mocks_finished: set[str]
     guides_read: set[str]
     datacamp: dict[str, str]
+    passed_today: set[str]
 
     @classmethod
     def collect(cls, day: str, status: dict, lab_active_days: list[str]) -> "DayActivity":
@@ -57,6 +59,7 @@ class DayActivity:
             mocks_finished={m["mock_id"] for m in store.mock_runs() if (m.get("finished_at") or "")[:10] == day},
             guides_read={gid for gid, r in store.guide_reads().items() if (r.get("last_ts") or "")[:10] == day},
             datacamp=store.datacamp_status(),
+            passed_today=store.passed_on(day),
         )
 
 
@@ -110,6 +113,31 @@ class ExerciseItem(PlanItemKind):
         ex = cat.exercises.get(item["ref"])
         if ex:
             item["companies"] = ex.get("companies", [])
+            item["title"] = cat.tr(ex, "title", lang)
+
+
+class ReviewItem(PlanItemKind):
+    """Revisao espacada (:mod:`studio.spaced`): refazer do zero um exercicio ja resolvido; cumprida se aprovado hoje."""
+
+    kind = "review"
+
+    @staticmethod
+    def make(ex: dict, due) -> dict:
+        """Item de revisao.
+
+        :param ex: exercicio do catalogo.
+        :param due: :class:`studio.spaced.Due` com estagio, ultima aprovacao e recaida.
+        :returns: item do plano.
+        """
+        return {"key": f"rev:{ex['id']}", "kind": "review", "ref": ex["id"], "track": ex["track"],
+                "title": ex["title"], "level": ex["level"], "minutes": ex.get("minutes", 15), **due.to_item()}
+
+    def is_done(self, item: dict, act: DayActivity) -> bool:
+        return item["ref"] in act.passed_today
+
+    def decorate(self, item: dict, act: DayActivity, cat, lang: str | None) -> None:
+        ex = cat.exercises.get(item["ref"])
+        if ex:
             item["title"] = cat.tr(ex, "title", lang)
 
 
@@ -242,8 +270,8 @@ class UnknownItem(PlanItemKind):
         return False
 
 
-KINDS: dict[str, PlanItemKind] = {k.kind: k for k in (ExerciseItem(), QuizItem(), GuideItem(), MockItem(),
-                                                      SparkLabItem(), DataCampItem())}
+KINDS: dict[str, PlanItemKind] = {k.kind: k for k in (ExerciseItem(), ReviewItem(), QuizItem(), GuideItem(),
+                                                      MockItem(), SparkLabItem(), DataCampItem())}
 _UNKNOWN = UnknownItem()
 
 

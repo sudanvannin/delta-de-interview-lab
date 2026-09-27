@@ -254,6 +254,35 @@ def status() -> dict[str, dict]:
     return out
 
 
+def pass_history() -> dict[str, dict]:
+    """Historico de cada exercicio tentado, base da revisao espacada e dos pontos fracos.
+
+    :returns: por exercicio: ``attempts``, ``passes``, ``pass_days`` (dias distintos com aprovacao, em ordem),
+        ``last_ts`` e ``last_passed`` (resultado da ultima tentativa).
+    """
+    out: dict[str, dict] = {}
+    for r in _read("SELECT exercise_id, passed, ts FROM attempts ORDER BY ts, id"):
+        h = out.setdefault(r["exercise_id"], {"attempts": 0, "passes": 0, "pass_days": [], "last_ts": None,
+                                               "last_passed": None})
+        h["attempts"] += 1
+        if r["passed"]:
+            h["passes"] += 1
+            if not h["pass_days"] or h["pass_days"][-1] != r["ts"][:10]:
+                h["pass_days"].append(r["ts"][:10])
+        h["last_ts"], h["last_passed"] = r["ts"], bool(r["passed"])
+    return out
+
+
+def passed_on(day: str) -> set[str]:
+    """Exercicios aprovados num dia.
+
+    :param day: data ISO.
+    :returns: ids dos exercicios.
+    """
+    return {r["exercise_id"] for r in _read(
+        "SELECT DISTINCT exercise_id FROM attempts WHERE passed = 1 AND substr(ts, 1, 10) = ?", (day,))}
+
+
 def recent_attempts(limit: int = 30) -> list[dict]:
     """Ultimas tentativas, da mais recente para a mais antiga.
 

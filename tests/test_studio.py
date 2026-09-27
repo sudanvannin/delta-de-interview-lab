@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 _TEST_DIR = Path(tempfile.mkdtemp(prefix="onsite-tests-"))
 os.environ["ONSITE_STORE_DB"] = str(_TEST_DIR / "onsite.db")
 
-from studio import content, engines, plan_items, planner, server, store  # noqa: E402
+from studio import content, engines, insights, plan_items, planner, server, spaced, store  # noqa: E402
 from studio.runners import py_runner, sql_runner  # noqa: E402
 from studio.runners.common import compare  # noqa: E402
 from studio.validate_content import check_exercise  # noqa: E402
@@ -449,3 +449,70 @@ def test_api_storage_and_export(api_client: TestClient) -> None:
     assert "attachment" in response.headers["content-disposition"]
     assert "attempts" in response.json()["tables"]
     assert api_client.post("/api/import", json={"app": "outro"}).status_code == 400
+
+
+
+def _history(pass_days: list[str], last_passed: bool = True, attempts: int = 1, passes: int = 1) -> dict:
+    return {"pass_days": pass_days, "last_passed": last_passed, "attempts": attempts, "passes": passes,
+            "last_ts": None}
+
+
+def test_spaced_repetition_schedule() -> None:
+    today = date(2026, 10, 10)
+    history = {
+        "a": _history(["2026-10-07"]),                          # 1 aprovacao, +3 dias: vence hoje
+        "b": _history(["2026-10-09"]),                          # +3 dias: ainda nao
+        "c": _history(["2026-09-01", "2026-09-05"]),            # 2 aprovacoes, +7 dias: atrasado
+        "d": _history(["2026-10-08"], last_passed=False),       # recaida: volta no dia seguinte, com prioridade
+        "e": _history(["2026-10-10"]),                          # aprovado hoje: nada a revisar
+        "f": _history([], last_passed=False, passes=0),         # nunca aprovado: nao e revisao
+    }
+    due = spaced.schedule(history, today)
+    assert [d.exercise_id for d in due] == ["d", "c", "a"]
+    assert due[0].relapse and due[1].stage == 2
+    assert [d.exercise_id for d in spaced.schedule(history, today, eligible={"a"})] == ["a"]
+    assert spaced.interval(1) == 3 and spaced.interval(9) == spaced.INTERVALS[-1]
+
+
+def test_plan_starts_with_due_reviews() -> None:
+    sql_ids = [e["id"] for e in CATALOG.by_track("sql")][:3]
+    text_id = next(eid for eid, ex in CATALOG.exercises.items() if ex["engine"] == "text")
+    history = {eid: _history(["2020-01-01"]) for eid in [*sql_ids, text_id]}
+    items = planner.build(CATALOG, date.today(), {}, None, history)
+    reviews = [it for it in items if it["kind"] == "review"]
+    assert len(reviews) == planner.REVIEWS_PER_DAY
+    assert items[: len(reviews)] == reviews
+    assert all(it["ref"] in sql_ids for it in reviews)  # texto nao entra em revisao de codigo
+
+    act = plan_items.DayActivity(day="x", status={}, checks=set(), quiz_answers={}, lab_active=False,
+                                 mocks_finished=set(), guides_read=set(), datacamp={},
+                                 passed_today={reviews[0]["ref"]})
+    plan_items.enrich(reviews, act, CATALOG, "en")
+    assert [it["done"] for it in reviews] == [True, False]
+
+
+def test_weak_topics_rank_by_accuracy() -> None:
+    from types import SimpleNamespace
+
+    cat = SimpleNamespace(
+        exercises={"w": {"tags": ["Window functions"]}, "j": {"tags": ["joins", "window functions"]},
+                   "g": {"tags": ["group by"]}},
+        guides={"sql.wf": {"id": "sql.wf", "title": "Janelas", "tags": ["window functions"]}},
+    )
+    history = {"w": _history([], last_passed=False, attempts=3, passes=0),
+               "j": _history(["2026-01-01"], attempts=2, passes=1),
+               "g": _history(["2026-01-01"], attempts=2, passes=2)}  # 100%: nao e ponto fraco
+    topics = insights.weak_topics(cat, history)
+    assert [t["tag"] for t in topics] == ["window functions", "joins"]
+    assert topics[0]["accuracy"] == 0.2 and topics[0]["exercises"] == ["w", "j"]
+    assert topics[0]["guide"] == {"id": "sql.wf", "title": "Janelas"}
+
+    real_tag = next(t.lower() for g in CATALOG.guides.values() for t in g["tags"])
+    pick = planner.pick_guide(CATALOG, {"study": []}, {}, [], [], [real_tag])
+    assert pick["reason"] == f"Ponto fraco: {real_tag}"
+
+
+def test_api_progress_has_weak_topics_and_reviews(api_client: TestClient) -> None:
+    data = api_client.get("/api/progress").json()
+    assert isinstance(data["weak_topics"], list)
+    assert isinstance(data["reviews_due"], int)

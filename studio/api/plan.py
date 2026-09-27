@@ -7,7 +7,7 @@ import yaml
 from fastapi import APIRouter, Body
 
 from sparklab import progress as lab_progress
-from studio import content, plan_items, planner, store
+from studio import content, engines, insights, plan_items, planner, spaced, store
 from studio.api.deps import JUPYTER, catalog, port_open, tr
 from studio.paths import ROOT
 
@@ -111,6 +111,8 @@ def progress_view(lang: str = "en"):
     cat, st = catalog(), store.status()
     lab = sparklab_state()
     act = store.activity(extra_days=lab["active_days"])
+    history = store.pass_history()
+    runnable = {eid for eid, ex in cat.exercises.items() if engines.get(ex["engine"]).executes_code}
     titles = {e["id"]: tr(e, "title", lang) for e in cat.exercises.values()}
     dc = store.datacamp_status()
     return {
@@ -126,4 +128,6 @@ def progress_view(lang: str = "en"):
                      "doing": sum(1 for v in dc.values() if v == "doing"),
                      "total": sum(len(a["courses"]) for a in cat.datacamp)},
         "mocks": store.mock_runs()[:10],
+        "weak_topics": insights.weak_topics(cat, history),
+        "reviews_due": len(spaced.schedule(history, date.today(), runnable)),
     }

@@ -444,6 +444,11 @@ const PLAN_KINDS = {
     meta: (it) => `${levelChip(it.level)}${companyChips(it.companies, 2)}${it.review ? '<span class="chip">revisão</span>' : ''}`,
     open: (it) => { location.hash = `#/ex/${encodeURIComponent(it.ref)}`; },
   },
+  review: {
+    label: () => 'Revisão',
+    meta: (it) => `${levelChip(it.level)}<span>${it.relapse ? 'Você errou depois de ter acertado: refaça hoje' : `Refazer do zero · ${it.stage}ª revisão · acertou em ${esc(new Date(`${it.last_pass}T12:00:00`).toLocaleDateString('pt-BR'))}`}</span>`,
+    open: (it) => { location.hash = `#/review/${encodeURIComponent(it.ref)}`; },
+  },
   quiz: {
     label: () => 'Teoria',
     meta: (it) => `<span class="tnum">${Math.min(it.progress || 0, it.size)}/${it.size} respondidas</span>`,
@@ -766,12 +771,14 @@ async function runEngine({ engine, code, id, cons, buttons }) {
   }
 }
 
-async function viewExercise(rawId) {
+/** Tela do exercicio. Com ``review``, e uma revisao espacada: o editor comeca do codigo inicial (o rascunho antigo
+ * fica guardado ate voce digitar) para refazer sem olhar. */
+async function viewExercise(rawId, { review = false } = {}) {
   const id = decodeURIComponent(rawId);
   const ex = await api.get(`/api/exercise/${encodeURIComponent(id)}`);
   if (!S.boot) await refreshBoot();
   const tr = trackOf(ex.track);
-  crumbs([{ label: tr?.title || ex.track, href: `#/track/${ex.track}` }, ex.title]);
+  crumbs([{ label: tr?.title || ex.track, href: `#/track/${ex.track}` }, review ? `Revisão · ${ex.title}` : ex.title]);
   markNav();
   if (!engineOf(ex.engine).executes) return viewTextExercise(ex);
   V.classList.add('full');
@@ -823,7 +830,7 @@ async function viewExercise(rawId) {
       cons.set('check', `<pre class="out err">${esc(e.message)}</pre>`, true);
     } finally { btnRun.disabled = btnCheck.disabled = false; }
   };
-  S.editor = await createEditor($('#editor'), { value: ex.draft ?? ex.starter, engine: ex.engine, onChange: saveDraft, onRun: run, onCheck: check });
+  S.editor = await createEditor($('#editor'), { value: review ? ex.starter : (ex.draft ?? ex.starter), engine: ex.engine, onChange: saveDraft, onRun: run, onCheck: check });
   if (!S.editor) return;
   onCleanup(() => { S.editor?.dispose(); S.editor = null; });
   btnRun.onclick = run;
@@ -835,6 +842,10 @@ async function viewExercise(rawId) {
   onCleanup(() => window.removeEventListener('keydown', keys));
   const eng = engineOf(ex.engine);
   if (eng.heavy && !eng.ready()) cons.status(`${eng.label} ligando...`);
+  if (review) {
+    cons.status('Revisão: refaça sem olhar a solução');
+    toast('<b>Revisão espaçada.</b> O editor começou do zero; tente resolver sem abrir a solução.');
+  }
   S.editor.focus();
 }
 
@@ -979,7 +990,8 @@ function renderLang() {
 const ROUTES = [
   [/^#\/today$/, viewToday],
   [/^#\/track\/([\w-]+)$/, viewTrack],
-  [/^#\/ex\/(.+)$/, viewExercise],
+  [/^#\/ex\/(.+)$/, (id) => viewExercise(id)],
+  [/^#\/review\/(.+)$/, (id) => viewExercise(id, { review: true })],
   [/^#\/playground$/, viewPlayground],
 ];
 function registerView(re, fn) { ROUTES.push([re, fn]); }
@@ -991,7 +1003,7 @@ async function route() {
   V.classList.remove('full');
   V.scrollTop = 0;
   const hash = location.hash || '#/today';
-  document.body.classList.toggle('focus-mode', /^#\/ex\//.test(hash) || hash === '#/playground');
+  document.body.classList.toggle('focus-mode', /^#\/(ex|review)\//.test(hash) || hash === '#/playground');
   markNav();
   renderMockBar();
   for (const [re, fn] of ROUTES) {

@@ -12,11 +12,11 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 
-from studio import store
-from studio.plan_items import DataCampItem, ExerciseItem, GuideItem, MockItem, QuizItem, SparkLabItem
+from studio import engines, insights, spaced, store
+from studio.plan_items import DataCampItem, ExerciseItem, GuideItem, MockItem, QuizItem, ReviewItem, SparkLabItem
 
 PHASES = [
     {"week": 1, "title": "SQL + Modelagem", "focus": "Janela, CTEs, coortes e grao das tabelas. Base de tudo.",
@@ -41,6 +41,8 @@ MAINTENANCE = {"week": 5, "title": "Manutencao", "focus": "Mistura diaria para n
 DAILY_TRACKS = ["sql", "sql", "python"]
 #: Semana em que o Spark Lab entra no plano.
 SPARKLAB_WEEK = 2
+#: Maximo de revisoes espacadas por dia (as mais urgentes primeiro).
+REVIEWS_PER_DAY = 2
 
 
 def start_date() -> date:
@@ -83,22 +85,29 @@ def _next(cat, track: str, status: dict, taken: set[str]) -> dict | None:
     return done[0] if done else None
 
 
-def build(cat, day: date, status: dict, sparklab_next: dict | None) -> list[dict]:
+def build(cat, day: date, status: dict, sparklab_next: dict | None, history: dict | None = None) -> list[dict]:
     """Gera os itens do dia.
 
-    Todo dia: dois exercicios de SQL e um de Python, os extras da fase (``a|b`` alterna por dia; ``mock`` vira um
-    simulado), o Spark Lab na semana 2, uma rodada do quiz e DataCamp.
+    Todo dia: as revisoes espacadas vencidas (ate :data:`REVIEWS_PER_DAY`), dois exercicios de SQL e um de Python,
+    os extras da fase (``a|b`` alterna por dia; ``mock`` vira um simulado), o Spark Lab na semana 2, uma rodada do
+    quiz e DataCamp.
 
     :param cat: catalogo.
     :param day: dia.
     :param status: estado por exercicio.
     :param sparklab_next: proximo modulo pendente do Spark Lab, se houver.
+    :param history: historico de tentativas (:func:`studio.store.pass_history`) para as revisoes.
     :returns: itens do plano.
     """
     ph = phase_for(day)
     n = ph["day_index"]
     taken: set[str] = set()
     items: list[dict] = []
+
+    runnable = {eid for eid, ex in cat.exercises.items() if engines.get(ex["engine"]).executes_code}
+    for due in spaced.schedule(history or {}, day, runnable)[:REVIEWS_PER_DAY]:
+        taken.add(due.exercise_id)
+        items.append(ReviewItem.make(cat.exercises[due.exercise_id], due))
 
     def add_exercise(track: str) -> None:
         e = _next(cat, track, status, taken)
@@ -134,7 +143,7 @@ def today_plan(cat, status: dict, sparklab_next: dict | None) -> dict:
     day = date.today()
     items = store.get_plan(day.isoformat())
     if items is None:
-        items = build(cat, day, status, sparklab_next)
+        items = build(cat, day, status, sparklab_next, store.pass_history())
         store.save_plan(day.isoformat(), items)
     return {"day": day.isoformat(), "phase": phase_for(day), "items": items, "start_date": start_date().isoformat()}
 
@@ -149,6 +158,7 @@ class GuideContext:
     :ivar reads: guias ja lidos.
     :ivar failures: exercicios reprovados recentemente, do mais recente ao mais antigo.
     :ivar wrong_decks: decks do quiz com erros recentes, do mais errado ao menos.
+    :ivar weak_tags: assuntos com menor taxa de acerto (:func:`studio.insights.weak_topics`).
     """
 
     cat: object
@@ -156,6 +166,7 @@ class GuideContext:
     reads: dict
     failures: list[str]
     wrong_decks: list[str]
+    weak_tags: list[str] = field(default_factory=list)
 
 
 class GuideSource(ABC):
@@ -191,6 +202,16 @@ class WrongQuizDecks(GuideSource):
                     yield g, f"Revisão dos erros no quiz de {deck}"
 
 
+class WeakTopics(GuideSource):
+    """Guias sobre os assuntos com menor taxa de acerto no historico todo."""
+
+    def candidates(self, ctx: GuideContext) -> Iterator[tuple[dict, str]]:
+        for tag in ctx.weak_tags:
+            for g in ctx.cat.guides.values():
+                if tag in {t.lower() for t in g.get("tags") or []}:
+                    yield g, f"Ponto fraco: {tag}"
+
+
 class PhaseStudy(GuideSource):
     """Guias das trilhas de estudo da fase, na ordem do curriculo."""
 
@@ -200,10 +221,11 @@ class PhaseStudy(GuideSource):
                 yield g, "Base da semana"
 
 
-GUIDE_SOURCES: list[GuideSource] = [RecentFailures(), WrongQuizDecks(), PhaseStudy()]
+GUIDE_SOURCES: list[GuideSource] = [RecentFailures(), WrongQuizDecks(), WeakTopics(), PhaseStudy()]
 
 
-def pick_guide(cat, day_phase: dict, reads: dict, failures: list[str], wrong_decks: list[str]) -> dict | None:
+def pick_guide(cat, day_phase: dict, reads: dict, failures: list[str], wrong_decks: list[str],
+               weak_tags: list[str] | None = None) -> dict | None:
     """Um guia por dia: o primeiro nao lido da primeira fonte de :data:`GUIDE_SOURCES` que tiver um.
 
     :param cat: catalogo.
@@ -211,9 +233,10 @@ def pick_guide(cat, day_phase: dict, reads: dict, failures: list[str], wrong_dec
     :param reads: guias ja lidos.
     :param failures: exercicios reprovados recentemente.
     :param wrong_decks: decks com erros recentes.
+    :param weak_tags: assuntos mais fracos.
     :returns: item de plano do guia, ou ``None`` se tudo ja foi lido.
     """
-    ctx = GuideContext(cat, day_phase, reads, failures, wrong_decks)
+    ctx = GuideContext(cat, day_phase, reads, failures, wrong_decks, list(weak_tags or []))
     for source in GUIDE_SOURCES:
         for guide, reason in source.candidates(ctx):
             if guide["id"] not in reads:
@@ -231,7 +254,8 @@ def ensure_guide(cat, plan: dict) -> None:
     """
     if not cat.guides or any(it["kind"] == GuideItem.kind for it in plan["items"]):
         return
-    g = pick_guide(cat, plan["phase"], store.guide_reads(), store.recent_failures(), store.recent_wrong_decks())
+    weak = [t["tag"] for t in insights.weak_topics(cat, store.pass_history())]
+    g = pick_guide(cat, plan["phase"], store.guide_reads(), store.recent_failures(), store.recent_wrong_decks(), weak)
     if g:
         plan["items"].insert(max(0, len(plan["items"]) - 2), g)
     store.save_plan(plan["day"], plan["items"])
