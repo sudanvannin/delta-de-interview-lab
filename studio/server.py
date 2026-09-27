@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from sparklab import progress as lab_progress
-from studio import content, datagen, engines, planner, store
+from studio import content, datagen, engines, plan_items, planner, store
 from studio.engines import EngineError
 from studio.paths import ROOT, STATIC
 from studio.runners import sql_runner
@@ -103,20 +103,13 @@ def ex_state(s: dict | None) -> str:
 
 
 def tr(ex: dict, field: str, lang: str | None):
-    """Campo traduzido (content/i18n/pt) quando lang=pt; cai para o original em ingles."""
-    if lang == "pt":
-        t = catalog().pt_exercises.get(ex["id"]) or {}
-        if t.get(field):
-            return t[field]
-    return ex.get(field)
+    """Campo traduzido do exercicio (ver :meth:`studio.content.Catalog.tr`)."""
+    return catalog().tr(ex, field, lang)
 
 
 def tr_q(q: dict, field: str, lang: str | None):
-    if lang == "pt":
-        t = catalog().pt_questions.get(q["id"]) or {}
-        if t.get(field):
-            return t[field]
-    return q.get(field)
+    """Campo traduzido da pergunta (ver :meth:`studio.content.Catalog.tr_q`)."""
+    return catalog().tr_q(q, field, lang)
 
 
 def index_entry(ex: dict, st: dict, lang: str | None = None) -> dict:
@@ -363,70 +356,20 @@ def sparklab():
 
 
 # ------------------------------------------------------------------ hoje, progresso
-def _item_done(item: dict, st: dict, checks: set[str], quiz_today: dict, lab_today: bool, mocks_today: set,
-               guides_today: set) -> bool:
-    if item["key"] in checks:
-        return True
-    k = item["kind"]
-    if k == "exercise":
-        return bool(st.get(item["ref"], {}).get("passed"))
-    if k == "quiz":
-        return quiz_today.get(item["ref"], 0) >= item.get("size", 8)
-    if k == "sparklab":
-        return lab_today
-    if k == "mock":
-        return item["ref"] in mocks_today
-    if k == "guide":
-        return item["ref"] in guides_today
-    return False
-
-
 @app.get("/api/today")
 def today(lang: str = "en"):
+    """Plano do dia com o estado de cada item, calculado pela estrategia do tipo (:mod:`studio.plan_items`)."""
     cat, st = catalog(), store.status()
     lab = sparklab_state()
     plan = planner.today_plan(cat, st, lab["next"])
-    day = plan["day"]
-    reads = store.guide_reads()
-    if cat.guides and not any(it["kind"] == "guide" for it in plan["items"]) and not plan.get("guide_checked"):
-        g = planner.pick_guide(cat, plan["phase"], reads, store.recent_failures(), store.recent_wrong_decks())
-        if g:  # planos gerados antes dos guias existirem ganham o estudo do dia uma vez
-            plan["items"].insert(max(0, len(plan["items"]) - 2), g)
-        store.save_plan(day, plan["items"])
-    guides_today = {gid for gid, r in reads.items() if (r.get("last_ts") or "")[:10] == day}
-    checks = store.plan_checks(day)
-    quiz_today: dict[str, int] = {}
-    for r in store._read("SELECT deck, COUNT(*) n FROM quiz_answers WHERE substr(ts, 1, 10) = ? GROUP BY deck", (day,)):
-        quiz_today[r["deck"]] = r["n"]
-    lab_today = day in lab["active_days"]
-    mocks_today = {m["mock_id"] for m in store.mock_runs() if (m.get("finished_at") or "")[:10] == day}
-    dc = store.datacamp_status()
-    for it in plan["items"]:
-        it["done"] = _item_done(it, st, checks, quiz_today, lab_today, mocks_today, guides_today)
-        if it["kind"] == "exercise" and it["ref"] in cat.exercises:
-            it["companies"] = cat.exercises[it["ref"]].get("companies", [])
-            it["title"] = tr(cat.exercises[it["ref"]], "title", lang)
-        if it["kind"] == "quiz":
-            it["progress"] = quiz_today.get(it["ref"], 0)
-        if it["kind"] == "datacamp":
-            it["course"] = _datacamp_pick(cat, dc, it["ref"])
+    planner.ensure_guide(cat, plan)
+    activity = plan_items.DayActivity.collect(plan["day"], st, lab["active_days"])
+    plan_items.enrich(plan["items"], activity, cat, lang)
     plan["done"] = sum(it["done"] for it in plan["items"])
     plan["total"] = len(plan["items"])
     plan["minutes"] = sum(it.get("minutes", 0) for it in plan["items"])
     plan["phases"] = planner.PHASES
     return plan
-
-
-def _datacamp_pick(cat, dc: dict, areas: list[str]) -> dict | None:
-    for status_wanted in ("doing", None):
-        for area in cat.datacamp:
-            if area["id"] not in areas:
-                continue
-            for c in area["courses"]:
-                s = dc.get(c["id"])
-                if (status_wanted == "doing" and s == "doing") or (status_wanted is None and s not in ("done", "skip")):
-                    return {**c, "area": area["title"], "status": s or "todo"}
-    return None
 
 
 @app.post("/api/today/check")
@@ -437,7 +380,7 @@ def today_check(body: dict = Body(...)):
 
 @app.post("/api/today/regenerate")
 def today_regenerate():
-    store._write("DELETE FROM plans WHERE day = ?", (store.today(),))
+    store.reset_plan(store.today())
     return today()
 
 
@@ -588,7 +531,7 @@ def settings(body: dict = Body(...)):
     if "start_date" in body:
         date.fromisoformat(body["start_date"])
         store.set_setting("start_date", body["start_date"])
-        store._write("DELETE FROM plans WHERE day = ?", (store.today(),))
+        store.reset_plan(store.today())
     if "auto_spark" in body:
         store.set_setting("auto_spark", "1" if body["auto_spark"] else "0")
     return {"ok": True}

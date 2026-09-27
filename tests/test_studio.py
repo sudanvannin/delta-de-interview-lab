@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date
 import tempfile
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 _TEST_DIR = Path(tempfile.mkdtemp(prefix="onsite-tests-"))
 os.environ["ONSITE_STORE_DB"] = str(_TEST_DIR / "onsite.db")
 
-from studio import content, engines, server  # noqa: E402
+from studio import content, engines, plan_items, planner, server  # noqa: E402
 from studio.runners import py_runner, sql_runner  # noqa: E402
 from studio.runners.common import compare  # noqa: E402
 from studio.validate_content import check_exercise  # noqa: E402
@@ -356,3 +357,25 @@ def test_api_study_flow(api_client: TestClient) -> None:
 
     today = api_client.get("/api/today").json()
     assert any(it["kind"] == "guide" for it in today["items"])
+
+
+def test_plan_item_kinds_cover_every_generated_item() -> None:
+    lab_next = {"module": "m01", "title": "Fundamentos", "notebook": "http://localhost:8888/lab/tree/m01.ipynb"}
+    for week in range(5):
+        day = date.fromordinal(planner.start_date().toordinal() + 7 * week)
+        for item in planner.build(CATALOG, day, {}, lab_next):
+            assert plan_items.kind_of(item).kind == item["kind"]
+    assert plan_items.kind_of({"kind": "legacy"}).kind == "unknown"
+
+
+def test_guide_sources_follow_priority() -> None:
+    phase = planner.PHASES[0]
+    failed = next(eid for eid in CATALOG.exercises if CATALOG.guides_for_exercise(eid))
+    item = planner.pick_guide(CATALOG, phase, {}, [failed], [])
+    assert item["ref"] == CATALOG.guides_for_exercise(failed)[0]["id"]
+    assert item["reason"].startswith("Explica")
+
+    deck = next(d for g in CATALOG.guides.values() for d in g["decks"])
+    assert planner.pick_guide(CATALOG, phase, {}, [], [deck])["reason"].startswith("Revis")
+    assert planner.pick_guide(CATALOG, phase, {}, [], [])["reason"] == "Base da semana"
+    assert planner.pick_guide(CATALOG, phase, dict.fromkeys(CATALOG.guides, {}), [], []) is None

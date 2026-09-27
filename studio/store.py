@@ -133,6 +133,12 @@ def record_answer(qid: str, deck: str, correct: bool) -> None:
     _write("INSERT INTO quiz_answers (qid, deck, correct, ts) VALUES (?, ?, ?, ?)", (qid, deck, int(correct), now()))
 
 
+def quiz_answers_on(day: str) -> dict[str, int]:
+    """Quantas perguntas de cada deck foram respondidas no dia."""
+    return {r["deck"]: r["n"] for r in _read(
+        "SELECT deck, COUNT(*) n FROM quiz_answers WHERE substr(ts, 1, 10) = ? GROUP BY deck", (day,))}
+
+
 def quiz_stats() -> dict:
     decks = {r["deck"]: {"answered": r["n"], "correct": r["c"], "distinct": r["d"]} for r in _read(
         "SELECT deck, COUNT(*) n, SUM(correct) c, COUNT(DISTINCT qid) d FROM quiz_answers GROUP BY deck")}
@@ -159,6 +165,11 @@ def get_plan(day: str) -> list[dict] | None:
 
 def save_plan(day: str, items: list[dict]) -> None:
     _write("INSERT OR REPLACE INTO plans VALUES (?, ?)", (day, json.dumps(items)))
+
+
+def reset_plan(day: str) -> None:
+    """Descarta o plano congelado do dia; o proximo acesso gera outro."""
+    _write("DELETE FROM plans WHERE day = ?", (day,))
 
 
 def plan_checks(day: str) -> set[str]:

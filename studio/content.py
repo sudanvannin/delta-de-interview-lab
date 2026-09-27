@@ -182,6 +182,26 @@ class Catalog:
                 scored.append((0 if explicit else 1, -overlap, g["order"], g))
         return [s[-1] for s in sorted(scored, key=lambda s: s[:3])[:limit]]
 
+    def tr(self, ex: dict, field: str, lang: str | None):
+        """Campo de um exercicio no idioma pedido, caindo para o original em ingles.
+
+        :param ex: exercicio.
+        :param field: campo traduzivel (``title``, ``prompt``, ``rubric``, ``reference``).
+        :param lang: ``pt`` para portugues; qualquer outro valor devolve o original.
+        :returns: valor traduzido ou original.
+        """
+        return _translated(self.pt_exercises, ex, field, lang)
+
+    def tr_q(self, q: dict, field: str, lang: str | None):
+        """Campo de uma pergunta do quiz no idioma pedido (ver :meth:`tr`).
+
+        :param q: pergunta.
+        :param field: ``q`` ou ``options``.
+        :param lang: idioma.
+        :returns: valor traduzido ou original.
+        """
+        return _translated(self.pt_questions, q, field, lang)
+
     def by_track(self, track: str) -> list[dict]:
         """Exercicios de uma trilha, do mais facil ao mais dificil.
 
@@ -190,6 +210,15 @@ class Catalog:
         """
         return sorted((e for e in self.exercises.values() if e["track"] == track),
                       key=lambda e: (LEVELS.get(e["level"], 9), e["order"]))
+
+
+def _translated(table: dict, item: dict, field: str, lang: str | None):
+    """Busca ``field`` do item em ``table`` quando ``lang`` e ``pt``; senao, ou se faltar, o original."""
+    if lang == "pt":
+        value = (table.get(item["id"]) or {}).get(field)
+        if value:
+            return value
+    return item.get(field)
 
 
 def load() -> Catalog:
