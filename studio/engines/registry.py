@@ -39,6 +39,14 @@ def names() -> set[str]:
     return set(_ENGINES)
 
 
+def runnable_names() -> set[str]:
+    """Nomes dos motores que executam codigo (os unicos aceitos em exemplos de guias).
+
+    :returns: conjunto de nomes.
+    """
+    return {name for name, engine in _ENGINES.items() if engine.executes_code}
+
+
 def all_engines() -> Iterator[ExecutionEngine]:
     """Itera sobre as estrategias registradas, na ordem de registro.
 

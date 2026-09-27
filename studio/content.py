@@ -1,4 +1,8 @@
-"""Carrega e valida o conteudo (studio/content/*.yaml)."""
+"""Carrega e valida o conteudo (``studio/content/*.yaml``).
+
+As regras comuns a todo exercicio ficam aqui; as especificas de cada motor (campos obrigatorios, testes, modo de
+correcao) sao da estrategia do motor, em :meth:`studio.engines.base.ExecutionEngine.validate`.
+"""
 from __future__ import annotations
 
 import re
@@ -6,6 +10,7 @@ from pathlib import Path
 
 import yaml
 
+from studio import engines
 from studio.datagen import TABLES
 from studio.paths import CONTENT
 
@@ -26,18 +31,16 @@ TRACKS = [
      "blurb": "Historias STAR para Leadership Principles da Amazon e perguntas de conflito/impacto da Meta."},
 ]
 TRACK_IDS = [t["id"] for t in TRACKS]
-ENGINES = {"sql", "python", "spark", "text"}
 LEVELS = {"easy": 1, "medium": 2, "hard": 3}
-REQUIRED = {
-    "sql": ["tables", "starter", "solution"],
-    "python": ["starter", "solution", "tests"],
-    "spark": ["starter", "solution"],
-    "text": ["template", "rubric", "reference"],
-}
 COMMON = ["id", "title", "level", "prompt", "minutes"]
 
 
 def _read(name: str) -> dict:
+    """Le um YAML de ``studio/content``.
+
+    :param name: nome do arquivo relativo a ``studio/content``.
+    :returns: conteudo do arquivo, ou ``{}`` se ele nao existir.
+    """
     path = CONTENT / name
     if not path.exists():
         return {}
@@ -45,6 +48,12 @@ def _read(name: str) -> dict:
 
 
 def validate_exercise(ex: dict, track: str) -> list[str]:
+    """Valida o schema de um exercicio: regras comuns aqui, regras do motor na estrategia dele.
+
+    :param ex: exercicio como veio do YAML (com os defaults de :func:`load_track`).
+    :param track: trilha do exercicio.
+    :returns: lista de problemas; vazia quando o exercicio esta valido.
+    """
     errs = []
     eid = ex.get("id", "?")
     for f in COMMON:
@@ -52,36 +61,35 @@ def validate_exercise(ex: dict, track: str) -> list[str]:
             errs.append(f"{eid}: campo obrigatorio ausente: {f}")
     if ex.get("level") not in LEVELS:
         errs.append(f"{eid}: level deve ser easy|medium|hard")
-    engine = ex.get("engine")
-    if engine not in ENGINES:
-        errs.append(f"{eid}: engine invalido ({engine}); use sql|python|spark|text")
-        return errs
-    for f in REQUIRED[engine]:
-        if not ex.get(f):
-            errs.append(f"{eid}: engine {engine} exige o campo {f}")
     for t in ex.get("tables") or []:
         if t not in TABLES:
             errs.append(f"{eid}: tabela desconhecida {t}")
-    if engine == "python":
-        for t in ex.get("tests") or []:
-            if not isinstance(t, dict) or not t.get("name") or not t.get("code"):
-                errs.append(f"{eid}: cada teste precisa de name e code")
-    cfg = ex.get("check") or {}
-    if engine == "sql" and cfg.get("mode") == "state" and not cfg.get("queries"):
-        errs.append(f"{eid}: check.mode=state exige check.queries")
     for f in ("hints", "companies", "tags", "rubric"):
         if f in ex and not isinstance(ex[f], list):
             errs.append(f"{eid}: {f} deve ser lista")
-    return errs
+    try:
+        engine = engines.get(ex.get("engine"))
+    except engines.EngineError:
+        return errs + [f"{eid}: engine invalido ({ex.get('engine')}); use {'|'.join(sorted(engines.names()))}"]
+    return errs + engine.validate(ex)
 
 
 def track_files(track: str) -> list[str]:
-    """<trilha>.yaml + extras <trilha>.<qualquer>.yaml (ex.: sql.extra.yaml)."""
+    """Arquivos de uma trilha: ``<trilha>.yaml`` e os extras ``<trilha>.<qualquer>.yaml`` (ex.: ``sql.extra.yaml``).
+
+    :param track: id da trilha.
+    :returns: nomes de arquivo, o principal primeiro.
+    """
     extras = sorted(p.name for p in CONTENT.glob(f"{track}.*.yaml"))
     return [f"{track}.yaml", *extras]
 
 
 def load_track(track: str) -> list[dict]:
+    """Carrega os exercicios de uma trilha com os defaults preenchidos (motor da trilha, listas vazias, ordem).
+
+    :param track: id da trilha.
+    :returns: exercicios na ordem dos arquivos.
+    """
     exercises = []
     for name in track_files(track):
         exercises += _read(name).get("exercises") or []
@@ -101,6 +109,17 @@ def load_track(track: str) -> list[dict]:
 
 
 class Catalog:
+    """Todo o conteudo carregado e validado: exercicios, quiz, simulados, DataCamp, traducoes, guias e biblioteca.
+
+    Problemas de conteudo nao derrubam o app; ficam em :attr:`errors` e aparecem na interface e no validador.
+
+    :ivar exercises: exercicios por id.
+    :ivar questions: perguntas do quiz por id.
+    :ivar guides: guias de estudo por id.
+    :ivar library: itens da biblioteca por id.
+    :ivar errors: problemas encontrados ao carregar.
+    """
+
     def __init__(self) -> None:
         self.exercises: dict[str, dict] = {}
         self.errors: list[str] = []
@@ -146,7 +165,12 @@ class Catalog:
             self.errors += validate_guide(g, self)
 
     def guides_for_exercise(self, eid: str, limit: int = 3) -> list[dict]:
-        """Guias que citam o exercicio; depois os da mesma trilha com mais tags em comum."""
+        """Guias ligados a um exercicio: primeiro os que o citam, depois os da mesma trilha com mais tags em comum.
+
+        :param eid: id do exercicio.
+        :param limit: maximo de guias.
+        :returns: guias ordenados por relevancia.
+        """
         ex = self.exercises[eid]
         tags = {t.lower() for t in ex.get("tags") or []}
         scored = []
@@ -159,11 +183,20 @@ class Catalog:
         return [s[-1] for s in sorted(scored, key=lambda s: s[:3])[:limit]]
 
     def by_track(self, track: str) -> list[dict]:
+        """Exercicios de uma trilha, do mais facil ao mais dificil.
+
+        :param track: id da trilha.
+        :returns: exercicios ordenados por nivel e ordem no arquivo.
+        """
         return sorted((e for e in self.exercises.values() if e["track"] == track),
                       key=lambda e: (LEVELS.get(e["level"], 9), e["order"]))
 
 
 def load() -> Catalog:
+    """Carrega o catalogo a partir do disco.
+
+    :returns: um :class:`Catalog` novo.
+    """
     return Catalog()
 
 
@@ -179,6 +212,12 @@ GUIDE_FILE_ERRORS: list[str] = []
 
 
 def load_guides() -> list[dict]:
+    """Carrega os guias de ``studio/content/guides/*.yaml`` com as listas opcionais preenchidas.
+
+    Arquivos com YAML invalido sao pulados e o erro vai para :data:`GUIDE_FILE_ERRORS`.
+
+    :returns: guias na ordem dos arquivos.
+    """
     out = []
     GUIDE_FILE_ERRORS.clear()
     for path in sorted((CONTENT / "guides").glob("*.yaml")):
@@ -203,6 +242,12 @@ def load_guides() -> list[dict]:
 
 
 def validate_guide(g: dict, cat: "Catalog") -> list[str]:
+    """Valida o schema de um guia, suas referencias a biblioteca e os exercicios citados.
+
+    :param g: guia carregado por :func:`load_guides`.
+    :param cat: catalogo, para conferir exercicios e itens da biblioteca.
+    :returns: lista de problemas.
+    """
     gid = g.get("id", "?")
     errs = [f"guia {gid}: campo obrigatorio ausente: {f}" for f in ("id", "track", "title", "summary", "body", "minutes")
             if not g.get(f)]
@@ -224,9 +269,10 @@ def validate_guide(g: dict, cat: "Catalog") -> list[str]:
     for d in g["decks"]:
         if d not in DECKS:
             errs.append(f"guia {gid}: deck invalido {d}")
+    runnable = engines.runnable_names()
     for i, ex in enumerate(g["examples"]):
-        if ex.get("engine") not in ("sql", "python", "spark") or not ex.get("code") or not ex.get("title"):
-            errs.append(f"guia {gid}: exemplo {i + 1} precisa de title, engine (sql|python|spark) e code")
+        if ex.get("engine") not in runnable or not ex.get("code") or not ex.get("title"):
+            errs.append(f"guia {gid}: exemplo {i + 1} precisa de title, engine ({'|'.join(sorted(runnable))}) e code")
     for f in ("takeaways", "pitfalls", "tags"):
         if not isinstance(g.get(f), list):
             errs.append(f"guia {gid}: {f} deve ser lista")
@@ -234,6 +280,11 @@ def validate_guide(g: dict, cat: "Catalog") -> list[str]:
 
 
 def validate_library(items: dict) -> list[str]:
+    """Valida os campos de cada item da biblioteca (os links sao testados a parte, por HTTP).
+
+    :param items: itens por id.
+    :returns: lista de problemas.
+    """
     errs = []
     for iid, it in items.items():
         for f in ("title", "kind", "url", "tracks", "why"):
@@ -254,7 +305,14 @@ def validate_library(items: dict) -> list[str]:
 
 
 def library_for(cat: "Catalog", track: str, tags: list[str], limit: int = 4) -> list[dict]:
-    """Itens da biblioteca da trilha, priorizando os que compartilham assuntos com as tags dadas."""
+    """Itens da biblioteca de uma trilha, priorizando os que compartilham assuntos com as tags dadas.
+
+    :param cat: catalogo.
+    :param track: trilha (de :data:`GUIDE_TRACKS`).
+    :param tags: assuntos de interesse.
+    :param limit: maximo de itens.
+    :returns: itens ordenados por afinidade, essenciais e gratuitos primeiro.
+    """
     want = {t.lower() for t in tags}
     scored = []
     for it in cat.library.values():
@@ -272,6 +330,11 @@ FENCE = re.compile(r"```.*?```", re.S)
 
 
 def load_translations(lang: str) -> tuple[dict, dict]:
+    """Carrega as traducoes de ``studio/content/i18n/<lang>``.
+
+    :param lang: codigo do idioma (``pt``).
+    :returns: tupla ``(exercicios por id, perguntas por id)`` com os campos traduzidos.
+    """
     exercises: dict[str, dict] = {}
     questions: dict[str, dict] = {}
     for path in sorted((CONTENT / "i18n" / lang).glob("*.yaml")):
@@ -282,7 +345,13 @@ def load_translations(lang: str) -> tuple[dict, dict]:
 
 
 def check_translation(en: dict, pt: dict, eid: str) -> list[str]:
-    """Traducao preserva identificadores entre crases, blocos de codigo e o tamanho das listas."""
+    """Confere que a traducao preserva identificadores entre crases, blocos de codigo e o tamanho das listas.
+
+    :param en: item original (exercicio ou pergunta).
+    :param pt: campos traduzidos.
+    :param eid: id do item, para as mensagens.
+    :returns: lista de problemas.
+    """
     errs = []
     for field in ("title", "prompt", "reference", "q"):
         src, dst = en.get(field), pt.get(field)
@@ -304,6 +373,13 @@ def check_translation(en: dict, pt: dict, eid: str) -> list[str]:
 
 
 def validate_translations(cat: "Catalog", tracks: list[str] | None = None, require_all: bool = True) -> list[str]:
+    """Valida as traducoes carregadas no catalogo.
+
+    :param cat: catalogo.
+    :param tracks: trilhas a validar (``theory`` inclui o quiz); ``None`` valida tudo.
+    :param require_all: exige que todo item das trilhas tenha traducao.
+    :returns: lista de problemas.
+    """
     errs = []
     want_quiz = tracks is None or "theory" in tracks
     for eid, pt in cat.pt_exercises.items():
@@ -327,4 +403,9 @@ def validate_translations(cat: "Catalog", tracks: list[str] | None = None, requi
 
 
 def path_of(track: str) -> Path:
+    """Caminho do YAML principal de uma trilha.
+
+    :param track: id da trilha.
+    :returns: caminho do arquivo.
+    """
     return CONTENT / f"{track}.yaml"
