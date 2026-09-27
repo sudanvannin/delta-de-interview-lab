@@ -144,9 +144,12 @@ def backup_dir() -> Path:
 
 
 def _copy_to(target: Path) -> None:
-    """Copia o banco inteiro para ``target`` com a API de backup do SQLite (segura com o app em uso)."""
+    """Copia o banco inteiro para ``target`` com a API de backup do SQLite (segura com o app em uso).
+
+    Abre o arquivo direto, sem :func:`_conn`: o backup da subida sai antes de qualquer migracao.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
-    with closing(_conn()) as src, closing(sqlite3.connect(target)) as dst:
+    with closing(sqlite3.connect(STORE_DB, timeout=10)) as src, closing(sqlite3.connect(target)) as dst:
         src.backup(dst)
 
 

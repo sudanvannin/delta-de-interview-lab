@@ -572,3 +572,16 @@ def test_api_writeup_review_flow(api_client: TestClient, monkeypatch: pytest.Mon
 
     api_client.put(f"/api/writeup/{eid}", json={"content": answer + " Nova secao sobre backfill."})
     assert api_client.get(f"/api/writeup/{eid}/review").json()["stale"] is True
+
+
+def test_backup_is_taken_before_migrating(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sqlite3
+
+    legacy = scratch / "legacy.db"
+    with sqlite3.connect(legacy) as con:
+        con.executescript(store.SCHEMA)
+    monkeypatch.setattr(store, "STORE_DB", legacy)
+    copy = store.backup()
+    with sqlite3.connect(copy) as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 0  # copia fiel do banco antigo
+    assert store.schema_version() == store.SCHEMA_VERSION
