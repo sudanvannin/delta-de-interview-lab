@@ -1,4 +1,7 @@
-"""Estado do aluno em SQLite (data/studio/onsite.db): tentativas, rascunhos, respostas, plano do dia."""
+"""Estado do aluno em SQLite (``data/studio/onsite.db``): tentativas, rascunhos, respostas, plano do dia.
+
+Cada funcao abre e fecha a propria conexao (o banco e pequeno e local); escritas sao serializadas por um lock.
+"""
 from __future__ import annotations
 
 import json
@@ -32,14 +35,26 @@ _lock = threading.Lock()
 
 
 def now() -> str:
+    """Agora, em ISO sem microssegundos.
+
+    :returns: ``AAAA-MM-DDTHH:MM:SS``.
+    """
     return datetime.now().isoformat(timespec="seconds")
 
 
 def today() -> str:
+    """Hoje, em ISO.
+
+    :returns: ``AAAA-MM-DD``.
+    """
     return date.today().isoformat()
 
 
 def _conn() -> sqlite3.Connection:
+    """Abre o SQLite (criando arquivo e tabelas se preciso).
+
+    :returns: conexao com ``row_factory`` de dicionario.
+    """
     STORE_DB.parent.mkdir(parents=True, exist_ok=True)
     c = sqlite3.connect(STORE_DB, timeout=10)
     c.row_factory = sqlite3.Row
@@ -48,22 +63,47 @@ def _conn() -> sqlite3.Connection:
 
 
 def _write(sql: str, params: tuple = ()) -> int:
+    """Executa um comando de escrita, serializado entre threads.
+
+    :param sql: comando SQL.
+    :param params: parametros posicionais.
+    :returns: ``lastrowid`` do comando.
+    """
     with _lock, closing(_conn()) as c, c:
         return c.execute(sql, params).lastrowid
 
 
 def _read(sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+    """Executa uma consulta.
+
+    :param sql: consulta SQL.
+    :param params: parametros posicionais.
+    :returns: linhas (acesso por nome de coluna).
+    """
     with closing(_conn()) as c:
         return c.execute(sql, params).fetchall()
 
 
 # ------------------------------------------------------------------ tentativas / status
 def record_attempt(exercise_id: str, track: str, passed: bool, ms: int | None, reason: str = "") -> None:
+    """Registra uma tentativa de correcao.
+
+    :param exercise_id: id do exercicio.
+    :param track: trilha.
+    :param passed: se passou.
+    :param ms: duracao da correcao.
+    :param reason: motivo da reprovacao (truncado em 1000 caracteres).
+    """
     _write("INSERT INTO attempts (exercise_id, track, passed, ms, reason, ts) VALUES (?, ?, ?, ?, ?, ?)",
            (exercise_id, track, int(passed), ms, (reason or "")[:1000], now()))
 
 
 def status() -> dict[str, dict]:
+    """Estado de cada exercicio a partir de tentativas, respostas escritas e solucoes vistas.
+
+    :returns: por exercicio: ``passed``, ``attempts``, ``last_ts``, ``first_pass``, ``best_ms`` e, quando
+        aplicavel, ``written`` e ``solution_seen``.
+    """
     out: dict[str, dict] = {}
     for r in _read("""SELECT exercise_id, MAX(passed) p, COUNT(*) n, MAX(ts) last,
                              MIN(CASE WHEN passed = 1 THEN ts END) first_pass,
@@ -85,30 +125,58 @@ def status() -> dict[str, dict]:
 
 
 def recent_attempts(limit: int = 30) -> list[dict]:
+    """Ultimas tentativas, da mais recente para a mais antiga.
+
+    :param limit: maximo de linhas.
+    :returns: tentativas.
+    """
     return [dict(r) for r in _read("SELECT exercise_id, track, passed, ms, reason, ts FROM attempts "
                                    "ORDER BY id DESC LIMIT ?", (limit,))]
 
 
 def mark_solution_seen(exercise_id: str) -> None:
+    """Registra que o aluno abriu a solucao do exercicio.
+
+    :param exercise_id: id do exercicio.
+    """
     _write("INSERT OR IGNORE INTO solutions_seen VALUES (?, ?)", (exercise_id, now()))
 
 
 # ------------------------------------------------------------------ rascunhos e textos
 def get_draft(exercise_id: str) -> str | None:
+    """Rascunho salvo do editor.
+
+    :param exercise_id: id do exercicio.
+    :returns: codigo, ou ``None``.
+    """
     rows = _read("SELECT code FROM drafts WHERE exercise_id = ?", (exercise_id,))
     return rows[0]["code"] if rows else None
 
 
 def save_draft(exercise_id: str, code: str) -> None:
+    """Salva (ou substitui) o rascunho do editor.
+
+    :param exercise_id: id do exercicio.
+    :param code: codigo.
+    """
     _write("INSERT INTO drafts VALUES (?, ?, ?) ON CONFLICT(exercise_id) DO UPDATE SET code = excluded.code, "
            "updated_at = excluded.updated_at", (exercise_id, code, now()))
 
 
 def delete_draft(exercise_id: str) -> None:
+    """Apaga o rascunho (o editor volta ao codigo inicial).
+
+    :param exercise_id: id do exercicio.
+    """
     _write("DELETE FROM drafts WHERE exercise_id = ?", (exercise_id,))
 
 
 def get_writeup(exercise_id: str) -> dict | None:
+    """Resposta escrita de um exercicio de texto.
+
+    :param exercise_id: id do exercicio.
+    :returns: resposta com ``rubric`` ja decodificada, ou ``None``.
+    """
     rows = _read("SELECT * FROM writeups WHERE exercise_id = ?", (exercise_id,))
     if not rows:
         return None
@@ -118,6 +186,14 @@ def get_writeup(exercise_id: str) -> dict | None:
 
 
 def save_writeup(exercise_id: str, content: str, rubric: list[int], self_score: int | None, done: bool) -> None:
+    """Salva a resposta escrita; ``done_at`` guarda a primeira conclusao.
+
+    :param exercise_id: id do exercicio.
+    :param content: texto.
+    :param rubric: indices dos itens da rubrica marcados.
+    :param self_score: nota de autoavaliacao.
+    :param done: se o aluno marcou como concluido.
+    """
     prev = get_writeup(exercise_id)
     done_at = (prev or {}).get("done_at") or (now() if done else None)
     _write("""INSERT INTO writeups (exercise_id, content, rubric, self_score, done, updated_at, done_at)
@@ -130,10 +206,31 @@ def save_writeup(exercise_id: str, content: str, rubric: list[int], self_score: 
 
 # ------------------------------------------------------------------ quiz
 def record_answer(qid: str, deck: str, correct: bool) -> None:
+    """Registra uma resposta do quiz.
+
+    :param qid: id da pergunta.
+    :param deck: deck da pergunta.
+    :param correct: se acertou.
+    """
     _write("INSERT INTO quiz_answers (qid, deck, correct, ts) VALUES (?, ?, ?, ?)", (qid, deck, int(correct), now()))
 
 
+def quiz_answers_on(day: str) -> dict[str, int]:
+    """Quantas perguntas de cada deck foram respondidas no dia.
+
+    :param day: data ISO.
+    :returns: contagem por deck.
+    """
+    return {r["deck"]: r["n"] for r in _read(
+        "SELECT deck, COUNT(*) n FROM quiz_answers WHERE substr(ts, 1, 10) = ? GROUP BY deck", (day,))}
+
+
 def quiz_stats() -> dict:
+    """Estatisticas do quiz.
+
+    :returns: ``decks`` (respondidas, corretas, distintas), ``last`` (ultima resposta por pergunta) e
+        ``today`` (respostas hoje).
+    """
     decks = {r["deck"]: {"answered": r["n"], "correct": r["c"], "distinct": r["d"]} for r in _read(
         "SELECT deck, COUNT(*) n, SUM(correct) c, COUNT(DISTINCT qid) d FROM quiz_answers GROUP BY deck")}
     last = {r["qid"]: bool(r["correct"]) for r in _read(
@@ -144,28 +241,66 @@ def quiz_stats() -> dict:
 
 # ------------------------------------------------------------------ datacamp, plano, settings, simulados
 def datacamp_status() -> dict[str, str]:
+    """Estado dos cursos do DataCamp.
+
+    :returns: estado por id de curso.
+    """
     return {r["course_id"]: r["status"] for r in _read("SELECT course_id, status FROM datacamp")}
 
 
 def set_datacamp(course_id: str, status: str) -> None:
+    """Altera o estado de um curso do DataCamp.
+
+    :param course_id: id do curso.
+    :param status: ``todo``, ``doing``, ``done`` ou ``skip``.
+    """
     _write("INSERT INTO datacamp VALUES (?, ?, ?) ON CONFLICT(course_id) DO UPDATE SET status = excluded.status, "
            "updated_at = excluded.updated_at", (course_id, status, now()))
 
 
 def get_plan(day: str) -> list[dict] | None:
+    """Plano congelado de um dia.
+
+    :param day: data ISO.
+    :returns: itens do plano, ou ``None`` se ainda nao foi gerado.
+    """
     rows = _read("SELECT items FROM plans WHERE day = ?", (day,))
     return json.loads(rows[0]["items"]) if rows else None
 
 
 def save_plan(day: str, items: list[dict]) -> None:
+    """Congela o plano de um dia.
+
+    :param day: data ISO.
+    :param items: itens do plano.
+    """
     _write("INSERT OR REPLACE INTO plans VALUES (?, ?)", (day, json.dumps(items)))
 
 
+def reset_plan(day: str) -> None:
+    """Descarta o plano congelado do dia; o proximo acesso gera outro.
+
+    :param day: data ISO.
+    """
+    _write("DELETE FROM plans WHERE day = ?", (day,))
+
+
 def plan_checks(day: str) -> set[str]:
+    """Itens marcados a mao num dia.
+
+    :param day: data ISO.
+    :returns: chaves dos itens.
+    """
     return {r["item_key"] for r in _read("SELECT item_key FROM plan_checks WHERE day = ?", (day,))}
 
 
 def toggle_check(day: str, key: str, value: bool) -> None:
+    """Marca ou desmarca um item do plano.
+
+    :param day: data ISO.
+    :param key: chave do item.
+    :param value: ``True`` marca, ``False`` desmarca.
+    """
     if value:
         _write("INSERT OR IGNORE INTO plan_checks VALUES (?, ?, ?)", (day, key, now()))
     else:
@@ -173,23 +308,49 @@ def toggle_check(day: str, key: str, value: bool) -> None:
 
 
 def get_setting(key: str, default: str | None = None) -> str | None:
+    """Valor de uma configuracao.
+
+    :param key: nome.
+    :param default: valor quando nao existe.
+    :returns: valor.
+    """
     rows = _read("SELECT value FROM settings WHERE key = ?", (key,))
     return rows[0]["value"] if rows else default
 
 
 def set_setting(key: str, value: str) -> None:
+    """Grava uma configuracao.
+
+    :param key: nome.
+    :param value: valor.
+    """
     _write("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
 
 
 def start_mock(mock_id: str) -> int:
+    """Inicia a execucao de um simulado.
+
+    :param mock_id: id do simulado.
+    :returns: id da execucao.
+    """
     return _write("INSERT INTO mock_runs (mock_id, started_at) VALUES (?, ?)", (mock_id, now()))
 
 
 def finish_mock(run_id: int, result: dict) -> None:
+    """Encerra a execucao de um simulado com o placar.
+
+    :param run_id: id da execucao.
+    :param result: placar e tempos.
+    """
     _write("UPDATE mock_runs SET finished_at = ?, result = ? WHERE id = ?", (now(), json.dumps(result), run_id))
 
 
 def mock_run(run_id: int) -> dict | None:
+    """Execucao de simulado pelo id.
+
+    :param run_id: id da execucao.
+    :returns: execucao com ``result`` decodificado, ou ``None``.
+    """
     rows = _read("SELECT * FROM mock_runs WHERE id = ?", (run_id,))
     if not rows:
         return None
@@ -199,6 +360,10 @@ def mock_run(run_id: int) -> dict | None:
 
 
 def mock_runs() -> list[dict]:
+    """Ultimas 50 execucoes de simulado, da mais recente para a mais antiga.
+
+    :returns: execucoes com ``result`` decodificado.
+    """
     out = []
     for r in _read("SELECT * FROM mock_runs ORDER BY id DESC LIMIT 50"):
         d = dict(r)
@@ -208,6 +373,12 @@ def mock_runs() -> list[dict]:
 
 
 def passed_since(exercise_ids: list[str], since: str) -> dict[str, bool]:
+    """Quais exercicios foram cumpridos desde um instante (aprovados ou, se texto, com resposta substancial).
+
+    :param exercise_ids: exercicios do simulado.
+    :param since: instante ISO de inicio.
+    :returns: cumprido por exercicio.
+    """
     out = {e: False for e in exercise_ids}
     for r in _read(f"SELECT DISTINCT exercise_id FROM attempts WHERE passed = 1 AND ts >= ? AND exercise_id IN "
                    f"({','.join('?' * len(exercise_ids))})", (since, *exercise_ids)):
@@ -220,6 +391,11 @@ def passed_since(exercise_ids: list[str], since: str) -> dict[str, bool]:
 
 # ------------------------------------------------------------------ atividade
 def activity(extra_days: list[str] | None = None) -> dict[str, int]:
+    """Atividade por dia: tentativas, respostas do quiz, textos e itens marcados.
+
+    :param extra_days: dias com atividade externa (Spark Lab), contados uma vez cada.
+    :returns: contagem por dia ISO.
+    """
     counts: dict[str, int] = {}
     for sql in ("SELECT substr(ts, 1, 10) d, COUNT(*) n FROM attempts GROUP BY 1",
                 "SELECT substr(ts, 1, 10) d, COUNT(*) n FROM quiz_answers GROUP BY 1",
@@ -233,6 +409,11 @@ def activity(extra_days: list[str] | None = None) -> dict[str, int]:
 
 
 def streak(days: set[str]) -> int:
+    """Dias seguidos de atividade ate hoje (ou ate ontem, se hoje ainda nao teve).
+
+    :param days: dias ISO com atividade.
+    :returns: tamanho da sequencia.
+    """
     d, n = date.today(), 0
     if d.isoformat() not in days:
         d -= timedelta(days=1)
@@ -244,17 +425,29 @@ def streak(days: set[str]) -> int:
 
 # ------------------------------------------------------------------ estudo
 def mark_guide_read(guide_id: str) -> None:
+    """Marca um guia como lido (conta leituras repetidas).
+
+    :param guide_id: id do guia.
+    """
     t = now()
     _write("""INSERT INTO guide_reads (guide_id, first_ts, last_ts, times) VALUES (?, ?, ?, 1)
               ON CONFLICT(guide_id) DO UPDATE SET last_ts = excluded.last_ts, times = times + 1""", (guide_id, t, t))
 
 
 def guide_reads() -> dict[str, dict]:
+    """Leituras de guias.
+
+    :returns: por guia: ``first_ts``, ``last_ts`` e ``times``.
+    """
     return {r["guide_id"]: dict(r) for r in _read("SELECT * FROM guide_reads")}
 
 
 def recent_failures(days: int = 3) -> list[str]:
-    """Exercicios com tentativa reprovada nos ultimos dias e ainda sem aprovacao, do mais recente ao mais antigo."""
+    """Exercicios com tentativa reprovada nos ultimos dias e ainda sem aprovacao.
+
+    :param days: janela em dias.
+    :returns: ids, do mais recente ao mais antigo.
+    """
     since = (date.today() - timedelta(days=days)).isoformat()
     rows = _read("""SELECT exercise_id, MAX(ts) last FROM attempts WHERE ts >= ? GROUP BY exercise_id
                     HAVING MAX(passed) = 0 ORDER BY last DESC""", (since,))
@@ -262,6 +455,11 @@ def recent_failures(days: int = 3) -> list[str]:
 
 
 def recent_wrong_decks(days: int = 3) -> list[str]:
+    """Decks do quiz com erros nos ultimos dias.
+
+    :param days: janela em dias.
+    :returns: decks, do mais errado ao menos.
+    """
     since = (date.today() - timedelta(days=days)).isoformat()
     rows = _read("""SELECT deck, COUNT(*) n FROM quiz_answers WHERE correct = 0 AND ts >= ?
                     GROUP BY deck ORDER BY n DESC""", (since,))

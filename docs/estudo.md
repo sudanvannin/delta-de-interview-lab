@@ -132,7 +132,7 @@ EXPLAIN, predicados sargable, pruning e o que muda entre um banco de linhas e um
 - Comece pelo plano (EXPLAIN / EXPLAIN ANALYZE), não por palpite.
 - Não envolva a coluna filtrada em função; filtre por intervalos.
 - Em colunar, leia só as colunas e partições necessárias.
-- {'Otimize na ordem': 'dado lido, joins, agregações, depois índices e materialização.'}
+- Otimize na ordem: dado lido, joins, agregações, depois índices e materialização.
 
 **Pratique:** `sql.monthly-revenue`, `sql.cancel-rate-city`
 
@@ -178,7 +178,7 @@ Hash join, ordenar e varrer, intervalos, streaming com estado e como narrar a so
 
 **Leve para a entrevista:**
 
-- {'Tabela pequena num dict, grande percorrida uma vez': 'hash join.'}
+- Tabela pequena num dict, grande percorrida uma vez: hash join.
 - Ordenar e varrer transforma muitos problemas em O(n log n).
 - Streaming exige decidir o estado mínimo a guardar.
 - Narre entrada, bordas, abordagem e complexidade antes de codar.
@@ -389,7 +389,7 @@ O princípio que separa pipelines que você dorme tranquilo de pipelines que dup
 - Idempotente = rodar N vezes dá o mesmo estado que rodar uma.
 - Cada execução reconstrói a sua partição inteira.
 - Receba o intervalo como parâmetro; nunca dependa de 'hoje'.
-- {'Planeje backfill': 'parâmetro de data, lotes, custo e troca atômica.'}
+- Planeje backfill: parâmetro de data, lotes, custo e troca atômica.
 
 **Pratique:** `etl.idempotent-partition`, `etl.incremental-watermark`
 
@@ -456,7 +456,7 @@ Os testes que todo pipeline deveria ter, contratos com produtores e o que fazer 
 
 - Cheque freshness, volume, schema e conteúdo.
 - Cada teste é uma query que conta violações.
-- {'Decida por severidade': 'bloquear, quarentenar ou alertar.'}
+- Decida por severidade: bloquear, quarentenar ou alertar.
 - Contratos de dados tornam mudanças de schema explícitas e versionadas.
 
 **Pratique:** `etl.data-quality-report`, `py.validate-schema`, `py.reconcile-datasets`, `sql.dup-emails`
@@ -549,8 +549,8 @@ Transacional, snapshot periódico e snapshot acumulado, e por que saldo não se 
 **Leve para a entrevista:**
 
 - Transacional para eventos, periódico para estado no tempo, acumulado para processos com etapas.
-- {'Saldos e estoques são semi-aditivos': 'não se somam no tempo.'}
-- {'Razões são não aditivas': 'guarde numerador e denominador.'}
+- Saldos e estoques são semi-aditivos: não se somam no tempo.
+- Razões são não aditivas: guarde numerador e denominador.
 
 **Pratique:** `model.accumulating-snapshot`, `model.periodic-snapshot`, `model.design-rides-marketplace`
 
@@ -662,7 +662,7 @@ O que cada garantia significa de verdade e por que idempotência é o que torna 
 
 **Leve para a entrevista:**
 
-- {'Exactly-once na prática é efeito único': 'at-least-once + idempotência.'}
+- Exactly-once na prática é efeito único: at-least-once + idempotência.
 - Sinks idempotentes escrevem por chave determinística.
 - Dedupe por id precisa de watermark para limitar estado.
 - Checkpoints guardam offsets e estado para retomar após falha.
@@ -714,7 +714,7 @@ Como dividir o tempo, o que dizer em cada fase e os sinais que separam pleno de 
 - Esclareça requisitos e escreva as suposições antes de desenhar.
 - Estime volume e custo com ordens de grandeza.
 - Cada componente responde a um requisito.
-- {'Reserve tempo para qualidade, falhas e backfill': 'é onde o sênior aparece.'}
+- Reserve tempo para qualidade, falhas e backfill: é onde o sênior aparece.
 
 **Pratique:** `design.ad-click-aggregation`, `design.airbnb-lakehouse`, `design.cdc-to-lakehouse`, `design.llm-document-pipeline`
 

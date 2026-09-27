@@ -727,7 +727,7 @@ guides:
           print(f"entregas: {len(entregues)} para {len(eventos)} eventos")
           print(f"soma ingênua: {soma_ingenua} | soma com sink idempotente: {sum(tabela.values())}")
     takeaways:
-      - Exactly-once na prática é efeito único: at-least-once + idempotência.
+      - "Exactly-once na prática é efeito único: at-least-once + idempotência."
       - Sinks idempotentes escrevem por chave determinística.
       - Dedupe por id precisa de watermark para limitar estado.
       - Checkpoints guardam offsets e estado para retomar após falha.

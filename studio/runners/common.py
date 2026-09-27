@@ -48,10 +48,12 @@ def key_value(v):
 
 
 def _sort_key(row) -> str:
+    """Chave de ordenacao estavel para linhas ja normalizadas."""
     return json.dumps(row, default=str, sort_keys=True)
 
 
 def _cell_eq(a, b) -> bool:
+    """Igualdade de celulas com tolerancia :data:`TOL` para floats (inclusive dentro de listas)."""
     if isinstance(a, float) and isinstance(b, float):
         return abs(a - b) <= TOL
     if isinstance(a, list) and isinstance(b, list):
@@ -60,6 +62,13 @@ def _cell_eq(a, b) -> bool:
 
 
 def table(columns: list[str], rows: list, limit: int | None = None) -> dict:
+    """Tabela pronta para JSON.
+
+    :param columns: nomes das colunas.
+    :param rows: linhas.
+    :param limit: maximo de linhas exibidas (``row_count`` conta todas).
+    :returns: ``columns``, ``rows`` e ``row_count``.
+    """
     shown = rows if limit is None else rows[:limit]
     return {"columns": list(columns), "rows": [[display_value(v) for v in r] for r in shown], "row_count": len(rows)}
 

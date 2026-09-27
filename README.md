@@ -55,8 +55,12 @@ O Spark local liga em segundo plano (~30 s na primeira vez). Detalhes em [docs/u
 
 ```
 studio/                 o app delta
-  server.py             API (FastAPI)
+  server.py             fábrica do app FastAPI (studio.server:app)
+  api/                  routers por domínio (exercícios, quiz, plano, estudo, ...)
+  engines/              motores de execução (Strategy): SQL, Python, Spark, texto
   runners/              DuckDB, Python isolado, worker Spark
+  planner.py            plano de 4 semanas e guia do dia
+  plan_items.py         tipos de item do plano (Strategy)
   content/              exercícios, traduções, guias, biblioteca, quiz, simulados (YAML)
   static/               interface (JS puro + Monaco)
   datagen.py            dados mockados com seed fixa
@@ -70,7 +74,7 @@ docs/                   documentação
 ## Testes e validação
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests/test_studio.py -q        # 96 testes do app
+.venv\Scripts\python.exe -m pytest tests/test_studio.py -q        # 100 testes do app
 .venv\Scripts\python.exe -m studio.validate_content --spark       # todos os exercícios, inclusive Spark
 .venv\Scripts\python.exe -m studio.validate_content --guides      # guias (roda os exemplos) e biblioteca
 .venv\Scripts\python.exe -m pytest tests/test_solutions.py        # soluções do Spark Lab (lento)
