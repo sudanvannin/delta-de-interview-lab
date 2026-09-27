@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 _TEST_DIR = Path(tempfile.mkdtemp(prefix="onsite-tests-"))
 os.environ["ONSITE_STORE_DB"] = str(_TEST_DIR / "onsite.db")
 
-from studio import content, server  # noqa: E402
+from studio import content, engines, server  # noqa: E402
 from studio.runners import py_runner, sql_runner  # noqa: E402
 from studio.runners.common import compare  # noqa: E402
 from studio.validate_content import check_exercise  # noqa: E402
@@ -157,7 +157,7 @@ class SparkStub:
 @pytest.fixture
 def api_client(monkeypatch: pytest.MonkeyPatch):
     spark_stub = SparkStub()
-    monkeypatch.setattr(server, "spark", spark_stub)
+    monkeypatch.setattr(engines.get("spark"), "manager", spark_stub)
     with TestClient(server.app) as client:
         yield client
 
@@ -195,6 +195,25 @@ def test_api_runs_sql(api_client: TestClient) -> None:
     payload = response.json()
     assert payload["ok"] is True
     assert payload["result"]["rows"] == [[1]]
+
+
+def test_engine_registry_covers_every_exercise() -> None:
+    assert engines.names() == {"sql", "python", "spark", "text"}
+    for exercise in CATALOG.exercises.values():
+        engine = engines.get(exercise["engine"])
+        assert engine.name == exercise["engine"]
+        assert engine.validate(exercise) == []
+    with pytest.raises(engines.EngineError):
+        engines.get("cobol")
+
+
+def test_api_text_exercise_cannot_run_or_check(api_client: TestClient) -> None:
+    text_id = next(eid for eid, ex in CATALOG.exercises.items() if ex["engine"] == "text")
+
+    for route in ("/api/run", "/api/check"):
+        response = api_client.post(route, json={"id": text_id, "code": "anything"})
+        assert response.status_code == 400
+        assert response.json()["detail"]
 
 
 def test_api_check_updates_today_and_progress(api_client: TestClient) -> None:

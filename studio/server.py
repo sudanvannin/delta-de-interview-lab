@@ -12,14 +12,14 @@ from functools import lru_cache
 import markdown as md
 import yaml
 from fastapi import Body, FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from sparklab import progress as lab_progress
-from studio import content, datagen, planner, store
+from studio import content, datagen, engines, planner, store
+from studio.engines import EngineError
 from studio.paths import ROOT, STATIC
-from studio.runners import py_runner, sql_runner
-from studio.runners.spark_runner import manager as spark
+from studio.runners import sql_runner
 
 JUPYTER = "http://localhost:8888/lab/tree/"
 STATE: dict = {}
@@ -34,15 +34,24 @@ async def lifespan(_app):
     datagen.build()
     STATE["catalog"] = content.load()
     STATE["schema"] = sql_runner.schema()
-    if store.get_setting("auto_spark", "1") == "1":
-        spark.start()
-    threading.Thread(target=_warm_sql, daemon=True).start()
+    auto_heavy = store.get_setting("auto_spark", "1") == "1"
+    for engine in engines.all_engines():
+        if auto_heavy or not engine.heavy:
+            engine.start()
+    threading.Thread(target=_warm_engines, daemon=True).start()
     yield
-    spark.stop()
+    for engine in engines.all_engines():
+        engine.stop()
 
 
 app = FastAPI(title="delta", lifespan=lifespan)
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+
+@app.exception_handler(EngineError)
+async def engine_error(_request, exc: EngineError):
+    """Operacao nao suportada pelo motor (ex.: executar texto) vira HTTP 400 com a mensagem."""
+    return JSONResponse({"detail": str(exc)}, status_code=400)
 
 
 @app.middleware("http")
@@ -145,7 +154,7 @@ def bootstrap(lang: str = "en"):
 
 @app.get("/api/status")
 def status():
-    return {"spark": spark.status(), "jupyter": _port_open(8888), "duckdb": True}
+    return {"spark": engines.get("spark").status(), "jupyter": _port_open(8888), "duckdb": True}
 
 
 def _port_open(port: int) -> bool:
@@ -156,6 +165,7 @@ def _port_open(port: int) -> bool:
 
 @app.post("/api/spark/start")
 def spark_start():
+    spark = engines.get("spark")
     spark.start()
     return spark.status()
 
@@ -171,6 +181,7 @@ def reload_content():
 @app.get("/api/exercise/{eid}")
 def exercise(eid: str, lang: str = "en"):
     ex = ex_or_404(eid)
+    engine = engines.get(ex["engine"])
     st = store.status().get(eid) or {}
     schema = STATE["schema"]
     out = {k: ex.get(k) for k in ("id", "track", "level", "companies", "tags", "minutes", "engine",
@@ -188,8 +199,8 @@ def exercise(eid: str, lang: str = "en"):
         attempts=st.get("attempts", 0),
         solution_seen=bool(st.get("solution_seen")),
         has_setup=bool(ex.get("setup")),
-        setup=ex.get("setup") if ex["engine"] == "sql" else None,
-        writeup=store.get_writeup(eid) if ex["engine"] == "text" else None,
+        setup=ex.get("setup") if engine.shows_setup else None,
+        writeup=None if engine.executes_code else store.get_writeup(eid),
         check_mode=(ex.get("check") or {}).get("mode", "result"),
         ordered=bool((ex.get("check") or {}).get("ordered")),
     )
@@ -215,7 +226,7 @@ def solution(eid: str, lang: str = "en"):
     ex = ex_or_404(eid)
     store.mark_solution_seen(eid)
     return {"solution": ex.get("solution") or ex.get("reference"), "explain_html": render(ex.get("explain")),
-            "reference_html": render(tr(ex, "reference", lang)) if ex["engine"] == "text" else None}
+            "reference_html": None if engines.get(ex["engine"]).executes_code else render(tr(ex, "reference", lang))}
 
 
 @app.put("/api/exercise/{eid}/draft")
@@ -231,39 +242,21 @@ def reset_draft(eid: str):
     return {"ok": True}
 
 
-def _engine_run(engine: str, code: str, ex: dict | None) -> dict:
-    ex = ex or {}
-    if engine == "sql":
-        return sql_runner.run(code, ex.get("setup"))
-    if engine == "python":
-        return py_runner.run(code)
-    if engine == "spark":
-        return spark.request({"mode": "run", "code": code, "setup": ex.get("setup"), "conf": ex.get("conf")})
-    raise HTTPException(400, f"engine {engine} nao executa codigo")
-
-
 @app.post("/api/run")
 def run(body: dict = Body(...)):
+    """Executa codigo: no contexto de um exercicio (``id``) ou livre no Playground (``engine``)."""
     ex = catalog().exercises.get(body.get("id") or "")
-    engine = ex["engine"] if ex else body.get("engine", "sql")
-    return _engine_run(engine, body.get("code", ""), ex)
+    engine = engines.get(ex["engine"] if ex else body.get("engine", "sql"))
+    return engine.run(body.get("code", ""), ex)
 
 
 @app.post("/api/check")
 def check(body: dict = Body(...)):
+    """Corrige o codigo do aluno com a estrategia do motor do exercicio e registra a tentativa."""
     ex = ex_or_404(body.get("id", ""))
     code = body.get("code", "")
     store.save_draft(ex["id"], code)
-    eng = ex["engine"]
-    if eng == "sql":
-        res = sql_runner.check(code, ex["solution"], ex.get("setup"), ex.get("check"), cache_key=ex["id"])
-    elif eng == "python":
-        res = py_runner.check(code, ex["tests"])
-    elif eng == "spark":
-        res = spark.request({"mode": "check", "code": code, "solution": ex["solution"], "setup": ex.get("setup"),
-                             "conf": ex.get("conf"), "check": ex.get("check"), "cache_key": ex["id"]})
-    else:
-        raise HTTPException(400, "exercicio de texto: use /api/writeup")
+    res = engines.get(ex["engine"]).check(code, ex)
     passed = bool(res.get("passed"))
     store.record_attempt(ex["id"], ex["track"], passed, res.get("ms"), res.get("reason", ""))
     if passed:
@@ -601,12 +594,10 @@ def settings(body: dict = Body(...)):
     return {"ok": True}
 
 
-# aquece o cache de referencias SQL em segundo plano (primeira verificacao fica instantanea)
-def _warm_sql() -> None:
+def _warm_engines() -> None:
+    """Aquece em segundo plano os caches de correcao dos motores leves (a primeira verificacao fica instantanea)."""
     for ex in list(STATE.get("catalog").exercises.values()) if STATE.get("catalog") else []:
-        if ex["engine"] == "sql":
-            try:
-                sql_runner.check(ex["solution"], ex["solution"], ex.get("setup"), ex.get("check"), cache_key=ex["id"])
-            except Exception:  # noqa: BLE001
-                pass
+        engine = engines.get(ex["engine"])
+        if not engine.heavy:
+            engine.warm(ex)
 
