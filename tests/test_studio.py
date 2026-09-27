@@ -379,3 +379,22 @@ def test_guide_sources_follow_priority() -> None:
     assert planner.pick_guide(CATALOG, phase, {}, [], [deck])["reason"].startswith("Revis")
     assert planner.pick_guide(CATALOG, phase, {}, [], [])["reason"] == "Base da semana"
     assert planner.pick_guide(CATALOG, phase, dict.fromkeys(CATALOG.guides, {}), [], []) is None
+
+
+@pytest.mark.parametrize("lang", ["en", "pt"])
+def test_every_content_page_renders(api_client: TestClient, lang: str) -> None:
+    for gid in CATALOG.guides:
+        assert api_client.get(f"/api/guide/{gid}?lang={lang}").status_code == 200, gid
+    for eid in CATALOG.exercises:
+        assert api_client.get(f"/api/exercise/{eid}?lang={lang}").status_code == 200, eid
+    for deck in CATALOG.theory:
+        response = api_client.get(f"/api/quiz/{deck['id']}?n=100&lang={lang}")
+        assert response.status_code == 200 and response.json()["questions"], deck["id"]
+
+
+def test_yaml_list_item_with_colon_is_rejected() -> None:
+    import yaml
+
+    guide = yaml.safe_load("takeaways:\n  - Planeje backfill: lotes e custo\n")
+    assert content._text_list_errors(guide["takeaways"], "takeaways")
+    assert content._text_list_errors(["texto normal"], "takeaways") == []

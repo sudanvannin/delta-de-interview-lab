@@ -65,8 +65,8 @@ def validate_exercise(ex: dict, track: str) -> list[str]:
         if t not in TABLES:
             errs.append(f"{eid}: tabela desconhecida {t}")
     for f in ("hints", "companies", "tags", "rubric"):
-        if f in ex and not isinstance(ex[f], list):
-            errs.append(f"{eid}: {f} deve ser lista")
+        if f in ex:
+            errs += [f"{eid}: {e}" for e in _text_list_errors(ex[f], f)]
     try:
         engine = engines.get(ex.get("engine"))
     except engines.EngineError:
@@ -142,6 +142,7 @@ class Catalog:
                 opts = q.get("options") or []
                 if len(opts) < 2 or not isinstance(q.get("answer"), int) or not 0 <= q["answer"] < len(opts):
                     self.errors.append(f"pergunta invalida: {q.get('id')}")
+                self.errors += [f"pergunta {q.get('id')}: {e}" for e in _text_list_errors(opts, "options")]
         self.questions = {q["id"]: q for d in self.theory for q in d.get("questions") or []}
         self.pt_exercises, self.pt_questions = load_translations("pt")
         for m in self.mocks:
@@ -303,9 +304,23 @@ def validate_guide(g: dict, cat: "Catalog") -> list[str]:
         if ex.get("engine") not in runnable or not ex.get("code") or not ex.get("title"):
             errs.append(f"guia {gid}: exemplo {i + 1} precisa de title, engine ({'|'.join(sorted(runnable))}) e code")
     for f in ("takeaways", "pitfalls", "tags"):
-        if not isinstance(g.get(f), list):
-            errs.append(f"guia {gid}: {f} deve ser lista")
+        errs += [f"guia {gid}: {e}" for e in _text_list_errors(g.get(f), f)]
     return errs
+
+
+def _text_list_errors(value, field: str) -> list[str]:
+    """Confere que o campo e uma lista de textos.
+
+    Pega o erro classico de YAML: ``- Planeje backfill: lotes e custo`` sem aspas vira um dicionario.
+
+    :param value: valor do campo.
+    :param field: nome do campo, para a mensagem.
+    :returns: lista de problemas.
+    """
+    if not isinstance(value, list):
+        return [f"{field} deve ser lista"]
+    return [f"{field}[{i}] deve ser texto (item com ': ' no meio precisa de aspas no YAML): {item!r:.80}"
+            for i, item in enumerate(value) if not isinstance(item, str)]
 
 
 def validate_library(items: dict) -> list[str]:
@@ -398,6 +413,8 @@ def check_translation(en: dict, pt: dict, eid: str) -> list[str]:
         if en.get(field):
             if not isinstance(pt.get(field), list) or len(pt[field]) != len(en[field]):
                 errs.append(f"{eid}: {field} deve ter {len(en[field])} itens, na mesma ordem")
+            else:
+                errs += [f"{eid}: {e}" for e in _text_list_errors(pt[field], field)]
     return errs
 
 

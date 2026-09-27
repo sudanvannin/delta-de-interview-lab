@@ -63,7 +63,7 @@ guides:
       - Idempotente = rodar N vezes dá o mesmo estado que rodar uma.
       - Cada execução reconstrói a sua partição inteira.
       - Receba o intervalo como parâmetro; nunca dependa de 'hoje'.
-      - Planeje backfill: parâmetro de data, lotes, custo e troca atômica.
+      - "Planeje backfill: parâmetro de data, lotes, custo e troca atômica."
     pitfalls:
       - "INSERT INTO sem limpar a partição antes."
       - "Chaves com uuid() ou now() geradas no processamento."
@@ -322,7 +322,7 @@ guides:
     takeaways:
       - Cheque freshness, volume, schema e conteúdo.
       - Cada teste é uma query que conta violações.
-      - Decida por severidade: bloquear, quarentenar ou alertar.
+      - "Decida por severidade: bloquear, quarentenar ou alertar."
       - Contratos de dados tornam mudanças de schema explícitas e versionadas.
     pitfalls:
       - "Descobrir o problema pelo dashboard do usuário."
@@ -657,8 +657,8 @@ guides:
         note: Somar um saldo ao longo dos dias não significa nada; use o último valor ou a média.
     takeaways:
       - Transacional para eventos, periódico para estado no tempo, acumulado para processos com etapas.
-      - Saldos e estoques são semi-aditivos: não se somam no tempo.
-      - Razões são não aditivas: guarde numerador e denominador.
+      - "Saldos e estoques são semi-aditivos: não se somam no tempo."
+      - "Razões são não aditivas: guarde numerador e denominador."
     pitfalls:
       - "Somar número de assinantes de vários dias."
       - "Somar ou tirar média de percentuais já calculados."
