@@ -1,0 +1,647 @@
+# Guias de estudo: System Design e Comportamental.
+guides:
+  - id: design.interview-framework
+    track: design
+    title: O roteiro de 45 minutos de system design
+    minutes: 12
+    summary: Como dividir o tempo, o que dizer em cada fase e os sinais que separam pleno de sênior.
+    body: |
+      ## Por que ter um roteiro
+
+      System design de dados é uma conversa aberta. Sem estrutura, você passa 25 minutos desenhando o Kafka e não fala de qualidade, falhas nem custo, que é onde o nível sênior aparece. Um roteiro fixo te dá segurança e deixa o entrevistador conduzir os aprofundamentos.
+
+      ## As fases e o tempo
+
+      | Fase | Tempo | O que produzir |
+      |---|---|---|
+      | 1. Esclarecer requisitos | 5 min | consumidores, métricas, latência, volume, retenção, correção exigida |
+      | 2. Estimativas | 3-5 min | eventos/s de pico, GB/dia, TB/ano, custo aproximado |
+      | 3. Arquitetura de alto nível | 8 min | caixas e setas: fontes, ingestão, armazenamento, processamento, serviço |
+      | 4. Modelo de dados e armazenamento | 7 min | tabelas principais, grão, particionamento, formatos |
+      | 5. Processamento | 7 min | batch x streaming, janelas, joins, idempotência |
+      | 6. Qualidade, monitoramento, SLAs | 5 min | checagens, alertas, dono, reconciliação |
+      | 7. Falhas, backfill, reprocessamento | 5 min | o que acontece quando X cai, como refazer 2 anos |
+      | 8. Trade-offs e próximos passos | 3 min | o que você mudaria com 10x de volume ou outro requisito |
+
+      ## Fase 1 é a mais subestimada
+
+      Perguntas que valem ouro:
+
+      - Quem consome e com que frequência? (dashboard interno, cobrança, modelo de ML)
+      - Qual freshness é aceitável? Segundos, minutos, horas?
+      - Precisa ser exato (dinheiro) ou aproximado serve (tendência)?
+      - Volume hoje e crescimento esperado?
+      - Existe dado sensível (PII, LGPD/GDPR)?
+
+      Anote as respostas e as suposições no quadro. Você vai voltar a elas para justificar cada escolha.
+
+      ## Sinais de nível sênior
+
+      - Justifica cada componente por um requisito, não por moda.
+      - Fala de idempotência, reprocessamento e dados atrasados sem ser perguntado.
+      - Traz números (volume, custo) e ordens de grandeza.
+      - Nomeia trade-offs e o que muda se o requisito mudar.
+      - Pensa em operação: quem é alertado, runbooks, custo mensal.
+
+      ## Como isso aparece na entrevista
+
+      Os exercícios de System Design do app seguem esse roteiro no template. Treine com o timer de 45 minutos e, no fim, marque a rubrica antes de abrir a resposta modelo.
+    examples: []
+    takeaways:
+      - Esclareça requisitos e escreva as suposições antes de desenhar.
+      - Estime volume e custo com ordens de grandeza.
+      - Cada componente responde a um requisito.
+      - Reserve tempo para qualidade, falhas e backfill: é onde o sênior aparece.
+    pitfalls:
+      - "Começar pelo Kafka sem saber quem consome o dado."
+      - "Gastar metade do tempo num componente e não falar de falhas."
+      - "Listar tecnologias sem justificar a escolha."
+    exercises: [design.ad-click-aggregation, design.airbnb-lakehouse, design.cdc-to-lakehouse, design.llm-document-pipeline]
+    decks: [pipelines, streaming]
+    tags: [system design, requirements, estimation, trade-offs]
+    references:
+      - {ref: sdi-bytebytego, where: "O framework de 4 passos para entrevistas de system design (vol. 1)"}
+      - {ref: sd-primer, where: "Como abordar uma entrevista de system design"}
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., cap. 1: confiabilidade, escalabilidade e manutenibilidade"}
+      - {ref: bytebytego-sd101, where: "Conceitos de system design em diagramas"}
+      - {ref: exponent-de, where: "Formato das rodadas de data engineering"}
+
+  - id: design.back-of-envelope
+    track: design
+    title: Estimativas de guardanapo
+    minutes: 10
+    summary: Os números de referência e o método para estimar throughput, armazenamento e custo em dois minutos.
+    body: |
+      ## Para que servem
+
+      Estimativas mostram se a arquitetura precisa de 1 máquina ou de 100, se cabe em memória, e se streaming é necessário. O entrevistador não quer precisão, quer **ordem de grandeza** e raciocínio explícito.
+
+      ## Conversões que você usa sempre
+
+      | Conta | Valor |
+      |---|---|
+      | segundos por dia | ~86.400 (arredonde para 100 mil) |
+      | 1 milhão por dia | ~12 por segundo em média |
+      | 1 bilhão por dia | ~12 mil por segundo em média |
+      | pico | 2x a 10x a média, dependendo do produto |
+      | 1 KB x 1 bilhão | 1 TB |
+
+      ## Latências em ordem de grandeza
+
+      | Operação | Ordem |
+      |---|---|
+      | leitura em memória | nanossegundos a microssegundos |
+      | leitura aleatória em SSD | dezenas a centenas de microssegundos |
+      | ida e volta na mesma região de datacenter | ~0,5 ms |
+      | ida e volta entre continentes | ~100-150 ms |
+
+      A tabela clássica "latency numbers every programmer should know" está na biblioteca.
+
+      ## Tamanhos e compressão
+
+      - Um evento JSON típico de produto tem de centenas de bytes a poucos KB.
+      - Em Parquet com compressão, o mesmo dado costuma ocupar várias vezes menos que em JSON (ordem de 3x a 10x, depende das colunas).
+      - Replicação e réplicas multiplicam o armazenamento bruto (Kafka com fator 3, por exemplo).
+
+      ## O método em quatro linhas
+
+      1. Eventos por dia -> eventos por segundo (média e pico).
+      2. Tamanho por evento -> GB por dia bruto.
+      3. Formato e compressão -> GB por dia armazenado; x retenção -> total.
+      4. Throughput necessário -> número de partições/nós, sempre com folga.
+
+      Diga as suposições em voz alta: "assumo 500 bytes por evento e pico de 3x".
+
+      ## Como isso aparece na entrevista
+
+      "10 bilhões de impressões por dia": ~115 mil por segundo em média, ~350 mil no pico com 3x; a 300 bytes, ~3 TB/dia bruto, algumas centenas de GB/dia em Parquet. Com esses números, fica claro que o fluxo precisa de Kafka particionado e processamento distribuído.
+    examples:
+      - title: Calculadora de guardanapo
+        engine: python
+        code: |
+          def estimar(eventos_dia, bytes_evento, pico=3, compressao=5, retencao_dias=365, replicas=1):
+              media = eventos_dia / 86_400
+              bruto_dia = eventos_dia * bytes_evento
+              armazenado = bruto_dia / compressao * replicas
+              return {
+                  "eventos/s média": f"{media:,.0f}",
+                  "eventos/s pico": f"{media * pico:,.0f}",
+                  "bruto por dia": f"{bruto_dia / 1e9:,.1f} GB",
+                  "Parquet por dia": f"{armazenado / 1e9:,.1f} GB",
+                  "retenção total": f"{armazenado * retencao_dias / 1e12:,.1f} TB",
+              }
+
+          for nome, cenario in [("ads 10B/dia", dict(eventos_dia=10e9, bytes_evento=300)),
+                                ("app 50M/dia", dict(eventos_dia=50e6, bytes_evento=800, pico=5))]:
+              print(nome, estimar(**cenario))
+    takeaways:
+      - 1 bilhão por dia é ~12 mil por segundo; o pico é 2x a 10x.
+      - Ordem de grandeza importa mais que precisão.
+      - Diga as suposições de tamanho, pico e compressão.
+      - Converta sempre em número de partições/nós com folga.
+    pitfalls:
+      - "Esquecer o pico e dimensionar pela média."
+      - "Ignorar replicação no cálculo de armazenamento."
+      - "Passar 10 minutos fazendo conta; 2 a 5 minutos bastam."
+    exercises: [design.ad-click-aggregation, design.netflix-viewing-history, design.ride-metrics-streaming]
+    decks: [storage]
+    tags: [estimation, scalability, system design, storage]
+    references:
+      - {ref: latency-numbers, where: "A tabela de latências atribuída a Jeff Dean e Peter Norvig"}
+      - {ref: sdi-bytebytego, where: "Estimativas de back-of-the-envelope (vol. 1)"}
+      - {ref: sd-primer, where: "Seção de números de referência e potências de dois"}
+
+  - id: design.storage-choices
+    track: design
+    title: Onde guardar os dados
+    minutes: 12
+    summary: OLTP x OLAP, data lake, warehouse e lakehouse, table formats e armazenamento online de baixa latência.
+    body: |
+      ## Duas famílias
+
+      - **OLTP** (Postgres, MySQL, DynamoDB): muitas leituras e escritas pequenas por chave, transações, baixa latência. Fonte dos dados de negócio.
+      - **OLAP** (Snowflake, BigQuery, Redshift, Databricks, DuckDB): varreduras grandes, agregações, armazenamento colunar. Onde a análise acontece.
+
+      Não rode analytics pesado no banco de produção; replique (CDC) para o ambiente analítico.
+
+      ## Lake, warehouse e lakehouse
+
+      | | Data lake | Warehouse | Lakehouse |
+      |---|---|---|---|
+      | Onde | object storage (S3, GCS, ADLS) | armazenamento gerenciado do fornecedor | object storage + table format |
+      | Formato | arquivos (Parquet, JSON) | proprietário | Parquet + Delta/Iceberg/Hudi |
+      | ACID | não | sim | sim (via transaction log) |
+      | Custo de armazenamento | baixo | maior | baixo |
+      | Engines | várias | a do fornecedor | várias (Spark, Trino, Flink, warehouses) |
+
+      O lakehouse junta o custo e a abertura do lake com transações, time travel e MERGE do warehouse.
+
+      ## Formatos de arquivo
+
+      - **Parquet/ORC**: colunares, para analytics.
+      - **Avro**: por linha, com schema e evolução; bom para eventos em trânsito (Kafka) e ingestão.
+      - **JSON/CSV**: fáceis de gerar, caros de consultar; só na borda (bronze).
+
+      ## Armazenamento online
+
+      Quando um serviço precisa ler um valor em milissegundos (feature de ML, "continuar assistindo"), o warehouse não serve. Use key-value (Redis, DynamoDB, Cassandra, Bigtable) alimentado pelo pipeline, com a chave de acesso definida pela consulta do serviço.
+
+      ## Cache
+
+      Resultados muito lidos e pouco alterados (dashboards, agregados) podem ser materializados ou cacheados. Pergunte: qual a tolerância a dado velho?
+
+      ## Como isso aparece na entrevista
+
+      "Onde você guardaria X?" A resposta boa começa pelo padrão de acesso (varredura analítica, busca por chave, latência) e pela necessidade de transações, e só então nomeia a tecnologia.
+    examples: []
+    takeaways:
+      - OLTP serve a aplicação; OLAP serve a análise.
+      - Lakehouse = object storage barato + table format com ACID.
+      - Parquet para analytics, Avro para eventos em trânsito.
+      - Latência de milissegundos por chave pede key-value, não warehouse.
+    pitfalls:
+      - "Rodar consultas analíticas no banco de produção."
+      - "Servir uma API de baixa latência direto do warehouse."
+      - "Escolher tecnologia antes de descrever o padrão de acesso."
+    exercises: [design.airbnb-lakehouse, design.feature-store, design.netflix-viewing-history]
+    decks: [storage]
+    tags: [storage, lakehouse, warehouse, table formats, key-value]
+    references:
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., cap. 3 (Storage and Retrieval): OLTP x OLAP e armazenamento colunar"}
+      - {ref: paper-lakehouse, where: "Lake, warehouse e lakehouse comparados pelos autores"}
+      - {ref: paper-dremel, where: "Armazenamento colunar aninhado"}
+      - {ref: iceberg-spec, where: "Como um table format guarda snapshots"}
+      - {ref: kleppmann-cp-ap, where: "Falar de consistência sem cair na armadilha do CAP"}
+
+  - id: design.batch-vs-streaming
+    track: design
+    title: Batch ou streaming?
+    minutes: 10
+    summary: Os critérios para escolher, o meio-termo do micro-batch e como reconciliar os dois mundos.
+    body: |
+      ## Critérios
+
+      | Critério | Favorece batch | Favorece streaming |
+      |---|---|---|
+      | Freshness exigida | horas ou dia | segundos ou minutos |
+      | Correção | recalcular tudo é simples | exige tratar atraso, duplicatas, estado |
+      | Custo | cluster sobe, roda e desliga | infraestrutura sempre ligada |
+      | Complexidade operacional | menor | maior (estado, checkpoints, on-call) |
+      | Caso típico | relatórios, faturamento mensal, treino de modelo | fraude, preço dinâmico, alertas, feeds |
+
+      ## O meio-termo
+
+      Muitos requisitos de "tempo real" aceitam 5 a 15 minutos. **Micro-batch** (Structured Streaming com trigger de minutos, ou um job incremental agendado a cada 10 minutos) entrega isso com complexidade bem menor que streaming contínuo.
+
+      ## Arquiteturas híbridas
+
+      - **Lambda**: streaming para o rápido, batch para o correto, combinados na leitura. Custa manter duas lógicas.
+      - **Kappa**: só streaming; reprocessar é reler o log. Exige log com retenção e jobs idempotentes.
+      - **Streaming para lakehouse**: eventos gravados continuamente em Delta/Iceberg; o mesmo código roda em batch para backfill. É o padrão mais comum hoje.
+
+      ## Reconciliação
+
+      Quando o dado vira dinheiro (anúncios, pagamentos), mesmo com streaming há um batch diário que recalcula a partir da fonte e compara. Divergências acima de um limite geram alerta e correção.
+
+      ## Como isso aparece na entrevista
+
+      Diga o requisito de freshness em voz alta, escolha, e explique o custo da escolha. "Faria micro-batch de 5 minutos porque o dashboard é consultado de hora em hora; se precisar de segundos, migro essa parte para streaming" é uma ótima resposta.
+    examples: []
+    takeaways:
+      - A freshness exigida decide, não a moda.
+      - Micro-batch resolve a maioria dos "tempo real" com menos complexidade.
+      - Streaming para lakehouse permite reusar o código em backfills.
+      - Dinheiro pede reconciliação batch mesmo com streaming.
+    pitfalls:
+      - "Streaming para um relatório diário."
+      - "Duas lógicas divergentes numa arquitetura lambda sem teste de equivalência."
+    exercises: [design.ride-metrics-streaming, design.ad-click-aggregation]
+    decks: [streaming, pipelines]
+    tags: [batch, streaming, micro-batch, lambda, kappa]
+    references:
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., caps. 10 (Batch Processing) e 11 (Stream Processing)"}
+      - {ref: paper-dataflow, where: "Correção, latência e custo como eixos de decisão"}
+      - {ref: streaming-systems-book, where: "Cap. 1: Streaming 101"}
+      - {ref: db-inside-out, where: "O log unificando batch e streaming"}
+
+  - id: design.reliability
+    track: design
+    title: Confiabilidade de pipelines
+    minutes: 11
+    summary: Idempotência, retries, DLQ, backpressure, observabilidade e SLOs, e como falar de falhas com confiança.
+    body: |
+      ## Assuma que tudo falha
+
+      Máquinas caem, APIs dão timeout, mensagens chegam duplicadas ou fora de ordem, schemas mudam sem aviso. Um bom desenho responde, para cada componente: **o que acontece quando ele falha e como o sistema se recupera sem intervenção manual**.
+
+      ## Ferramentas de confiabilidade
+
+      - **Idempotência**: reexecutar não muda o resultado (upsert por chave, overwrite de partição).
+      - **Retries com backoff e jitter**: para erros transitórios; com limite de tentativas.
+      - **Dead letter queue (DLQ)**: mensagens que falham repetidamente vão para uma fila à parte, com o motivo, para análise e reprocessamento. O pipeline principal segue.
+      - **Backpressure**: quando o consumidor não acompanha, o sistema desacelera a leitura em vez de estourar memória; Kafka absorve picos guardando o atraso (lag).
+      - **Checkpoints**: permitem retomar do ponto em que parou.
+      - **Isolamento**: uma fonte ruim não deve derrubar as outras (jobs e filas separados).
+
+      ## Observabilidade
+
+      Métricas que todo pipeline deve expor: atraso (lag/freshness), volume processado, taxa de erro, tamanho da DLQ, duração dos jobs e custo. Alertas por **sintoma** (o dado de ontem não chegou até 7h) valem mais que alertas por causa (CPU alta).
+
+      ## SLA, SLO e SLI
+
+      - **SLI**: o indicador medido (ex.: % de dias em que a tabela ficou pronta até 7h).
+      - **SLO**: a meta interna (99% dos dias).
+      - **SLA**: o compromisso com o cliente, com consequências.
+
+      ## Runbooks e custo
+
+      Para cada alerta, um runbook: o que checar, como reprocessar, quem chamar. E um olhar para custo: pipelines que reprocessam tudo todo dia ou clusters superdimensionados são problemas de confiabilidade financeira.
+
+      ## Como isso aparece na entrevista
+
+      Depois que você desenha, o entrevistador vai "quebrar" peças: "e se o Spark cair no meio?", "e se a API externa ficar fora por 2 horas?". Responda com o mecanismo (checkpoint, retry, DLQ, idempotência) e o impacto no usuário.
+    examples:
+      - title: Retry, DLQ e processamento que continua
+        engine: python
+        code: |
+          import random
+
+          random.seed(11)
+
+          def processa(msg):
+              if msg["payload"] is None:
+                  raise ValueError("payload vazio")           # erro permanente
+              if random.random() < 0.3:
+                  raise TimeoutError("timeout")               # erro transitório
+              return msg["id"]
+
+          ok, dlq = [], []
+          for msg in [{"id": i, "payload": None if i == 4 else f"dado{i}"} for i in range(1, 9)]:
+              for tentativa in range(1, 4):
+                  try:
+                      ok.append(processa(msg))
+                      break
+                  except TimeoutError:
+                      if tentativa == 3:
+                          dlq.append((msg["id"], "timeout após 3 tentativas"))
+                  except ValueError as e:
+                      dlq.append((msg["id"], str(e)))
+                      break
+          print("processadas:", ok)
+          print("dead letter:", dlq)
+    takeaways:
+      - Para cada componente, diga como falha e como se recupera.
+      - Idempotência, retry com backoff, DLQ e checkpoints são o kit básico.
+      - Alerte por sintoma (freshness, volume) com runbook.
+      - Defina SLOs medidos por SLIs.
+    pitfalls:
+      - "Desenho sem nenhuma menção a falhas."
+      - "Retry infinito em erro permanente."
+      - "Alertas sem dono e sem runbook."
+    exercises: [design.data-quality-platform, design.llm-document-pipeline, etl.retry-backoff]
+    decks: [pipelines, streaming]
+    tags: [reliability, retries, dead letter, observability, slo]
+    references:
+      - {ref: sre-slo, where: "SLI, SLO e SLA"}
+      - {ref: sre-monitoring, where: "Alertas por sintoma e sinais de ouro"}
+      - {ref: sre-overload, where: "Proteção contra sobrecarga e backpressure"}
+      - {ref: aws-retries-jitter, where: "Timeouts, retries e jitter"}
+      - {ref: aws-idempotent-apis, where: "Retries seguros com idempotência"}
+
+  - id: design.platform-components
+    track: design
+    title: O cardápio de componentes
+    minutes: 11
+    summary: Para que serve cada peça comum de uma plataforma de dados e quando ela entra no seu desenho.
+    body: |
+      ## Ingestão
+
+      - **Kafka / Kinesis / Pub/Sub**: barramento de eventos durável e particionado; desacopla produtores de consumidores e absorve picos.
+      - **Debezium / CDC gerenciado**: replica bancos de produção sem pesar neles.
+      - **Conectores e ingestão gerenciada** (Kafka Connect, Fivetran, Airbyte): SaaS e bancos para o lake/warehouse.
+
+      ## Processamento
+
+      - **Spark**: batch em larga escala e micro-batch streaming; padrão em lakehouses.
+      - **Flink**: streaming com estado e latência de milissegundos.
+      - **dbt**: transformações SQL versionadas e testadas dentro do warehouse/lakehouse.
+      - **SQL engines** (Trino, warehouses): consulta interativa sobre o lake.
+
+      ## Armazenamento
+
+      - **Object storage + Delta/Iceberg**: camada bronze/silver/gold barata e aberta.
+      - **Warehouse** (Snowflake, BigQuery, Redshift): analytics gerenciado.
+      - **Key-value** (Redis, DynamoDB, Cassandra): servir valores por chave em milissegundos.
+      - **OLAP em tempo real** (Druid, Pinot, ClickHouse): dashboards de baixa latência sobre eventos recentes.
+
+      ## Orquestração e governança
+
+      - **Airflow / Dagster / Prefect**: agendamento, dependências, retries, backfills.
+      - **Catálogo e lineage** (Unity Catalog, DataHub, OpenLineage): descobrir dados, saber quem depende de quê, aplicar permissões.
+      - **Qualidade** (dbt tests, Great Expectations, Soda, monitores): checagens e alertas.
+
+      ## ML
+
+      - **Feature store**: consistência entre features de treino (offline) e de serving (online), com correção temporal (point-in-time).
+
+      ## Como escolher sem decorar
+
+      Para cada caixa do desenho, diga a **função** primeiro ("preciso de um log durável e reprocessável entre a coleta e o processamento") e depois a ferramenta ("Kafka, porque o time já opera e precisamos de 7 dias de retenção"). Entrevistadores não procuram a ferramenta certa; procuram o motivo certo.
+
+      ## Como isso aparece na entrevista
+
+      Em todo system design. Um bom hábito: para cada componente, mencione uma alternativa e por que não a escolheu.
+    examples: []
+    takeaways:
+      - Nomeie a função da caixa antes da ferramenta.
+      - Kafka desacopla e absorve picos; Spark e Flink processam; dbt transforma no warehouse.
+      - Key-value para servir; OLAP de tempo real para dashboards de eventos recentes.
+      - Catálogo, lineage e qualidade fazem parte do desenho, não são extra.
+    pitfalls:
+      - "Colocar todas as ferramentas conhecidas no desenho."
+      - "Não citar alternativas nem o motivo da escolha."
+    exercises: [design.cdc-to-lakehouse, design.feature-store, design.data-quality-platform, design.airbnb-lakehouse]
+    decks: [storage, pipelines]
+    tags: [system design, kafka, spark, lakehouse, feature store]
+    references:
+      - {ref: fundamentals-de, where: "O ciclo de vida da engenharia de dados e suas ferramentas"}
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., cap. 12: combinando sistemas especializados"}
+      - {ref: huyen-realtime-ml, where: "Feature stores e ML em tempo real"}
+      - {ref: fowler-data-mesh, where: "Plataforma de dados e responsabilidade por domínio"}
+      - {ref: paper-lakehouse, where: "A camada de armazenamento aberta que liga os componentes"}
+
+  - id: behavioral.star-method
+    track: behavioral
+    title: STAR sem enrolação
+    minutes: 9
+    summary: Como estruturar uma história de 2 minutos que responde a pergunta, mostra o seu papel e termina com números.
+    body: |
+      ## A estrutura
+
+      | Parte | Peso | O que dizer |
+      |---|---|---|
+      | **S**ituation | ~15% | contexto mínimo: empresa, sistema, escala, o problema |
+      | **T**ask | ~10% | qual era a SUA responsabilidade ou objetivo |
+      | **A**ction | ~50% | o que VOCÊ fez, passo a passo, e por quê |
+      | **R**esult | ~25% | o resultado com números e o que você aprendeu |
+
+      A maioria dos candidatos gasta a história inteira na situação. O entrevistador avalia a **ação**.
+
+      ## "Eu", não "nós"
+
+      Trabalho é em time, mas a entrevista avalia você. Diga "nós decidimos migrar" uma vez e em seguida "eu propus X, eu escrevi Y, eu convenci Z". Se você não sabe o que foi seu, o entrevistador também não vai saber.
+
+      ## Resultados com números
+
+      Latência de 3 h para 20 min, custo 39% menor, 0 incidentes em 6 meses, 12 horas por semana economizadas do time. Se não tiver o número exato, dê a ordem de grandeza honestamente ("cerca de 30%").
+
+      ## Follow-ups
+
+      Prepare-se para: "o que você faria diferente?", "qual foi a maior dificuldade?", "como mediu?", "quem discordou?". Guarde detalhes técnicos na manga para esses momentos, em vez de colocá-los na primeira versão.
+
+      ## Duração
+
+      Mire em 2 a 3 minutos para a versão principal. Treine em voz alta e cronometre: o timer dos exercícios comportamentais do app serve para isso.
+
+      ## Como isso aparece na entrevista
+
+      Toda empresa tem rodada comportamental; na Amazon, quase toda rodada tem uma ou duas perguntas de Leadership Principles. Histórias boas, repetidas com naturalidade, valem tanto quanto um bom SQL.
+    examples: []
+    takeaways:
+      - Metade do tempo na ação; situação curta.
+      - Fale 'eu' para o que foi seu.
+      - Termine com números e um aprendizado.
+      - 2 a 3 minutos, treinado em voz alta.
+    pitfalls:
+      - "Contexto longo demais e ação vaga."
+      - "Só 'nós', sem deixar claro o seu papel."
+      - "Resultado sem nenhuma medida."
+    exercises: [beh.ownership-pipeline-failure, beh.dive-deep-discrepancy, beh.impactful-project]
+    decks: []
+    tags: [star, behavioral, storytelling]
+    references:
+      - {ref: amazon-interviewing, where: "O método STAR descrito pela própria Amazon"}
+      - {ref: tih-behavioral, where: "Como estruturar e preparar respostas"}
+      - {ref: tih-behavioral-questions, where: "As perguntas mais comuns"}
+
+  - id: behavioral.amazon-lps
+    track: behavioral
+    title: Leadership Principles da Amazon para DE
+    minutes: 11
+    summary: Os princípios que mais aparecem para engenheiros de dados, o que cada um quer ouvir e que história usar.
+    body: |
+      ## Como a Amazon usa os LPs
+
+      Cada entrevistador do loop recebe alguns Leadership Principles para avaliar e faz perguntas comportamentais sobre eles, geralmente misturadas às técnicas. Um **bar raiser** avalia se você eleva o nível do time. Tenha histórias para os princípios abaixo.
+
+      ## Os que mais caem para DE
+
+      | Princípio | O que querem ouvir | História típica de DE |
+      |---|---|---|
+      | Customer Obsession | você partiu da necessidade de quem usa o dado | dashboard que levava a decisões erradas; você mudou a métrica |
+      | Ownership | você assumiu além do seu escopo e não culpou ninguém | incidente de pipeline de outro time que você resolveu |
+      | Dive Deep | você investigou até a causa raiz com dados | dois relatórios com números diferentes |
+      | Invent and Simplify | você simplificou algo complexo | 30 jobs substituídos por um framework |
+      | Bias for Action | você decidiu com informação incompleta, de forma reversível | correção rápida com plano de rollback |
+      | Insist on the Highest Standards | você não aceitou qualidade baixa | testes de dados antes de publicar |
+      | Frugality | você fez mais com menos | redução de custo de Spark/cloud |
+      | Earn Trust | você admitiu um erro e reconstruiu a confiança | um bug seu que afetou um relatório |
+      | Have Backbone; Disagree and Commit | discordou com dados e, decidido, se comprometeu | definição de métrica com a qual não concordava |
+      | Deliver Results | entregou apesar de obstáculos | prazo apertado com escopo negociado |
+
+      ## Dicas
+
+      - Uma história pode servir a dois ou três princípios; adapte a ênfase.
+      - Evite histórias em que tudo deu certo sem conflito: elas não mostram julgamento.
+      - Para Earn Trust e erros, escolha um erro real com impacto e mostre o que mudou depois (testes, processos).
+      - Leia o texto oficial dos LPs (na biblioteca) e use o vocabulário deles com naturalidade.
+
+      ## Como isso aparece na entrevista
+
+      "Tell me about a time you disagreed with your manager", "a time you had to dive deep into data", "a time you made a mistake". Espere follow-ups que testam se a história é sua e verdadeira.
+    examples: []
+    takeaways:
+      - Cada entrevistador avalia alguns LPs; tenha histórias para os principais.
+      - Uma boa história cobre dois ou três princípios.
+      - Erros e conflitos reais valem mais que histórias perfeitas.
+    pitfalls:
+      - "Histórias genéricas sem números nem decisões suas."
+      - "Culpar outro time em histórias de Ownership."
+    exercises: [beh.customer-obsession, beh.ownership-pipeline-failure, beh.dive-deep-discrepancy, beh.bias-for-action, beh.disagree-and-commit, beh.frugality-cloud-cost, beh.earn-trust-mistake]
+    decks: []
+    tags: [leadership principles, amazon, behavioral]
+    references:
+      - {ref: amazon-lps, where: "Texto oficial dos Leadership Principles"}
+      - {ref: amazon-interviewing, where: "Como os princípios entram no loop"}
+      - {ref: tih-behavioral, where: "Preparação de histórias por competência"}
+
+  - id: behavioral.story-bank
+    track: behavioral
+    title: Seu banco de histórias
+    minutes: 9
+    summary: Como montar 6 a 8 histórias reutilizáveis que cobrem quase todas as perguntas comportamentais.
+    body: |
+      ## Por que um banco
+
+      As perguntas mudam de nome, mas pedem os mesmos tipos de situação. Com 6 a 8 histórias bem preparadas você responde quase tudo sem improvisar.
+
+      ## As categorias que cobrem a maioria
+
+      1. **Maior impacto** (projeto de que você mais se orgulha, com números).
+      2. **Falha ou erro** seu e o que mudou depois.
+      3. **Conflito** com colega, gestor ou outro time, resolvido com dados.
+      4. **Investigação profunda** de um problema de dados.
+      5. **Prazo apertado** ou decisão com informação incompleta.
+      6. **Simplificação** ou melhoria de processo.
+      7. **Liderança sem autoridade** (convencer, mentorar, puxar uma iniciativa).
+      8. **Aprendizado rápido** de uma tecnologia ou domínio novo.
+
+      ## Monte a matriz
+
+      Uma tabela com as histórias nas linhas e as perguntas/princípios nas colunas, marcando onde cada uma serve. Garanta que toda coluna tenha pelo menos duas histórias (para não repetir a mesma com o mesmo entrevistador).
+
+      ## Para cada história, anote
+
+      - Título curto para lembrar ("migração do Airflow", "o dashboard de receita duplicada").
+      - Números do resultado.
+      - Sua decisão mais difícil e a alternativa descartada.
+      - O que faria diferente.
+
+      ## Treino
+
+      - Escreva no editor do app com o template STAR, depois conte em voz alta em 2 minutos, em inglês.
+      - Grave um áudio e ouça: repetição de "we", contexto longo e falta de números aparecem na hora.
+      - Revise a matriz antes de cada entrevista, pela lista de LPs ou valores da empresa.
+
+      ## Como isso aparece na entrevista
+
+      Ter o banco pronto tira a ansiedade das rodadas comportamentais e deixa você mais presente para ouvir os follow-ups.
+    examples: []
+    takeaways:
+      - 6 a 8 histórias cobrem quase todas as perguntas.
+      - Monte a matriz história x pergunta e tenha dois candidatos por pergunta.
+      - Anote números, a decisão difícil e o que faria diferente.
+      - Treine em voz alta, em inglês, com tempo.
+    pitfalls:
+      - "Improvisar histórias na hora."
+      - "Usar a mesma história duas vezes com o mesmo entrevistador."
+    exercises: [beh.impactful-project, beh.conflict-teammate-stakeholder, beh.earn-trust-mistake, beh.learn-new-technology-fast, beh.invent-and-simplify]
+    decks: []
+    tags: [behavioral, story bank, star]
+    references:
+      - {ref: tih-behavioral-questions, where: "Lista de perguntas para montar a matriz"}
+      - {ref: tih-behavioral, where: "Como preparar e treinar as histórias"}
+      - {ref: ace-ds-interview, where: "Parte comportamental de entrevistas de dados"}
+
+  - id: behavioral.english-for-interviews
+    track: behavioral
+    title: Inglês para a entrevista
+    minutes: 10
+    summary: Frases prontas para esclarecer, pensar em voz alta, pedir tempo, discordar e fechar, mais vocabulário de DE.
+    body: |
+      ## Esclarecer antes de resolver
+
+      - *"Before I start, can I ask a few clarifying questions?"*
+      - *"Just to make sure I understand: we want one row per user per day, right?"*
+      - *"Should I assume the data can have duplicates?"*
+      - *"What's the expected scale? Are we talking millions or billions of rows?"*
+
+      ## Pensar em voz alta
+
+      - *"Let me think out loud for a second."* (e pense, em voz alta)
+      - *"My first idea is a window function; let me check if it handles ties."*
+      - *"I'll start with a simple version and then optimize."*
+      - *"The trade-off here is latency versus cost."*
+
+      ## Pedir tempo e se recuperar
+
+      - *"Can I take a minute to think about this?"*
+      - *"I made a mistake here; let me fix the join condition."* (admitir um erro com calma é sinal positivo)
+      - *"I'm not sure about the exact syntax, but the idea is..."*
+
+      ## Discordar com respeito
+
+      - *"I see your point. One concern I have is..."*
+      - *"Another option would be X; the advantage is..."*
+      - *"If that's the requirement, I'd change my design to..."*
+
+      ## Fechar
+
+      - *"To summarize: I'd ingest with Kafka, process with Spark, and store in Delta, because..."*
+      - *"If I had more time, I'd add data quality checks and a backfill plan."*
+
+      ## Vocabulário de DE que vale ter na ponta da língua
+
+      | Termo | Uso |
+      |---|---|
+      | *grain* | "the grain of this fact table is one row per booking" |
+      | *fan-out* | "joining the payments here would fan out the rows" |
+      | *backfill* | "we'd need to backfill two years of data" |
+      | *idempotent* | "the job is idempotent, so retries are safe" |
+      | *late-arriving data* | "we handle late-arriving events with a watermark" |
+      | *skew* | "the join is skewed on New York" |
+      | *upsert* | "we upsert by the natural key" |
+
+      ## Pronúncia de termos comuns
+
+      Algumas palavras que brasileiros costumam tropeçar: *data* ("dêi-ta" ou "dá-ta", ambos aceitos), *query* ("kuí-ri"), *schema* ("skí-ma"), *cache* ("kéch", como *cash*), *queue* ("kiú"), *SQL* (dizer as letras ou "síquel", os dois são comuns).
+
+      ## Como isso aparece na entrevista
+
+      Clareza pesa mais que sotaque. Frases curtas, estrutura clara e perguntas de esclarecimento passam segurança. Treine os exercícios do app lendo o enunciado em inglês (botão EN) e respondendo em voz alta.
+    examples: []
+    takeaways:
+      - Comece com perguntas de esclarecimento.
+      - Narre o raciocínio em frases curtas.
+      - Admitir e corrigir um erro com calma é bem visto.
+      - Feche com um resumo e o que faria com mais tempo.
+    pitfalls:
+      - "Ficar em silêncio pensando; o entrevistador não vê seu raciocínio."
+      - "Frases longas e traduzidas do português."
+    exercises: [beh.conflict-teammate-stakeholder, beh.disagree-and-commit, beh.learn-new-technology-fast]
+    decks: []
+    tags: [english, communication, behavioral]
+    references:
+      - {ref: tih-behavioral, where: "Estrutura das respostas em inglês"}
+      - {ref: exponent-de, where: "Como as rodadas de DE são conduzidas"}
+      - {ref: amazon-interviewing, where: "O que a Amazon espera ouvir"}

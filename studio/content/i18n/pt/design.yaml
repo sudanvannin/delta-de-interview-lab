@@ -1,0 +1,409 @@
+exercises:
+  design.ad-click-aggregation:
+    title: Agregação de cliques em anúncios em tempo real com precisão para faturamento
+    prompt: |
+      Projete uma plataforma que reporte o desempenho de anúncios e dê suporte ao faturamento de um negócio global de publicidade. O sistema recebe 10 bilhões de impressões por dia e aproximadamente 500 milhões de eventos de clique por dia da web, de dispositivos móveis e de integrações com parceiros. Os dashboards de Produto precisam de CTR por anúncio em janelas de um minuto, com um SLA de atualização de 60 segundos. Finanças exige contagens de cliques com precisão para faturamento e reproduzíveis em até 24 horas. Os eventos podem estar duplicados, atrasar até seis horas ou chegar fora de ordem; uma pequena porcentagem dos clientes faz novas tentativas com o mesmo ID de evento. Alguns cliques precisam ser excluídos por um serviço de fraude cujo resultado pode chegar minutos depois. Considere 10 milhões de anúncios ativos e 90 dias de dados de relatórios em armazenamento de acesso frequente, com sete anos de histórico financeiro imutável.
+
+      Faça perguntas de esclarecimento primeiro. Explicite suposições razoáveis.
+
+      **Aborde:**
+      - ingestão, particionamento, escalabilidade e identidade dos eventos;
+      - deduplicação, dados atrasados, eventos fora de ordem e decisões de fraude;
+      - agregações de um minuto, APIs de consulta e atualização dos dashboards;
+      - um caminho de reconciliação batch com precisão para faturamento e sua fonte da verdade;
+      - armazenamento, retenção, segurança, custo, monitoramento e recuperação de falhas.
+    rubric:
+      - Estima 10 bilhões de impressões/dia e converte o volume em vazão média e de pico.
+      - Usa um log durável que permite replay, particionado por anúncio ou identidade do evento, com um schema registry.
+      - Define uma identidade de evento e uma janela de deduplicação idempotente ou um armazenamento durável de dedupe.
+      - Usa janelas por tempo do evento, watermarks e uma política explícita para eventos que chegam com seis horas de atraso.
+      - Separa métricas provisórias em tempo real de um resultado canônico de faturamento.
+      - Descreve como decisões de fraude atrasadas revertem ou corrigem agregações já emitidas.
+      - Armazena eventos brutos imutáveis e agregações tratadas com particionamento e retenção viáveis.
+      - Oferece uma camada de consulta de baixa latência para métricas por anúncio e minuto e protege contra chaves muito acessadas.
+      - Reconcilia os totais de streaming com um job batch determinístico, com diferenças explicáveis.
+      - Inclui monitoramento de qualidade dos dados, atualização, lag, duplicatas e custo, com responsáveis definidos.
+      - Define replay, backfill, recuperação por checkpoint e sinks com semântica de exatamente uma vez ou idempotentes.
+    reference: |
+      Eu primeiro esclareceria se “por anúncio” significa apenas ID do anúncio ou anúncio, país, posicionamento e dispositivo, se o faturamento usa cliques ou cliques válidos após a análise de fraude e qual é a janela aceitável de correção do dashboard. Vou assumir que um clique tem um ID de evento do cliente globalmente único, que o faturamento conta apenas cliques válidos, que os dashboards podem ser corrigidos por seis horas e que Finanças precisa de um período diário fechado que possa ser reprocessado de forma exata.
+
+      Dez bilhões de impressões/dia equivalem a cerca de 116 mil eventos/s em média; se o pico for 10x, planeje para 1,2 milhão de eventos/s, mais 500 milhões de cliques/dia. Com 1 KB comprimido por evento, a entrada bruta é de cerca de 10 TB/dia antes da replicação. Eu dimensionaria para uma folga de pelo menos 3x o pico e usaria tempo mais um hash do ID do anúncio como estratégia de particionamento. Um único anúncio muito popular ainda pode concentrar carga, então a chave de agregação pode incluir um shard e ser consolidada em uma segunda etapa.
+
+      ```text
+      SDKs / partners
+          -> regional collectors -> Kafka/Pulsar (raw, replicated)
+                                      |-> object storage raw archive
+                                      |-> Flink event-time job
+                                            |-> minute aggregates -> serving store -> dashboard API
+                                            |-> fraud-enriched provisional facts
+                                      |-> Spark batch reconciliation
+                                            |-> canonical billing table -> finance warehouse
+      ```
+
+      Os coletores validam autenticação, versão do schema, limites de timestamp e ID do evento, mas nunca descartam silenciosamente um evento aparentemente válido. O log é o limite a partir do qual se faz replay. Os eventos brutos chegam ao armazenamento de objetos em formato imutável e criptografado, particionado por data de ingestão e região. Um schema registry dá suporte à evolução aditiva e coloca payloads incompatíveis em quarentena.
+
+      O job de streaming usa o ID do evento como chave para deduplicação e mantém um armazenamento durável de estado por pelo menos o horizonte de atraso de seis horas mais uma margem de segurança. Ele usa janelas fixas de um minuto por tempo do evento e watermarks. Antes de uma janela fechar, emite contagens provisórias; após o watermark, emite uma correção ou upsert. Uma tabela compacta com chave `(ad_id, minute, metric_version)` torna as escritas idempotentes. Se a decisão de fraude chegar atrasada, o job faz join com um fluxo de resultados de fraude e grava uma atualização compensatória, em vez de alterar um contador sem rastreabilidade. O dashboard identifica os dados como provisórios e expõe o último watermark.
+
+      Para servir os dados, eu usaria uma tabela colunar de agregações em um armazenamento OLAP como ClickHouse, Druid ou materialized views do BigQuery, com um pequeno cache para os minutos mais recentes. A API lê apenas os dados do anunciante autorizado e pode combinar linhas finalizadas e provisórias. Os dados brutos e as versões das agregações são retidos por 90 dias em um lakehouse; os fatos financeiros e as entradas de auditoria permanecem por sete anos com acesso restrito.
+
+      O faturamento é separado. Após o fechamento de um dia de negócio, o Spark lê o arquivo bruto imutável, deduplica por ID do evento usando a identidade acordada, aplica a política de fraude versionada e calcula cliques válidos e impressões de forma determinística. Ele grava uma tabela Delta ou Iceberg particionada, com manifesto de entrada, versão do job e status de reconciliação. O total do streaming é comparado por dia, anúncio e região. Diferenças são esperadas para eventos atrasados e corrigidos por fraude, mas diferenças sem explicação acionam o responsável de plantão e bloqueiam a exportação de faturas. Reexecutar o mesmo manifesto sobrescreve a mesma partição ou cria uma nova versão auditável.
+
+      As principais métricas incluem taxa de rejeição dos coletores, lag do Kafka, atraso do watermark, taxa de duplicatas, lag dos resultados de fraude, atualização das agregações, volume de correções, completude entre dados brutos e tratados e divergência entre streaming e batch. Gere alertas para atraso de atualização acima de 60 segundos, lag acima de cinco minutos, partições ausentes ou divergência sem explicação acima de um limite de negócio. Os dados em dead-letter têm ferramentas de replay e um responsável.
+
+      Kafka mais Flink oferece processamento com estado de baixa latência; Spark é conveniente para reconciliações determinísticas de grande porte. Delta ou Iceberg oferece upserts ACID e time travel. Exatamente uma vez de ponta a ponta é caro e frequentemente ilusório entre sistemas externos, então eu usaria transporte com entrega pelo menos uma vez, chaves idempotentes e correções auditáveis. Em seguida, faria testes de carga com anúncios muito acessados, mediria o comportamento das correções de fraude e acordaria com Finanças a política de fechamento e ajustes.
+  design.ride-metrics-streaming:
+    title: Métricas em tempo real de oferta, demanda e tarifa dinâmica de corridas
+    prompt: |
+      Projete a plataforma de métricas de um marketplace de transporte por aplicativo que opera em 500 cidades. Ela recebe 30 milhões de solicitações de corrida e 200 milhões de eventos de localização/status de motoristas por dia, com picos de 20x durante os horários de deslocamento e eventos climáticos. Operações precisa de métricas de oferta, demanda, atendimento, cancelamento e espera estimada por cidade e zona, atualizadas a cada 30 segundos. A precificação dinâmica lê as métricas com latência p99 abaixo de 2 segundos e precisa falhar de forma segura. Finanças precisa de um livro-razão diário completo de corridas e de um relatório de receita até as 06:00 no horário local. Eventos de localização podem chegar atrasados, duplicados ou ficar ausentes por vários minutos, e os motoristas podem cruzar os limites das cidades.
+
+      Faça perguntas de esclarecimento primeiro. Diga como você define um minuto de oferta e uma corrida atendida.
+
+      **Aborde:**
+      - contratos de eventos, zonas geoespaciais e agregação por tempo do evento;
+      - escalabilidade para cidades com alta carga e disponibilização de dados para precificação e operações;
+      - eventos de corrida atrasados, duplicados, ausentes e corrigidos;
+      - verdade financeira diária, reconciliação e tratamento de fusos horários;
+      - segurança operacional, observabilidade, modos de falha e trade-offs de custo.
+    rubric:
+      - Converte os volumes diários e de pico de 20x em taxas e dimensionamento de estado.
+      - Define com precisão a semântica de oferta, demanda, atendimento, cancelamento e tempo de espera.
+      - Mapeia pontos de GPS para zonas urbanas versionadas e trata mudanças de limites.
+      - Usa tempo do evento, atraso limitado, deduplicação e uma política para motoristas com dados desatualizados.
+      - Escala cidades com alta carga com particionamento, agregação em shards ou rollups hierárquicos.
+      - Serve métricas de 30 segundos com p99 abaixo de dois segundos e um caminho seguro para precificação em caso de falha.
+      - Separa métricas operacionais provisórias do livro-razão financeiro diário canônico.
+      - Trata fusos horários locais, mudanças de horário de verão e o prazo de Finanças das 06:00.
+      - Define armazenamento bruto que permite replay e escritas idempotentes no livro-razão de corridas.
+      - Inclui monitoramento de atualização, cobertura de localização, lag, anomalias e reconciliação.
+      - Descreve o comportamento em falhas regionais, ausência de localizações e backfills.
+    reference: |
+      Eu esclareceria se a tarifa dinâmica é calculada por cidade ou zona hexagonal, qual é a desatualização máxima aceitável para a precificação, se um motorista sem localização conta como oferta e qual é a moeda e o fuso horário para Finanças. Vou assumir zonas semelhantes às do H3, que um motorista só está disponível com status válido e localização de menos de dois minutos atrás, e que Finanças fecha o dia de negócio local de cada cidade.
+
+      Trinta milhões de solicitações/dia equivalem a cerca de 350/s, e 200 milhões de eventos de localização/dia equivalem a cerca de 2,3 mil/s. Um pico de 20x é aproximadamente 47 mil/s, mas eu provisionaria para rajadas de failover regional e pelo menos 100 mil/s. Os eventos de localização dominam o volume, e seu join não deve ser feito com broadcast de todo o estado dos motoristas para cada worker.
+
+      ```text
+      Rider / driver services
+          -> regional gateways -> Kafka topics (requests, locations, trips)
+                                      |-> object storage raw archive
+                                      |-> Flink keyed by zone / driver
+                                            -> 30s metric stream -> Redis / low-latency API
+                                            -> trip and location facts -> Delta/Iceberg
+                                      |-> Spark + dbt daily finance model
+                                            -> warehouse ledger and reconciliation
+      ```
+
+      Os eventos carregam ID do produtor, ID do evento, tempo do evento, tempo de ingestão, ID do motorista ou da corrida, versão do schema e região. Os gateways autenticam os produtores e encaminham timestamps impossíveis para um tópico de dead-letter. O Kafka particiona localizações por ID do motorista para manter o estado de cada motorista ordenado; uma segunda etapa de agregação agrupa por zona. O arquivo bruto é imutável e particionado por data de ingestão e região para replay.
+
+      O job de streaming mapeia cada ponto de GPS válido para uma zona usando uma tabela de polígonos/H3 versionada e distribuída por broadcast. Ele mantém o estado mais recente do motorista e o expira após dois minutos. A demanda conta solicitações por zona de embarque; a oferta conta motoristas distintos disponíveis e não expirados. Atendimento significa uma corrida com motorista atribuído e embarque concluído, enquanto o tempo de espera usa a duração entre solicitação e embarque nas corridas concluídas. Janelas de 30 segundos por tempo do evento usam um watermark curto, como 60 segundos, e emitem correções para eventos atrasados. IDs duplicados são ignorados de forma idempotente.
+
+      Para proteger a tarifa dinâmica, o armazenamento de consulta contém o snapshot completo mais recente das métricas, com versão monotonicamente crescente e timestamp. A precificação lê um cache regional ou cluster Redis e rejeita snapshots desatualizados. Se o fluxo, o cache ou o mapa de zonas apresentar problemas, a tarifa dinâmica recorre a um multiplicador limitado ou ao preço base; a precificação nunca deve depender de uma consulta sem limite. Zonas com alta carga podem ser distribuídas entre workers com salting e depois consolidadas, e as cidades são isoladas por região para limitar o impacto de falhas.
+
+      O caminho financeiro é independente da aproximação de 30 segundos. No fechamento do dia local, um job batch lê as mudanças canônicas de estado das corridas, aplica uma regra determinística de evento mais recente, calcula tarifas, taxas, reembolsos e conversão de moeda e grava um livro-razão com chave por ID da corrida e versão do livro-razão. Ele usa tabelas de fuso horário por cidade, incluindo transições de horário de verão, e não depende do fuso horário da máquina. O relatório é produzido até as 06:00 no horário local, com uma partição de ajustes tardios para corridas que chegam após o fechamento. Os totais de corridas concluídas em streaming são reconciliados com o livro-razão por cidade e dia.
+
+      Eu monitoraria lag do Kafka, atraso do watermark, porcentagem de motoristas com localizações recentes, cobertura de zonas, taxa de duplicatas, atualização das métricas, idade da versão do cache, taxa de uso do fallback de precificação e completude entre solicitações e livro-razão. Os alertas devem distinguir uma indisponibilidade em uma cidade de uma degradação global. O replay cobre um intervalo limitado de eventos brutos em uma nova versão de saída, seguido de uma troca atômica de ponteiro; nenhum backfill deve alterar o histórico financeiro de forma invisível.
+
+      Flink é adequado para estado por chave e janelas por tempo do evento; Kafka oferece replay. Redis oferece leituras previsíveis, enquanto Delta/Iceberg e um warehouse oferecem auditabilidade. Um watermark mais curto melhora a atualização, mas aumenta as correções; um mais longo melhora a precisão, mas atrasa as métricas. Eu faria um teste de carga em uma única cidade durante um pico climático e simularia um incidente de localizações desatualizadas antes de escolher os limites exatos.
+  design.netflix-viewing-history:
+    title: Histórico de visualização para reprodução e análise
+    prompt: |
+      Projete uma plataforma de eventos de visualização para um serviço de streaming com 250 milhões de contas e 1 milhão de eventos de visualização por segundo no pico. Os eventos incluem reprodução, pausa, heartbeat, avanço ou retrocesso, parada e conclusão, vindos de TVs, celulares e navegadores. “Continuar assistindo” precisa refletir a posição mais recente do usuário em até 2 segundos no p99, enquanto a análise de produto pode ser horária. Os eventos podem estar duplicados, chegar fora de ordem e ser reenviados por clientes offline. O serviço precisa atender solicitações de exclusão do GDPR em até 30 dias, incluindo armazenamentos derivados e backups, e reter análises agregadas por dois anos. Considere uma operação global e conectividade intermitente dos clientes.
+
+      Faça perguntas de esclarecimento primeiro. Defina o que significa “posição mais recente” quando os dispositivos discordam.
+
+      **Aborde:**
+      - ingestão e ordenação por perfil ou conta;
+      - estado de baixa latência versus histórico analítico imutável;
+      - dedupe, replay offline e resolução de conflitos;
+      - propagação de exclusões do GDPR e auditabilidade;
+      - análises horárias, observabilidade, recuperação de desastres e custo.
+    rubric:
+      - Estima o pico de 1 milhão de eventos/s, a largura de banda dos payloads e a carga de leitura/escrita de posição.
+      - Usa um log global durável com ID do evento, ID do perfil, sequência do cliente, tempo do evento e tempo de ingestão.
+      - Separa uma projeção de reprodução idempotente e de baixa latência dos fatos analíticos imutáveis.
+      - Define ordenação por perfil e uma regra determinística de conflito para múltiplos dispositivos.
+      - Trata replay offline, heartbeats duplicados e relógios de clientes com ou sem limites de desvio.
+      - Atende ao SLA p99 de dois segundos de continuar assistindo com um armazenamento de consulta geograficamente adequado.
+      - Constrói análises horárias a partir de eventos que permitem replay, com política de dados atrasados e retenção de dois anos.
+      - Descreve a exclusão do GDPR no estado de acesso frequente, lake, warehouse, caches, índices e backups.
+      - Inclui manifestos de exclusão, tombstones, controles de acesso e um registro auditável de conclusão.
+      - Define monitoramento de atualização, eventos descartados, lag, conflitos e conformidade das exclusões.
+      - Explica replay, failover regional e como evitar ressuscitar perfis excluídos.
+    reference: |
+      Eu esclareceria se o histórico de visualização é por perfil ou conta, se um usuário pode retomar a reprodução em dois dispositivos simultaneamente e se exclusão significa ocultação imediata ou apagamento criptográfico dos backups. Vou assumir histórico por perfil, que vence a última posição de reprodução confirmada segundo uma regra de ordenação do servidor e que uma solicitação de exclusão deve tornar os dados inacessíveis rapidamente e concluir a remoção física em até 30 dias.
+
+      Com pico de 1 milhão de eventos/s, até um evento comprimido de 500 bytes representa 500 MB/s, ou cerca de 43 TB/dia com pico sustentado. Eu não gravaria cada heartbeat de forma síncrona no banco de dados que atende o usuário. O log durável é a fonte para recuperação; a projeção de consulta armazena apenas o estado útil mais recente por perfil e título.
+
+      ```text
+      Clients -> regional API gateways -> Kafka/Pulsar event log
+                                              |-> raw encrypted lake
+                                              |-> stream projector
+                                              |     -> profile/title state store -> Continue Watching API
+                                              |-> hourly Spark/Flink jobs -> Iceberg -> warehouse
+                                              |-> privacy topic -> deletion orchestrator -> all stores
+      ```
+
+      Cada evento contém um ID de evento do cliente globalmente único, ID do perfil, ID do título, ID da sessão, sequência do cliente, posição, tipo de evento, tempo do evento, tempo de ingestão e versão do schema. O gateway autentica o perfil e aplica validações básicas. O Kafka particiona por ID do perfil, preservando a ordem de um perfil e permitindo milhões de partições lógicas sobre um número gerenciável de partições físicas. Os eventos são copiados para um armazenamento de objetos imutável e criptografado, com um manifesto.
+
+      O projetor deduplica IDs de eventos e aplica uma regra determinística: na mesma sessão, vence a maior sequência do cliente; se houver conflito de sequências, vence o tempo de ingestão mais recente no servidor, com desempate por dispositivo. Ele ignora heartbeats que retrocedem a posição, a menos que representem uma busca explícita de posição. A chave resultante `(profile_id, title_id)` armazena posição, último evento, sessão, versão do servidor e horário de atualização em um armazenamento chave-valor multirregional como DynamoDB, Cassandra ou Spanner. Continuar assistindo lê réplicas próximas e retorna um snapshot versionado. As escritas são condicionadas à versão, então as novas tentativas são idempotentes.
+
+      Para análise, todos os fatos aceitos são gravados em Iceberg particionado por data do evento e talvez região, com compactação e uma política de retenção. Jobs horários calculam conclusões, minutos assistidos, composição por dispositivo e engajamento. Eles usam tempo do evento e uma partição de correção de chegadas atrasadas; as tabelas horárias publicadas são versionadas, em vez de sobrescritas silenciosamente. A análise pode reter agregações por dois anos, enquanto a retenção de eventos brutos é minimizada separadamente conforme a política de privacidade.
+
+      A exclusão do GDPR é um fluxo de trabalho de primeira classe. Uma solicitação verificada cria um registro de exclusão e um tombstone com chave pela conta e todos os perfis. O orquestrador faz fan-out para o armazenamento de reprodução, caches, índices de busca, tabelas do lake, warehouse, feature stores e exportações downstream. Os consumidores recusam eventos de identidades excluídas, e o projetor verifica o tombstone antes de aplicar eventos de replay. Backups criptografados usam retenção curta ou chaves de criptografia por tenant que podem ser destruídas; cada armazenamento informa um checkpoint, e o registro de conformidade armazena as evidências. A conta é ocultada imediatamente enquanto a remoção física é concluída em até 30 dias.
+
+      Eu monitoraria o p99 do tempo entre projeção e disponibilidade para leitura, lag do log, taxa de duplicatas, taxa de conflitos, estado desatualizado, completude entre eventos e análises e idade das solicitações de exclusão por armazenamento. Uma indisponibilidade regional faz replay do log em outra região; o estado de consulta pode ser reconstruído a partir dos eventos. O replay precisa respeitar os tombstones de exclusão e nunca reintroduzir um perfil excluído.
+
+      Um log mais uma projeção de estado é operacionalmente mais complexo do que gravar diretamente em um único banco, mas dá suporte a escala, replay e cargas de trabalho separadas. Kafka cuida da vazão; um processador de streaming cuida do estado por chave; Iceberg oferece snapshots analíticos e exclusões; um armazenamento chave-valor atende ao SLA p99 de leitura. Em seguida, eu testaria conflitos entre dispositivos, exclusão durante replay e failover regional com carga de pico.
+  design.airbnb-lakehouse:
+    title: Lakehouse de reservas e funil de busca
+    prompt: |
+      Projete um lakehouse batch para um marketplace de viagens com 10 milhões de acomodações anunciadas, 150 milhões de hóspedes ativos por mês, 50 milhões de buscas por dia e 500.000 tentativas de reserva por dia. Produto e Finanças precisam de um funil confiável da busca à reserva por país, dispositivo e tipo de acomodação. O dataset diário precisa estar pronto até as 07:00 UTC, com dados dos sistemas de origem chegando ao longo da noite. A empresa precisa de backfills de dois anos após mudanças nas definições de métricas e deve preservar o histórico de reservas quando houver cancelamentos, reembolsos ou mudanças de anfitrião. Algumas extrações das fontes chegam atrasadas, duplicadas ou com mudanças de schema.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça o grão da reserva, a janela de atribuição e se os resultados de busca são registrados antes de projetar.
+
+      **Aborde:**
+      - camadas bronze, silver e gold da arquitetura medallion;
+      - ingestão incremental, chaves, snapshots e dimensões de alteração lenta;
+      - atribuição do funil, dados atrasados e execuções diárias idempotentes;
+      - SLA das 07:00 UTC, backfills, testes, linhagem e controle de acesso;
+      - disponibilização no warehouse, custo e trade-offs.
+    rubric:
+      - Estima a escala de buscas, reservas, armazenamento e backfill de dois anos.
+      - Define grãos explícitos para busca, impressão de resultado, tentativa de reserva e estado da reserva.
+      - Usa aterrissagem imutável na bronze, fatos conformados na silver e modelos para consumidores na gold.
+      - Implementa cargas incrementais idempotentes com watermark da fonte e tratamento de duplicatas.
+      - Trata cancelamentos de reservas, reembolsos e histórico de acomodações ou anfitriões com uma estratégia SCD.
+      - Define uma janela defensável de atribuição da busca à reserva e a vinculação de identidades.
+      - Usa particionamento, compactação e um warehouse ou mecanismo de consulta adequado para BI.
+      - Atende ao prazo das 07:00 UTC com orquestração que considera dependências e uma política de dados atrasados.
+      - Dá suporte a backfills isolados de dois anos e definições de métricas versionadas sem corromper os dados diários.
+      - Inclui testes no estilo dbt, reconciliação entre origem e destino, linhagem e responsáveis pelos alertas.
+      - Aborda evolução de schema, controle de acesso para dados de hóspedes e pagamentos e controles de custo.
+    reference: |
+      Eu esclareceria se as impressões dos resultados de busca são registradas, como um hóspede é identificado entre dispositivos, se o funil é baseado em sessão e se Finanças quer tentativas de reserva ou reservas liquidadas. Vou usar um funil no nível da sessão com fatos de busca, impressão de resultado, tentativa de reserva, reserva confirmada, cancelamento e reembolso; a atribuição é a uma busca dentro de 24 horas, a menos que uma regra de produto posterior a substitua.
+
+      Cinquenta milhões de buscas/dia equivalem a cerca de 580/s em média, com tentativas de reserva em volume muito menor, mas de alto valor. Eventos de busca podem ter várias centenas de bytes, então a área de aterrissagem bruta tem dezenas de GB/dia comprimidos, enquanto dois anos de bronze podem chegar a dezenas de TB com réplicas e histórico. Eu separaria a análise de buscas, intensiva em processamento, das tabelas compactas de reservas e dimensões.
+
+      ```text
+      Search / booking / listing sources
+          -> object-storage landing + manifests (bronze)
+          -> Spark/SQL incremental transforms
+                -> silver: deduped events, booking state, dimensions
+                -> gold: funnel, revenue, occupancy, experiment marts
+          -> warehouse / BI semantic layer
+      Airflow DAGs + dbt tests + catalog/lineage + data-quality alerts
+      ```
+
+      A bronze armazena cada arquivo de origem ou batch de CDC de forma imutável, com nome da fonte, ID da entrega, checksum, horário de extração e versão do schema. Uma tabela de manifestos torna a ingestão idempotente. Os modelos silver são tipados, deduplicados e conformados. Uma tabela fato de busca tem uma linha por solicitação de busca; uma tabela fato de impressão tem uma linha por `(search_id, listing_id, rank)`; tentativas de reserva têm um ID de tentativa imutável; uma tabela de histórico de reservas tem uma linha por transição de estado. Isso evita tratar um snapshot atual de reservas como verdade histórica.
+
+      Acomodações e anfitriões usam SCD Tipo 2 quando o histórico de país, tipo de quarto, status do anfitrião ou preço importa. Uma dimensão atual também é materializada para simplificar o BI. A identidade de busca é vinculada pelo ID autenticado do hóspede quando disponível e, caso contrário, por um ID de sessão anônima de curta duração. O funil gold faz join de impressões e tentativas com a melhor busca elegível em até 24 horas, com regras explícitas para múltiplas buscas, reserva direta, tráfego de bots e reservas canceladas. As métricas distinguem conversão de tentativas, conversão confirmada e conversão líquida.
+
+      O Airflow agenda a ingestão por dependência e usa um calendário de negócio em UTC. Uma execução diária primeiro valida as partições esperadas e depois carrega bronze, silver e gold com versões atômicas das tabelas. Fontes atrasadas são aceitas em uma fila de chegadas tardias; o relatório de SLA marca a partição como incompleta ou publica um resultado preliminar claramente identificado. A DAG tenta novamente em falhas transitórias, usa pools para controlar o custo do warehouse e alerta antes do prazo das 07:00. Os testes dbt cobrem unicidade, chaves não nulas, estados aceitos, integridade referencial e reconciliação com contagens da fonte e totais de pagamentos.
+
+      Backfills rodam em um namespace de saída isolado para um intervalo de datas e uma versão de métrica selecionados. Eles leem os mesmos dados bronze imutáveis e a mesma revisão de código, depois validam contagens de linhas, proporções do funil e totais financeiros antes de uma troca atômica ou adesão dos consumidores. Um reprocessamento de dois anos deve paralelizar por partição, compactar arquivos e evitar reescrever datas não relacionadas. Se o schema de uma fonte adicionar uma coluna que aceita nulos, a silver pode evoluir de forma aditiva; uma mudança incompatível é colocada em quarentena e exige uma migração.
+
+      Atributos sensíveis de hóspedes, contato e pagamento são tokenizados ou têm acesso restrito; analistas recebem views gold com privilégio mínimo. Iceberg ou Delta oferece snapshots, evolução de schema e substituição atômica; Spark lida com backfills grandes; dbt expressa transformações voltadas ao warehouse; Airflow oferece orquestração. Um warehouse é conveniente para BI, mas não deve ser a fonte bruta da verdade. Em seguida, eu testaria o modelo de atribuição com sessões reais e ensaiaria uma execução com uma fonte ausente antes de assumir o contrato das 07:00.
+  design.cdc-to-lakehouse:
+    title: Replicação CDC do Postgres para um lakehouse
+    prompt: |
+      Projete uma plataforma que replique 200 tabelas OLTP do PostgreSQL para um lakehouse para análise e ML downstream. A maior tabela tem 2 TB; o conjunto de bancos gera 50.000 mudanças de linha por segundo no pico. Os consumidores exigem menos de 15 minutos de atraso de atualização para a maioria das tabelas. A origem tem inserções, atualizações, exclusões físicas, transações longas e mudanças ocasionais de schema. Algumas tabelas não têm uma coluna updated_at confiável. Novas tabelas precisam ser integradas com segurança, e o snapshot inicial não pode perder mudanças que ocorram durante sua captura. Os analistas precisam de tabelas de estado atual e de um histórico auditável de mudanças.
+
+      Faça perguntas de esclarecimento primeiro. Diga quais semânticas de versão da origem, chave e exclusão você exige.
+
+      **Aborde:**
+      - captura e ordenação com Debezium/replicação lógica;
+      - snapshots iniciais, offsets, transações e exclusões;
+      - estratégia de merge em Delta ou Iceberg e monitoramento de atualização;
+      - evolução de schema, replay, compactação e backfills;
+      - impacto na origem, segurança, custo e responsabilidade operacional.
+    rubric:
+      - Dimensiona 50 mil mudanças/s, o snapshot de 2 TB, a retenção de WAL/log e a carga de merge.
+      - Usa replicação lógica ou Debezium com um log durável de mudanças semelhante ao Kafka.
+      - Captura chave primária, operação, LSN, transação, timestamp da origem e versão do schema.
+      - Explica um snapshot inicial consistente que se sobrepõe com segurança às mudanças em andamento.
+      - Preserva a ordenação de transações ou tabelas quando os consumidores precisam dela e declara as limitações.
+      - Aplica MERGE idempotente em Delta ou Iceberg e representa exclusões físicas com tombstones ou exclusões.
+      - Produz tanto tabelas de estado atual quanto um histórico auditável de mudanças somente de acréscimo.
+      - Trata evoluções aditivas e incompatíveis de schema com verificações de compatibilidade e quarentena.
+      - Mantém o atraso de atualização abaixo de 15 minutos com monitoramento de lag por tabela e controles de backpressure.
+      - Inclui reconciliação usando contagens da origem, progresso do LSN, checksums e auditorias periódicas.
+      - Aborda retenção de WAL, recuperação de conectores, replay, compactação, segurança e carga na origem.
+    reference: |
+      Eu perguntaria se todas as tabelas têm chaves primárias, se os consumidores precisam de snapshots transacionalmente consistentes entre tabelas, quais versões e privilégios do PostgreSQL estão disponíveis e se as exclusões precisam ser removidas fisicamente do lake. Vou assumir que as tabelas replicadas têm chaves primárias ou passarão a tê-las, que a replicação lógica é permitida em uma réplica de leitura e que precisamos de estado atual mais histórico somente de acréscimo.
+
+      Cinquenta mil mudanças/s é um volume significativo, mas gerenciável com captura particionada e um log durável. A tabela de 2 TB não deve ser copiada por uma única consulta transacional. Largura de banda do snapshot, crescimento do WAL, amplificação de merge no lake e compactação de arquivos pequenos são os principais riscos de dimensionamento. Eu reteria log suficiente para pelo menos vários dias de indisponibilidade do conector, respeitando os limites de armazenamento da origem.
+
+      ```text
+      PostgreSQL primary -> logical replica / Debezium connectors
+                               -> Kafka topics by table (schema registry)
+                                     |-> raw object storage, immutable envelopes
+                                     |-> streaming normalizer
+                                           -> Delta/Iceberg change tables
+                                           -> current-state MERGE tables
+                                     |-> catalog, quality checks, consumers
+      ```
+
+      Cada envelope inclui banco e tabela, chave primária, valores anteriores e posteriores, operação I/U/D, LSN da origem, ID e ordem da transação, timestamp de commit, tempo de ingestão do conector, ID do schema e indicador de snapshot. Os tópicos são particionados por tabela e chave para ordenar as atualizações de uma linha. O tópico bruto é copiado para armazenamento de objetos antes da transformação; ele é o limite a partir do qual se faz replay. O acesso aos payloads é criptografado, e aplica-se mascaramento de colunas aos campos sensíveis.
+
+      Para um snapshot inicial, o Debezium registra um limite consistente de snapshot e depois captura as mudanças do WAL após esse limite. Ele emite as linhas do snapshot marcadas com `r`, além das mudanças do streaming. O consumidor do lake grava os dados do snapshot e armazena temporariamente ou ordena as mudanças pela posição na origem, para que uma atualização posterior não seja sobrescrita por uma linha mais antiga do snapshot. Para uma tabela enorme, particione o snapshot por intervalos de chave primária com um limite documentado e garanta que a posição no WAL do conector cubra toda a operação. Valide contagens e LSN máximo antes de declarar a tabela disponível.
+
+      A tabela de histórico somente de acréscimo armazena cada mudança aceita, deduplicada por `(table, primary_key, source_lsn, event_index)`. A tabela atual usa Delta MERGE ou exclusões por igualdade e atualizações do Iceberg, com chave pela chave primária e proteção por LSN da origem para que um replay mais antigo não prevaleça. Uma exclusão remove a linha atual ou grava um tombstone conforme a política de retenção. Se os analistas precisarem de consultas temporais, uma tabela derivada de início/fim de validade pode ser construída a partir do histórico, em vez de inventar timestamps.
+
+      As regras de compatibilidade do Schema Registry permitem adicionar colunas que aceitam nulos. Renomear, restringir um tipo ou remover uma coluna é uma mudança de contrato: pause a tabela afetada, coloque registros em quarentena, migre o schema de destino e retome a partir do último LSN. Os processadores de streaming fazem checkpoint dos offsets dos tópicos e das versões de commit do destino. A compactação do Delta/Iceberg roda separadamente e não altera a ordenação lógica.
+
+      O SLA de atualização é medido do horário de commit na origem até o LSN mais recente no destino, por tabela. Monitore saúde do conector, idade do WAL, lag do Kafka, progresso do snapshot, latência do merge, falhas de commit, desvios de schema, taxa de duplicatas e quantidade de arquivos pequenos. Reconcilie contagens de origem e destino por partição, compare checksums amostrados e alerte sobre lacunas de LSN. Se um conector ficar indisponível por mais tempo que a retenção do WAL, pare de afirmar que os dados estão completos e refaça o snapshot em uma tabela isolada.
+
+      Debezium mais Kafka oferece um caminho de CDC bem conhecido e que permite replay; Flink ou Spark Structured Streaming pode normalizar e fazer merge, enquanto Delta ou Iceberg oferece transações no lakehouse. CDC gerenciado reduz a operação, mas pode limitar a ordenação personalizada e o controle de custos. Eu faria um piloto com três tabelas: uma pequena com alta frequência de mudanças, a de 2 TB e uma com exclusões e mudanças de schema, medindo CPU na origem, crescimento do WAL, atualização e amplificação de merge.
+  design.llm-document-pipeline:
+    title: Pipeline confiável de extração de documentos com LLM
+    prompt: |
+      Em 2026, projete uma plataforma de processamento de documentos que recebe 10.000 PDFs por dia de clientes em vários idiomas. Ela precisa extrair 25 campos de contratos e faturas, incluindo confiança e evidências no nível da página, usando OCR mais um LLM. Os arquivos variam de 1 a 500 páginas; 10% são digitalizados e 5% estão malformados ou protegidos por senha. O provedor permite 60 requisições por minuto e tem um orçamento de tokens de 2 bilhões de tokens por dia. O orçamento do produto é de $2,000 por dia. Os resultados devem estar disponíveis em até 30 minutos para documentos normais, com uma fila de revisão humana para campos de baixa confiança. Os provedores podem sofrer timeout ou retornar erros transitórios, e reprocessar um arquivo não pode gerar cobrança em duplicidade nem criar registros duplicados.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça os schemas dos campos, a precisão aceitável, os limites de privacidade e se os provedores podem reter dados.
+
+      **Aborde:**
+      - ingestão durável, identidade do documento, OCR/divisão em chunks e estado do fluxo de trabalho;
+      - rate limits, novas tentativas, backoff, cache, idempotência e controles de custo;
+      - validação estruturada, confiança, evidências e revisão humana;
+      - avaliação offline, drift, versionamento de prompts/modelos e auditabilidade;
+      - segurança, SLAs, modos de falha e reprocessamento.
+    rubric:
+      - Estima páginas, tokens de OCR/modelo, concorrência de requisições, limite de 60 RPM e custo diário.
+      - Cria uma identidade de documento baseada no conteúdo e um estado de fluxo de trabalho versionado e idempotente.
+      - Separa as etapas de armazenamento de objetos, OCR, divisão em chunks, extração, validação e revisão humana.
+      - Usa um gateway de provedor com rate limit por token bucket, tentativas limitadas, jitter e backoff.
+      - Impede cobranças e escritas duplicadas com chaves de idempotência, cache e registros de tentativas.
+      - Exige saída estruturada tipada, validação de campos, confiança e evidências no nível da página.
+      - Encaminha campos de baixa confiança ou inválidos para uma fila de revisão com SLA e trilha de auditoria.
+      - Impõe os orçamentos de $2,000/dia e de tokens com controle de admissão e roteamento de modelos.
+      - Versiona prompts, schemas, modelos, OCR e datasets de avaliação para reprodutibilidade.
+      - Mede precisão/recall por campo, latência, custo, taxas de recusa/erro e drift.
+      - Protege PII e aborda retenção pelo provedor, criptografia, acesso e exclusão.
+    reference: |
+      Eu esclareceria o schema de 25 campos e sua referência correta, a precisão desejada por campo, a distribuição de idiomas, as restrições de PII, a retenção do provedor e se o SLA de 30 minutos se aplica ao primeiro resultado ou ao resultado revisado. Vou assumir que cada upload recebe um resultado versionado, que os campos podem ser revisados independentemente e que um provedor externo só pode processar conteúdo com dados sensíveis ocultados sob um contrato aprovado.
+
+      Dez mil documentos/dia equivalem a uma média de 417/hora, mas as dimensões importantes são páginas e tokens. Se a média for de 40 páginas e 4 mil tokens por página após OCR, são 1,6 bilhão de tokens de entrada/dia, perto do orçamento de 2 bilhões. Um limite do provedor de 60 requisições/minuto é apenas uma requisição/segundo, então documentos longos precisam ser divididos em chunks, e a fila precisa aplicar controle de admissão. O orçamento de $2,000 exige priorizar um modelo barato e usar cache.
+
+      ```text
+      Upload API -> encrypted object store -> document registry / workflow queue
+                                             -> OCR + malware scan
+                                             -> page normalization / chunks
+                                             -> model gateway (rate + budget + cache)
+                                                  -> structured extraction
+                                             -> validators + evidence checks
+                                                  |-> accepted result store/API
+                                                  |-> human review queue
+      Versions, prompts, costs, and evaluations -> audit warehouse
+      ```
+
+      O registro de documentos usa um hash dos bytes mais tenant e ID lógico do documento. Um novo hash dos bytes é uma nova versão; o mesmo hash não executa nenhuma ação ou retorna o resultado existente. O estado do fluxo de trabalho é uma máquina de estados com tentativas duráveis: recebido, verificado, pronto após OCR, extraído, validado, em revisão, aceito ou com falha. Cada chamada ao provedor usa uma chave de idempotência baseada na versão do documento, chunk, schema dos campos e versão do modelo. Um registro de resultados armazena se houve cobrança pela chamada e seu ID de requisição no provedor.
+
+      A saída do OCR é armazenada com coordenadas de página e de caixas delimitadoras. O componente de divisão em chunks preserva os limites das páginas e adiciona uma pequena sobreposição apenas onde necessário. O modelo recebe um schema JSON estrito e precisa citar evidências de página e texto para cada campo. O validador verifica tipos, datas, moedas, totais, restrições entre campos, valores permitidos e presença de evidências. Ele atribui confiança por campo, em vez de confiar em uma única pontuação do modelo. Baixa confiança, discordância entre modelos, evidências ausentes ou falha na validação criam uma tarefa de revisão; um revisor pode corrigir campos individuais, e a correção se torna dado rotulado de avaliação.
+
+      O gateway implementa um limite de 60 RPM por token bucket, limites de trabalho concorrente, backoff exponencial com jitter para 429 e 5xx transitórios e um número máximo de tentativas. Ele não repete erros permanentes de validação. Um serviço de orçamento diário reserva tokens e dólares estimados antes do envio, interrompe o trabalho ou o direciona para opções mais baratas perto do teto e reserva capacidade para clientes de alta prioridade. Um modelo pequeno cuida da classificação e dos campos fáceis; um modelo maior é acionado apenas para chunks difíceis. Correspondências exatas no cache de OCR e prompts evitam chamadas.
+
+      A avaliação usa um conjunto de referência estratificado por tipo de documento, idioma e campo. Reporte precisão e recall por campo, correspondência exata ou tolerância numérica, precisão das evidências, taxa de revisão, custo por documento, latência p95 e taxas de recusa/erro do modelo. As versões de prompt, schema, OCR e modelo são imutáveis em cada resultado. Avaliação em shadow mode e rollout canário detectam drift. As edições humanas são amostradas para controle de qualidade e alimentam testes de regressão.
+
+      Documentos brutos e PII extraída são criptografados, isolados por tenant, têm acessos registrados e são retidos apenas conforme permitido pela política. Falhas de malware e senha são estados visíveis, não descartes silenciosos. Uma indisponibilidade do provedor pausa sua fila e encaminha o trabalho elegível para um fallback aprovado; nenhum fallback automático pode violar a política de privacidade. O reprocessamento cria uma nova tentativa e versão de resultado, enquanto o ponteiro do resultado aceito muda atomicamente.
+
+      Um mecanismo de fluxo de trabalho como Temporal ou Airflow mais uma fila é útil; o armazenamento de objetos é o repositório durável de artefatos, e Postgres ou um warehouse armazena metadados e resultados. A saída do LLM é probabilística, então validação determinística, evidências e revisão humana são essenciais. Em seguida, eu construiria um piloto rotulado de 1.000 documentos, mediria tokens e precisão por campo e verificaria se o orçamento e a meta de 30 minutos na fila se sustentam sob rajadas de carga.
+  design.data-quality-platform:
+    title: Plataforma de qualidade de dados e observabilidade
+    prompt: |
+      Projete uma plataforma de qualidade de dados e observabilidade para uma organização com 5.000 tabelas de produção distribuídas entre um lakehouse e um warehouse. A plataforma ingere dados batch e streaming de 300 sistemas upstream e atende 1.000 analistas e jobs de ML. As equipes precisam de contratos e verificações de atualização, volume, schema, unicidade, nulos, distribuição e integridade referencial. Os alertas devem chegar à equipe responsável em até cinco minutos, definir a severidade pelo impacto downstream e evitar acionar o plantão por mudanças esperadas de fim de semana ou sazonais. Quando uma tabela falha, os usuários precisam de análise de impacto baseada em linhagem e de uma versão confiável reconhecida como a última válida. A plataforma precisa controlar o custo de processamento e manter um histórico detalhado das verificações por um ano.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça os responsáveis, os níveis de criticidade e se as verificações podem bloquear a publicação.
+
+      **Aborde:**
+      - contratos e um modelo declarativo de verificações;
+      - execução escalável para tabelas batch e streaming;
+      - metadados, linhagem, roteamento de incidentes e análise de impacto;
+      - detecção de anomalias versus verificações determinísticas;
+      - quarentena, rollback, custo, privacidade e governança.
+    rubric:
+      - Estima 5.000 tabelas, frequência de execução das verificações, crescimento de metadados e custo de processamento.
+      - Define um contrato de responsabilidade e criticidade com escalonamento e política de publicação.
+      - Usa verificações declarativas e versionadas de atualização, volume, schema, nulos, unicidade e distribuições.
+      - Distingue falhas determinísticas de contrato da detecção estatística de anomalias.
+      - Evita varreduras completas por meio de partições, sketches, amostragem e métricas incrementais quando seguro.
+      - Coleta metadados de execução, valores observados, limites, evidências e últimas versões válidas conhecidas.
+      - Integra linhagem de tabelas e colunas para análise de impacto e roteamento por severidade.
+      - Entrega alertas em até cinco minutos com deduplicação, supressão e responsáveis que possam agir.
+      - Dá suporte a quarentena ou controles de publicação sem ocultar dados ruins nem bloquear tudo.
+      - Mantém um ano de histórico com controles de privacidade e custo limitado da plataforma.
+      - Define tratamento de falhas da plataforma, backfills, mudanças de regras e auditabilidade.
+    reference: |
+      Eu perguntaria quais tabelas são de nível 0, quem assume um ativo sem responsável, se uma verificação com falha bloqueia a publicação downstream e quais fontes de linhagem são oficiais. Vou definir três níveis de criticidade: nível 0 pode bloquear um dataset publicado, nível 1 alerta em até uma hora e nível 2 registra um aviso. Responsáveis e rotas de plantão são campos obrigatórios do contrato.
+
+      Cinco mil tabelas com, digamos, 12 verificações cada equivalem a 60.000 verificações por execução. Executar cada verificação como uma varredura completa da tabela é caro demais, então a plataforma precisa de execução por partição, estatísticas incrementais e amostragem. Um registro de execução e algumas métricas observadas por verificação e partição são pequenos em comparação com os dados, mas um ano de histórico ainda precisa de retenção e compactação.
+
+      ```text
+      Catalog / contracts / lineage -> check planner <- table events and schedulers
+                                             -> execution queue
+                                                  -> warehouse/lake/stream check runners
+                                             -> results + evidence store
+                                                  -> rule engine -> incidents/alerts
+                                                  -> lineage impact graph -> UI/API
+      Failed publication -> quarantine or last-known-good pointer
+      ```
+
+      Um contrato declara ativo, responsável, nível, SLA de atualização, schema, chave de partição, mudanças permitidas, verificações e comportamento de bloqueio. Ele é versionado no Git ou em um catálogo e validado em CI. Uma execução de verificação registra versão do contrato, versão dos dados, partição, versão do código, início/fim, status, valor observado, limite e localização das evidências. Valores de PII nunca são copiados para o armazenamento de evidências; amostras são mascaradas ou transformadas em hashes.
+
+      As verificações de atualização usam o timestamp mais recente da origem ou da partição. As verificações de volume comparam contagens de linhas e bytes com um contrato fixo e uma linha de base sazonal. As verificações de schema detectam colunas ausentes, adicionadas, reordenadas ou com tipo alterado. As verificações de unicidade e integridade referencial podem usar chaves de partição e sketches aproximados antes de recorrer a uma varredura exata. As verificações de distribuição usam quantis, proporções de nulos e frequências de categorias. Violações determinísticas de contrato acionam o plantão de forma confiável; a detecção de anomalias exige uma política de confiança e de histórico mínimo para reduzir falsos positivos.
+
+      O planejador assina eventos de publicação de tabelas para baixa latência e agenda verificações periódicas para ativos sem eventos. Uma fila isola os executores e impõe orçamentos por warehouse. Os resultados ficam disponíveis em até cinco minutos para o nível 0. Falhas de verificação são deduplicadas em um incidente por ativo e condição, encaminhadas ao responsável e ao substituto e enriquecidas com mudanças recentes e ativos downstream. A linhagem é um grafo de dependências de tabelas e colunas; a análise de impacto ordena relatórios e jobs de ML afetados por criticidade.
+
+      Uma tabela com falha não é excluída automaticamente. Um controle de publicação pode manter o ponteiro da última versão válida conhecida para os consumidores, gravar os novos dados em quarentena ou permitir um aviso documentado para ativos não críticos. Verificações de streaming inspecionam janelas e agregações com estado; verificações batch inspecionam partições concluídas. Dados atrasados podem produzir uma falha temporária esperada se o contrato disser “completo até” em vez de “recebido até”.
+
+      A plataforma monitora seu próprio lag de eventos, idade da fila de executores, duração das verificações, entrega de alertas, taxa de falsos positivos, custo por ativo e linhagem ausente. Se a plataforma ficar indisponível, os jobs de dados devem continuar ou bloquear conforme o nível e uma política explícita, e a própria indisponibilidade deve gerar alerta. Mudanças de regras reexecutam amostras históricas; backfills produzem novas versões de execução sem apagar evidências anteriores. Um ponteiro da última versão válida conhecida pode ser reconstruído a partir de snapshots imutáveis das tabelas.
+
+      Um plano de controle centralizado com execução federada mantém contratos, linhagem e roteamento consistentes, permitindo que cada mecanismo de warehouse ou lake execute verificações nativas. Eventos no estilo OpenLineage, testes dbt, asserções semelhantes às do Great Expectations e um armazenamento de metadados são componentes compatíveis; eu evitaria copiar cada linha para um serviço central. Eu faria um piloto com tabelas de nível 0, mediria precisão dos alertas e custo e ajustaria a lógica da linha de base antes de integrar todas as 5.000.
+  design.feature-store:
+    title: Feature store consistente entre offline e online
+    prompt: |
+      Projete uma plataforma de features para modelos de fraude e ranking. Ela atende 100.000 leituras online de features por segundo com latência p99 abaixo de 10 ms e precisa dar suporte a 2.000 jobs de treinamento offline por mês. As features são calculadas a partir de clickstream, transações e dados de perfil; algumas são de streaming, outras horárias e outras diárias. Os dados de treinamento precisam estar corretos para cada instante histórico, enquanto as features online precisam corresponder às definições de treinamento. O sistema precisa de 30 dias de histórico online, dois anos de histórico offline, backfills de features, eventos atrasados, views versionadas por modelo e rollout seguro de novas definições de features. Um cálculo de feature pode falhar ou chegar atrasado, e valores desatualizados precisam ter semântica explícita.
+
+      Faça perguntas de esclarecimento primeiro. Defina chaves de entidade, classes de atualização e o que um modelo faz quando uma feature está ausente.
+
+      **Aborde:**
+      - definições de features, responsáveis, registro e linhagem;
+      - joins offline com time travel e arquitetura de consulta online;
+      - cálculo batch e streaming, atualização e dados atrasados;
+      - backfills, detecção de divergências, versionamento e rollout;
+      - latência, disponibilidade, custo, segurança e modos de falha.
+    rubric:
+      - Estima 100 mil leituras online/s, p99 de 10 ms, taxa de escrita, cardinalidade de entidades e tamanho do histórico.
+      - Define chaves de entidade, timestamps, classes de atualização, TTLs e semântica de valores ausentes ou desatualizados.
+      - Usa um registro com definições versionadas de features, responsáveis, linhagem e controles de acesso.
+      - Armazena histórico offline de features com tempo do evento e dá suporte a joins corretos para cada instante histórico.
+      - Separa um armazenamento online de baixa latência de um lakehouse offline escalável.
+      - Dá suporte a cálculos de streaming, horários e diários com checkpoints e materialização idempotente.
+      - Trata eventos atrasados, correções, backfills e publicação atômica ou versionada de features.
+      - Evita divergência entre treinamento e inferência por meio de transformações compartilhadas ou paridade testada.
+      - Oferece monitoramento de atualização, completude, nulos, distribuição, drift e latência online.
+      - Permite views de features específicas por modelo, canários, rollback e snapshots reproduzíveis de treinamento.
+      - Aborda falha do armazenamento online, fallback para cache, segurança, custo e retenção.
+    reference: |
+      Eu esclareceria as entidades e chaves de join, se as leituras são de uma feature ou de muitos vetores, a meta de disponibilidade além da latência p99 e como cada modelo trata dados desatualizados ou ausentes. Vou assumir entidades de usuário, conta, acomodação e transação; uma leitura online de vetor deve retornar um conjunto consistente de features; e um modelo pode usar um valor padrão documentado ou abster-se quando uma feature crítica estiver desatualizada.
+
+      Com 100 mil leituras/s e p99 de 10 ms, o caminho online precisa de um projeto chave-valor em memória ou SSD, particionado e replicado entre regiões. Se um vetor tem 100 features com 8 bytes cada, o valor fica abaixo de 1 KB antes dos metadados, mas 30 dias de histórico não devem ficar no armazenamento online. O armazenamento offline é muito maior e deve ser colunar e particionado por data da feature.
+
+      ```text
+      Events / CDC -> Kafka + lake raw
+                       |-> Flink/Spark feature jobs -> offline feature tables
+                       |                         \-> online materializer -> Redis/Cassandra
+      Feature registry + definitions + lineage + stats
+                       |-> point-in-time training set builder -> model registry
+      Model service -> feature gateway -> online store/cache -> vector + freshness metadata
+      ```
+
+      Uma definição de feature inclui chave de entidade, tipo do valor, código de transformação ou SQL, coluna de tempo do evento, atraso permitido, classe de atualização, política de valor padrão, responsável, classificação de privacidade e versão. O registro publica versões imutáveis. A tabela online tem chave `(feature_set_version, entity_id)` e armazena valor, tempo do evento na origem, versão de materialização e expiração. Um gateway de features agrupa leituras e retorna metadados de atualização; ele nunca substitui silenciosamente uma feature de requisito estrito por um valor desatualizado.
+
+      Os fatos offline são armazenados como `(entity_id, event_time, feature_name, value, feature_version)` ou um equivalente em formato largo no Delta/Iceberg. Os exemplos de treinamento têm um timestamp de observação. O join point-in-time seleciona o valor mais recente da feature com tempo do evento menor ou igual ao tempo de observação e exclui dados cujo timestamp de disponibilidade seja posterior àquela observação. Isso impede vazamento de rótulos e explica por que um snapshot atual não é suficiente. Os datasets de treinamento registram versões das tabelas de origem, commit do código, versões do registro e parâmetros do join.
+
+      Features de streaming usam estado por chave do Flink e janelas por tempo do evento com watermarks; features horárias e diárias usam Spark. Ambos os caminhos gravam primeiro nas tabelas offline ou usam uma biblioteca compartilhada de transformações e depois materializam uma versão online. A materialização é idempotente por entidade, versão da feature e offset da origem. Um backfill grava um novo namespace ou versão, valida cobertura e distribuições e depois troca atomicamente o ponteiro do registro. A publicação dupla permite que um canário do modelo compare os vetores antigos e novos antes do rollout.
+
+      A atualização é medida do evento ou commit na origem até a disponibilidade online, por feature. Monitore latência online p50/p99, disponibilidade, taxa de acerto de cache, lag de materialização, taxa de nulos/valores padrão, leituras desatualizadas, divergência entre treinamento e inferência, drift de distribuição e cobertura do join point-in-time. Um job agendado de paridade calcula os mesmos exemplos de entidade e tempo pelos códigos offline e online e compara os valores dentro da tolerância. SLAs e responsáveis por feature tornam os alertas acionáveis.
+
+      Se um fluxo parar de avançar, o armazenamento online mantém o último valor com uma expiração e um indicador explícito de desatualização; modelos críticos podem recorrer a uma pontuação segura ou abster-se. Se o armazenamento online ficar indisponível, uma réplica regional ou cache limitado pode servir apenas valores cuja política de atualização permita isso. Eventos atrasados atualizam janelas futuras ou acionam uma política de correção; eles não podem reescrever exemplos históricos de treinamento de forma invisível. Falhas de backfill deixam a versão antiga ativa, e o replay usa checkpoints e chaves idempotentes.
+
+      Uma feature store gerenciada pode acelerar a adoção, mas um lakehouse mais um pequeno armazenamento de consulta dá controle sobre a semântica point-in-time e o custo. Flink é adequado para features com estado de baixa latência, Spark para backfills amplos, Iceberg ou Delta para histórico offline e Redis/Cassandra para leituras previsíveis. Eu primeiro construiria um conjunto de features de fraude, provaria a correção point-in-time com dados sintéticos atrasados e executaria um teste de latência a 100 mil leituras/s semelhante à produção.

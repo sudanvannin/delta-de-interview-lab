@@ -1,0 +1,713 @@
+track: design
+exercises:
+  - id: design.ad-click-aggregation
+    title: Billing-grade real-time ad click aggregation
+    level: hard
+    companies: [Meta, Google]
+    tags: [streaming, ads, deduplication, accuracy]
+    minutes: 45
+    prompt: |
+      Design a platform that reports ad performance and supports billing for a global ads business. The system receives 10 billion impressions per day and roughly 500 million click events per day from web, mobile, and partner integrations. Product dashboards need per-ad CTR in one-minute windows with a 60-second freshness SLA. Finance requires click counts that are billing-grade and reproducible within 24 hours. Events can be duplicated, delayed by up to six hours, or arrive out of order; a small percentage of clients retry with the same event ID. Some clicks must be excluded by a fraud service whose result can arrive minutes later. Assume 10 million active ads and 90 days of hot reporting data, with seven years of immutable finance history.
+
+      Ask clarifying questions first. Make reasonable assumptions explicit.
+
+      **Cover:**
+      - ingestion, partitioning, scaling, and event identity;
+      - deduplication, late data, out-of-order events, and fraud decisions;
+      - one-minute aggregates, serving APIs, and dashboard freshness;
+      - a billing-grade batch reconciliation path and its source of truth;
+      - storage, retention, security, cost, monitoring, and failure recovery.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- State functional requirements, correctness semantics, freshness, retention, and assumptions. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate average and peak events/sec, bytes/day, partitions, storage, and query load. -->
+
+      ## 3. High-level architecture
+      <!-- Draw the path from producers to ingestion, processing, storage, serving, and reconciliation. -->
+
+      ## 4. Data model & storage
+      <!-- Define event keys, schemas, raw/curated tables, partitioning, and retention. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain dedupe, windows, watermarks, fraud updates, and the independent billing computation. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Name correctness, freshness, completeness, lag, fraud, and cost metrics with alert thresholds. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover retries, duplicates, late events, poison data, state loss, replay, and reconciliation. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Justify technology choices and identify one or two risks to validate in a prototype. -->
+    rubric:
+      - Estimates 10B impressions/day and converts volume into average and peak throughput.
+      - Uses a durable replayable log partitioned by ad or event identity with a schema registry.
+      - Defines an event identity and idempotent deduplication window or durable dedupe store.
+      - Uses event-time windows, watermarks, and an explicit policy for six-hour late arrivals.
+      - Separates provisional real-time metrics from a canonical billing result.
+      - Describes how delayed fraud decisions retract or correct previously emitted aggregates.
+      - Stores raw immutable events and curated aggregates with practical partitioning and retention.
+      - Provides a low-latency serving layer for per-ad minute metrics and protects hot keys.
+      - Reconciles streaming totals against a deterministic batch job with explainable differences.
+      - Includes data-quality, freshness, lag, duplicate, and cost monitoring with ownership.
+      - Defines replay, backfill, checkpoint recovery, and exactly-once or idempotent sinks.
+    reference: |
+      I would first clarify whether “per-ad” means ad ID only or ad, country, placement, and device, whether billing uses clicks or valid clicks after fraud, and the acceptable correction window for the dashboard. I will assume a click has a globally unique client event ID, billing counts only valid clicks, dashboards may be corrected for six hours, and finance needs a daily closed period that can be rerun exactly.
+
+      Ten billion impressions/day is about 116k events/s on average; if peak is 10x, plan for 1.2M events/s, plus 500M clicks/day. At 1 KB compressed per event, raw ingress is about 10 TB/day before replication. I would size for at least 3x peak headroom and use time plus a hash of ad ID as a partitioning strategy. A single very popular ad can still be hot, so the aggregation key can include a shard and be merged in a second stage.
+
+      ```text
+      SDKs / partners
+          -> regional collectors -> Kafka/Pulsar (raw, replicated)
+                                      |-> object storage raw archive
+                                      |-> Flink event-time job
+                                            |-> minute aggregates -> serving store -> dashboard API
+                                            |-> fraud-enriched provisional facts
+                                      |-> Spark batch reconciliation
+                                            |-> canonical billing table -> finance warehouse
+      ```
+
+      Collectors validate authentication, schema version, timestamp bounds, and event ID, but never discard a valid-looking event silently. The log is the replay boundary. Raw events land in object storage in an immutable, encrypted format partitioned by ingestion date and region. A schema registry supports additive evolution and quarantines incompatible payloads.
+
+      The streaming job keys by event ID for deduplication and keeps a durable state store for at least the six-hour lateness horizon plus a safety margin. It uses event-time one-minute tumbling windows and watermarks. Before a window closes, it emits provisional counts; after the watermark it emits a correction or upsert. A compact table keyed by `(ad_id, minute, metric_version)` makes writes idempotent. If fraud arrives late, the job joins a fraud result stream and writes a compensating update, rather than mutating an untraceable counter. The dashboard labels data as provisional and exposes the last watermark.
+
+      For serving, I would use a columnar aggregate table in an OLAP store such as ClickHouse, Druid, or BigQuery materialized views, with a small cache for the most recent minutes. The API reads only authorized advertiser data and can combine finalized and provisional rows. Raw data and aggregate versions are retained for 90 days in a lakehouse; finance facts and audit inputs remain seven years with restricted access.
+
+      Billing is separate. Once a business day closes, Spark reads the immutable raw archive, deduplicates by event ID using the agreed identity, applies the versioned fraud policy, and computes valid clicks and impressions deterministically. It writes a partitioned Delta or Iceberg table with input manifest, job version, and reconciliation status. The streaming total is compared by day, ad, and region. Differences are expected for late and fraud-corrected events, but unexplained differences page the owner and block invoice export. Re-running the same manifest overwrites the same partition or creates a new auditable version.
+
+      Key metrics include collector rejection rate, Kafka lag, watermark delay, duplicate rate, fraud-result lag, aggregate freshness, correction volume, raw-to-curated completeness, and streaming-to-batch variance. Alert on freshness above 60 seconds, lag above five minutes, missing partitions, or unexplained variance above a business threshold. Dead-letter data has replay tooling and an owner.
+
+      Kafka plus Flink gives low-latency stateful processing; Spark is convenient for large deterministic reconciliation. Delta or Iceberg provides ACID upserts and time travel. Exactly-once end to end is expensive and often illusory across external systems, so I would use at-least-once transport with idempotent keys and auditable corrections. I would next load-test hot ads, measure fraud correction behavior, and agree with Finance on the closure and adjustment policy.
+    hints:
+      - "Comece separando metrica provisoria de numero canonico de faturamento."
+      - "Use event time, watermark e deduplicacao por event_id; exatamente uma vez no sistema inteiro e dificil."
+      - "Fraude tardia exige correcao ou retract, e nao apenas recontar o futuro."
+      - "Mostre como o batch le o raw imutavel e reconcilia por anuncio e dia."
+    explain: |
+      O entrevistador avalia se voce distingue dashboard rapido de verdade financeira, estima escala sem travar nos numeros e trata estado, duplicatas e eventos tardios. A armadilha principal e prometer exatamente uma vez sem explicar o sink e a recuperacao.
+
+      Follow-ups comuns: Como tratar um anuncio hot? O que acontece se o servico de fraude ficar indisponivel? Como reprocessar tres dias sem derrubar o dashboard? Qual diferenca pode ser aceita entre streaming e batch?
+
+  - id: design.ride-metrics-streaming
+    title: Real-time ride supply, demand, and surge metrics
+    level: hard
+    companies: [Uber]
+    tags: [streaming, geospatial, windows, batch]
+    minutes: 45
+    prompt: |
+      Design the metrics platform for a ride-hailing marketplace operating in 500 cities. It receives 30 million trip requests and 200 million driver location/status events per day, with a 20x peak during commute and weather spikes. Operations needs city and zone supply, demand, fulfillment, cancellation, and estimated wait metrics refreshed every 30 seconds. Surge pricing reads the metrics with a p99 latency below 2 seconds and must fail safe. Finance needs a complete daily trip ledger and revenue report by 06:00 local time. Location events can be late, duplicated, or missing for several minutes, and drivers may cross city boundaries.
+
+      Ask clarifying questions first. State how you define a supply minute and a fulfilled trip.
+
+      **Cover:**
+      - event contracts, geospatial zones, and event-time aggregation;
+      - hot-city scaling and serving for pricing and operations;
+      - late, duplicate, missing, and corrected trip events;
+      - daily financial truth, reconciliation, and timezone handling;
+      - safety, observability, failure modes, and cost trade-offs.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define metrics, zones, time semantics, pricing safety, users, and financial cutoff. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate request/location rates, peak rate, state size, and 30-second output volume. -->
+
+      ## 3. High-level architecture
+      <!-- Sketch producers, regional ingestion, stream processing, serving, and finance paths. -->
+
+      ## 4. Data model & storage
+      <!-- Define trip, driver state, zone, metric, and ledger schemas plus retention. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain geospatial mapping, windows, joins, watermarks, and daily aggregation. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Specify freshness, completeness, pricing safety, lag, and reconciliation checks. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover regional outages, stale locations, duplicates, clock skew, replay, and corrections. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Explain approximate versus exact metrics and the next load or correctness test. -->
+    rubric:
+      - Converts daily and 20x peak volumes into rates and state sizing.
+      - Defines supply, demand, fulfillment, cancellation, and wait-time semantics precisely.
+      - Maps GPS points to versioned city zones and handles boundary changes.
+      - Uses event time, bounded lateness, deduplication, and a policy for stale drivers.
+      - Scales hot cities with partitioning, sharded aggregation, or hierarchical rollups.
+      - Serves 30-second metrics with a p99 under two seconds and a fail-safe pricing path.
+      - Separates operational provisional metrics from the canonical daily financial ledger.
+      - Handles local timezones, daylight saving changes, and the 06:00 finance cutoff.
+      - Defines replayable raw storage and idempotent trip-ledger writes.
+      - Includes monitoring for freshness, location coverage, lag, anomalies, and reconciliation.
+      - Describes regional failure, missing locations, and backfill behavior.
+    reference: |
+      I would clarify whether surge is computed per city or hexagonal zone, the maximum acceptable pricing staleness, whether a driver with no location is supply, and the currency and timezone for finance. I will assume H3-like zones, a driver is available only with a valid status and a location less than two minutes old, and finance closes each city’s local business day.
+
+      Thirty million requests/day is about 350/s, and 200M location events/day is about 2.3k/s. A 20x peak is roughly 47k/s, but I would provision for bursty regional failover and at least 100k/s. Location events dominate volume and should not be joined by broadcasting all driver state to every worker.
+
+      ```text
+      Rider / driver services
+          -> regional gateways -> Kafka topics (requests, locations, trips)
+                                      |-> object storage raw archive
+                                      |-> Flink keyed by zone / driver
+                                            -> 30s metric stream -> Redis / low-latency API
+                                            -> trip and location facts -> Delta/Iceberg
+                                      |-> Spark + dbt daily finance model
+                                            -> warehouse ledger and reconciliation
+      ```
+
+      Events carry producer ID, event ID, event time, ingest time, driver or trip ID, schema version, and region. Gateways authenticate producers and reject impossible timestamps into a dead-letter topic. Kafka partitions locations by driver ID so each driver’s state is ordered; a second aggregation stage groups by zone. The raw archive is immutable and partitioned by ingest date and region for replay.
+
+      The streaming job maps each valid GPS point to a zone using a broadcasted, versioned polygon/H3 table. It maintains the latest driver state and expires it after two minutes. Demand counts requests by pickup zone; supply counts distinct available, non-expired drivers. Fulfillment is a trip with a driver assigned and a completed pickup, while wait time uses request-to-pickup duration for completed trips. Thirty-second event-time windows use a short watermark, such as 60 seconds, and emit corrections for late events. Duplicate IDs are ignored idempotently.
+
+      To protect surge, the serving store contains the latest complete metric snapshot with a monotonically increasing version and timestamp. Pricing reads a regional cache or Redis cluster and rejects stale snapshots. If the stream, cache, or zone map is unhealthy, surge falls back to a bounded multiplier or base price; pricing must never depend on an unbounded query. Hot zones can be salted across workers and merged, and cities are isolated by region to limit blast radius.
+
+      The financial path is independent of the 30-second approximation. At local-day close, a batch job reads canonical trip state changes, applies a deterministic latest-event rule, calculates fares, fees, refunds, and currency conversion, and writes a ledger keyed by trip ID and ledger version. It uses city timezone tables, including DST transitions, and does not rely on the machine timezone. The report is produced by 06:00 local time with a late-adjustment partition for trips arriving after close. Streaming completed-trip totals are reconciled to the ledger by city and day.
+
+      I would monitor Kafka lag, watermark delay, percentage of drivers with fresh locations, zone coverage, duplicate rate, metric freshness, cache version age, pricing fallback rate, and request-to-ledger completeness. Alerts should distinguish a city-level outage from global degradation. Replay is a bounded range of raw events into a new output version, followed by an atomic pointer switch; no backfill should mutate finance history invisibly.
+
+      Flink is a good fit for keyed state and event-time windows; Kafka supplies replay. Redis gives predictable reads, while Delta/Iceberg and a warehouse give auditability. A shorter watermark improves freshness but increases corrections; a longer one improves accuracy but delays metrics. I would load-test a single weather-spike city and simulate a stale-location incident before selecting exact thresholds.
+    hints:
+      - "Defina supply e demand antes de escolher a tecnologia; motorista sem localizacao recente nao e supply confiavel."
+      - "Use zonas versionadas e agregacao em duas fases para cidades quentes."
+      - "Pricing precisa de snapshot com timestamp e fallback seguro."
+      - "Finance deve usar ledger canonico, timezone local e ajuste tardio."
+    explain: |
+      A avaliacao olha para semantica de metricas, estado temporal e seguranca operacional. Nao basta dizer Kafka e Spark: explique como um motorista muda de zona, como uma localizacao velha expira e como surge evita cobrar com dados quebrados.
+
+      Follow-ups comuns: Como calcular supply sem contar o mesmo motorista duas vezes? Como lidar com DST? O que fazer quando uma cidade perde a regiao Kafka? Voce aceitaria uma metrica aproximada para surge?
+
+  - id: design.netflix-viewing-history
+    title: Viewing history for playback and analytics
+    level: hard
+    companies: [Netflix]
+    tags: [low-latency, event-sourcing, GDPR, streaming]
+    minutes: 45
+    prompt: |
+      Design a viewing-events platform for a streaming service with 250 million accounts and 1 million viewing events per second at peak. Events include play, pause, heartbeat, seek, stop, and completion from TVs, phones, and browsers. “Continue watching” must reflect a user’s latest position within 2 seconds at p99, while product analytics may be hourly. Events may be duplicated, arrive out of order, and be replayed by offline clients. The service must support GDPR deletion requests within 30 days, including derived stores and backups, and retain aggregated analytics for two years. Assume global operation and intermittent client connectivity.
+
+      Ask clarifying questions first. Define what “latest position” means when devices disagree.
+
+      **Cover:**
+      - ingestion and ordering per profile or account;
+      - low-latency state versus immutable analytical history;
+      - dedupe, offline replay, and conflict resolution;
+      - GDPR deletion propagation and auditability;
+      - hourly analytics, observability, disaster recovery, and cost.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define profile scope, playback semantics, privacy obligations, latency, and retention. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate peak events, payload volume, hot keys, storage, and read/write QPS. -->
+
+      ## 3. High-level architecture
+      <!-- Show clients, ingestion, event log, state projection, analytics, and deletion workflow. -->
+
+      ## 4. Data model & storage
+      <!-- Define event identity, playback state, analytical facts, privacy metadata, and keys. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain ordering, conflict resolution, hourly aggregates, and replay. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Cover p99 position freshness, event loss, lag, state correctness, and deletion SLA. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Handle offline clients, duplicate events, regional outages, corruption, and deletes. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Justify the projection store and privacy design, then name a validation experiment. -->
+    rubric:
+      - Estimates 1M events/sec peak, payload bandwidth, and position read/write load.
+      - Uses a durable global log with event ID, profile ID, client sequence, event time, and ingest time.
+      - Separates an idempotent low-latency playback projection from immutable analytical facts.
+      - Defines per-profile ordering and a deterministic conflict rule for multiple devices.
+      - Handles offline replay, duplicate heartbeats, and bounded or unbounded client clocks.
+      - Meets the two-second p99 continue-watching SLA with a geographically appropriate serving store.
+      - Builds hourly analytics from replayable events with late-data policy and two-year retention.
+      - Describes GDPR deletion across hot state, lake, warehouse, caches, indexes, and backups.
+      - Includes deletion manifests, tombstones, access controls, and an auditable completion record.
+      - Defines monitoring for freshness, dropped events, lag, conflicts, and deletion compliance.
+      - Explains replay, regional failover, and how to avoid resurrecting deleted profiles.
+    reference: |
+      I would clarify whether viewing history is per profile or account, whether a user can resume on two devices concurrently, and whether deletion means immediate hiding or cryptographic erasure from backups. I will assume profile-scoped history, last acknowledged playback position wins using a server ordering rule, and a deletion request must make data inaccessible quickly and complete physical purge within 30 days.
+
+      At 1M events/s peak, even a 500-byte compressed event is 500 MB/s, or about 43 TB/day at sustained peak. I would not write every heartbeat synchronously to the user-facing database. The durable log is the source for recovery; the serving projection stores only the latest useful state per profile and title.
+
+      ```text
+      Clients -> regional API gateways -> Kafka/Pulsar event log
+                                              |-> raw encrypted lake
+                                              |-> stream projector
+                                              |     -> profile/title state store -> Continue Watching API
+                                              |-> hourly Spark/Flink jobs -> Iceberg -> warehouse
+                                              |-> privacy topic -> deletion orchestrator -> all stores
+      ```
+
+      Each event contains a globally unique client event ID, profile ID, title ID, session ID, client sequence, position, event type, event time, ingest time, and schema version. The gateway authenticates the profile and applies basic validation. Kafka partitions by profile ID, preserving order for a profile while allowing millions of partitions logically over a manageable number of physical partitions. Events are copied to immutable, encrypted object storage with a manifest.
+
+      The projector deduplicates event IDs and applies a deterministic rule: for the same session, higher client sequence wins; if sequences conflict, the later server ingest time wins, with a device tie-breaker. It ignores heartbeats that move backward unless they represent an explicit seek. The resulting key `(profile_id, title_id)` stores position, last event, session, server version, and update time in a multi-region key-value store such as DynamoDB, Cassandra, or Spanner. Continue Watching reads nearby replicas and returns a versioned snapshot. Writes are conditional on version, so retries are idempotent.
+
+      For analytics, all accepted facts are written to Iceberg partitioned by event date and perhaps region, with compaction and a retention policy. Hourly jobs calculate completion, minutes watched, device mix, and engagement. They use event time and a late-arrival correction partition; published hourly tables are versioned rather than silently overwritten. Analytics can retain aggregates for two years while raw event retention is separately minimized according to privacy policy.
+
+      GDPR deletion is a first-class workflow. A verified request creates a deletion record and tombstone keyed by account and all profiles. The orchestrator fans out to the playback store, caches, search indexes, lake tables, warehouse, feature stores, and downstream exports. Consumers refuse events for deleted identities, and the projector checks the tombstone before applying replayed events. Encrypted backups use short retention or per-tenant encryption keys that can be destroyed; every store reports a checkpoint and the compliance ledger records evidence. The account is hidden immediately while physical purge completes within 30 days.
+
+      I would monitor p99 projection-to-read freshness, log lag, duplicate rate, conflict rate, stale state, event-to-analytics completeness, and deletion age by store. A regional outage replays the log into another region; serving state can be rebuilt from events. Replay must honor deletion tombstones and never reintroduce a deleted profile.
+
+      A log plus a state projection is more operationally complex than writing directly to one database, but it supports scale, replay, and separate workloads. Kafka handles throughput; a stream processor handles keyed state; Iceberg provides analytical snapshots and deletes; a key-value store meets the p99 read SLA. I would next test multi-device conflicts, deletion under replay, and a regional failover at peak load.
+    hints:
+      - "Separe o estado pequeno e rapido de continue watching do historico analitico imutavel."
+      - "Defina ordem por profile, event_id e client sequence; heartbeat duplicado nao pode mover a posicao."
+      - "Delete precisa atingir caches, lake, warehouse, backups e o proprio replay."
+      - "Tombstone evita que um evento offline ressuscite um perfil apagado."
+    explain: |
+      O entrevistador quer ver consistencia de estado em baixa latencia junto com historico reprocessavel e privacidade real. Dizer apenas “guardar o ultimo evento” falha quando ha dois devices, offline replay e deletes.
+
+      Follow-ups comuns: Qual device vence em conflito? Como apagar de um backup imutavel? Como reconstruir a tabela de continue watching? O que voce faria se a fila de eventos atrasasse dez minutos?
+
+  - id: design.airbnb-lakehouse
+    title: Booking and search-funnel lakehouse
+    level: hard
+    companies: [Airbnb]
+    tags: [lakehouse, medallion, batch, backfill]
+    minutes: 45
+    prompt: |
+      Design a batch lakehouse for a travel marketplace with 10 million listings, 150 million monthly active guests, 50 million searches per day, and 500,000 booking attempts per day. Product and finance need a trusted search-to-booking funnel by country, device, and listing type. The daily dataset must be ready by 07:00 UTC, with data from source systems arriving throughout the night. The company needs two years of backfills after metric-definition changes and must preserve booking history when cancellations, refunds, or host changes occur. Some source extracts are late, duplicated, or delivered with schema changes.
+
+      Ask clarifying questions first. Clarify the booking grain, attribution window, and whether search results are logged before designing.
+
+      **Cover:**
+      - bronze, silver, and gold medallion layers;
+      - incremental ingestion, keys, snapshots, and slowly changing dimensions;
+      - funnel attribution, late data, and idempotent daily runs;
+      - 07:00 UTC SLA, backfills, tests, lineage, and access control;
+      - warehouse serving, cost, and trade-offs.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define grain, attribution, source contracts, freshness, consumers, and historical semantics. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate searches, bookings, listing dimensions, daily bytes, and backfill duration. -->
+
+      ## 3. High-level architecture
+      <!-- Show source extracts or CDC, bronze, silver, gold, orchestration, and serving. -->
+
+      ## 4. Data model & storage
+      <!-- Define facts, dimensions, SCD strategy, partitions, keys, and medallion boundaries. -->
+
+      ## 5. Processing (batch / incremental)
+      <!-- Explain funnel attribution, dedupe, late arrivals, dbt models, and snapshots. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Name freshness, reconciliation, uniqueness, referential, and 07:00 UTC checks. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Explain retries, partial days, schema changes, two-year backfills, and versioned metrics. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Justify storage and compute choices and identify the first production hardening step. -->
+    rubric:
+      - Estimates search, booking, storage, and two-year backfill scale.
+      - Defines explicit grains for search, result impression, booking attempt, and booking state.
+      - Uses bronze immutable landing, silver conformed facts, and gold consumer models.
+      - Implements idempotent incremental loads with source watermark and duplicate handling.
+      - Handles booking cancellations, refunds, and listing or host history with an SCD strategy.
+      - Defines a defensible search-to-booking attribution window and identity stitching.
+      - Uses partitioning, compaction, and a warehouse or query engine appropriate for BI.
+      - Meets 07:00 UTC with dependency-aware orchestration and a late-data policy.
+      - Supports isolated two-year backfills and versioned metric definitions without corrupting daily data.
+      - Includes dbt-style tests, source-to-target reconciliation, lineage, and alert ownership.
+      - Covers schema evolution, access control for guest and payment data, and cost controls.
+    reference: |
+      I would clarify whether a search result impression is logged, how a guest is identified across devices, whether the funnel is session-based, and whether finance wants booking attempts or settled bookings. I will use a session-level funnel with search, result impression, booking attempt, confirmed booking, cancellation, and refund facts; attribution is to a search within 24 hours unless a later product rule supersedes it.
+
+      Fifty million searches/day is about 580/s average, with booking attempts much smaller but high value. Search events may be several hundred bytes, so the raw landing area is tens of GB/day compressed, while two years of bronze can be tens of TB with replicas and history. I would separate compute-heavy search analysis from compact booking and dimension tables.
+
+      ```text
+      Search / booking / listing sources
+          -> object-storage landing + manifests (bronze)
+          -> Spark/SQL incremental transforms
+                -> silver: deduped events, booking state, dimensions
+                -> gold: funnel, revenue, occupancy, experiment marts
+          -> warehouse / BI semantic layer
+      Airflow DAGs + dbt tests + catalog/lineage + data-quality alerts
+      ```
+
+      Bronze stores every source file or CDC batch immutably, with source name, delivery ID, checksum, extraction time, and schema version. A manifest table makes ingestion idempotent. Silver models are typed, deduplicated, and conformed. A search fact has one row per search request; an impression fact has one row per `(search_id, listing_id, rank)`; booking attempts have an immutable attempt ID; a booking history table has one row per state transition. This avoids treating a current booking snapshot as historical truth.
+
+      Listings and hosts use SCD Type 2 when historical country, room type, host status, or price matters. A current dimension is also materialized for simple BI. Search identity is stitched with authenticated guest ID where available and a short-lived anonymous session ID otherwise. The gold funnel joins impressions and attempts to the best eligible search within 24 hours, with explicit rules for multiple searches, direct booking, bot traffic, and canceled bookings. Metrics distinguish attempt conversion from confirmed and net conversion.
+
+      Airflow schedules ingestion by dependency and uses a UTC business calendar. A daily run first validates expected partitions, then loads bronze, silver, and gold with atomic table versions. Late sources are accepted into a late-arrival queue; the SLA report either marks a partition incomplete or publishes a clearly labeled preliminary result. The DAG retries transient failures, uses pools for warehouse cost, and alerts before the 07:00 deadline. dbt tests cover uniqueness, not-null keys, accepted states, referential integrity, and reconciliation to source counts and payment totals.
+
+      Backfills run in an isolated output namespace for a selected date range and metric version. They read the same immutable bronze data and code revision, then validate row counts, funnel ratios, and finance totals before an atomic swap or consumer opt-in. A two-year reprocess should be partition-parallel, compact files, and avoid rewriting unrelated dates. If a source schema adds a nullable column, silver can evolve additively; a breaking change is quarantined and requires a migration.
+
+      Sensitive guest, contact, and payment attributes are tokenized or restricted; analysts receive least-privilege gold views. Iceberg or Delta gives snapshots, schema evolution, and atomic replacement; Spark handles large backfills; dbt expresses warehouse-facing transformations; Airflow provides orchestration. A warehouse is convenient for BI but should not be the raw source of truth. I would next test the attribution model against real sessions and rehearse a missed-source run before committing to the 07:00 contract.
+    hints:
+      - "Defina o grain de cada fato antes do join; search, impression e booking nao sao a mesma coisa."
+      - "Bronze e imutavel; silver limpa e conforma; gold serve metricas com definicao versionada."
+      - "Booking history deve guardar transicoes, nao apenas o snapshot atual."
+      - "Backfill vai para namespace isolado e so troca a tabela depois de validar."
+    explain: |
+      A pergunta mede modelagem analitica, disciplina de batch e capacidade de operar uma SLA. O ponto dificil e manter historico correto quando booking, listing e regras de funil mudam, sem transformar cada correcao em um incidente.
+
+      Follow-ups comuns: Como tratar uma fonte que chega 30 minutos tarde? Como evitar duplicar uma reserva? Quando usar SCD1 versus SCD2? Como provar que o funil nao perdeu search impressions?
+
+  - id: design.cdc-to-lakehouse
+    title: CDC replication from Postgres to a lakehouse
+    level: hard
+    companies: [Amazon, Databricks, Uber]
+    tags: [CDC, Debezium, schema evolution, lakehouse]
+    minutes: 45
+    prompt: |
+      Design a platform that replicates 200 PostgreSQL OLTP tables into a lakehouse for analytics and downstream ML. The largest table is 2 TB; the fleet generates 50,000 row changes per second at peak. Consumers require less than 15 minutes of freshness for most tables. The source has inserts, updates, hard deletes, long transactions, and occasional schema changes. Some tables have no reliable updated_at column. New tables must be onboarded safely, and the initial snapshot must not lose changes that happen during the snapshot. Analysts need current-state tables plus an auditable change history.
+
+      Ask clarifying questions first. State the source-version, key, and delete semantics you require.
+
+      **Cover:**
+      - Debezium/logical replication capture and ordering;
+      - initial snapshots, offsets, transactions, and deletes;
+      - Delta or Iceberg merge strategy and freshness monitoring;
+      - schema evolution, replay, compaction, and backfills;
+      - source impact, security, cost, and operational ownership.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Identify keys, source versions, transaction guarantees, delete policy, consumers, and SLA. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate change rate, snapshot size, log retention, file growth, and merge cost. -->
+
+      ## 3. High-level architecture
+      <!-- Draw Postgres replicas, CDC log, raw landing, streaming merge, catalog, and consumers. -->
+
+      ## 4. Data model & storage
+      <!-- Define envelope, operation, LSN, transaction fields, current state, and history tables. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain snapshots, ordering, MERGE, schema changes, compaction, and replays. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Specify lag, LSN gaps, row counts, checksums, schema, and source-impact checks. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover connector outages, WAL retention, poison records, duplicates, and resnapshotting. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Compare managed CDC versus self-managed components and name a migration pilot. -->
+    rubric:
+      - Sizes 50k changes/sec, the 2 TB snapshot, WAL/log retention, and merge workload.
+      - Uses logical replication or Debezium with a durable Kafka-like change log.
+      - Captures primary key, operation, LSN, transaction, source timestamp, and schema version.
+      - Explains a consistent initial snapshot that overlaps safely with ongoing changes.
+      - Preserves transaction or table ordering where consumers require it and states limitations.
+      - Applies idempotent Delta or Iceberg MERGE and represents hard deletes with tombstones or deletes.
+      - Produces both current-state tables and append-only auditable change history.
+      - Handles additive and breaking schema evolution with compatibility checks and quarantine.
+      - Meets under-15-minute freshness with per-table lag monitoring and backpressure controls.
+      - Includes reconciliation using source counts, LSN progress, checksums, and periodic audits.
+      - Covers WAL retention, connector recovery, replay, compaction, security, and source load.
+    reference: |
+      I would ask whether all tables have primary keys, whether consumers need transactionally consistent cross-table snapshots, which PostgreSQL versions and privileges are available, and whether deletes must be physically removed from the lake. I will assume primary keys exist or are added for replicated tables, logical replication is permitted on a read replica, and we need current-state plus append-only history.
+
+      Fifty thousand changes/s is substantial but manageable with partitioned capture and a durable log. The 2 TB table should not be copied through a single transactional query. Snapshot bandwidth, WAL growth, lake merge amplification, and small-file compaction are the main sizing risks. I would retain enough log for at least several days of connector outage, subject to source storage limits.
+
+      ```text
+      PostgreSQL primary -> logical replica / Debezium connectors
+                               -> Kafka topics by table (schema registry)
+                                     |-> raw object storage, immutable envelopes
+                                     |-> streaming normalizer
+                                           -> Delta/Iceberg change tables
+                                           -> current-state MERGE tables
+                                     |-> catalog, quality checks, consumers
+      ```
+
+      Each envelope includes database and table, primary key, before and after values, operation I/U/D, source LSN, transaction ID and order, commit timestamp, connector ingest time, schema ID, and snapshot flag. Topics are partitioned by table and key so updates for one row are ordered. The raw topic is copied to object storage before transformation; it is the replay boundary. Payload access is encrypted and column masking is applied for sensitive fields.
+
+      For an initial snapshot, Debezium records a consistent snapshot boundary and then captures WAL changes after that boundary. It emits snapshot rows marked `r` plus the streaming changes. The lake consumer writes snapshot data and buffers or orders changes by source position so a later update cannot be overwritten by an older snapshot row. For a huge table, partition the snapshot by primary-key ranges with a documented boundary and ensure the connector’s WAL position covers the entire operation. Validate counts and max LSN before declaring the table live.
+
+      The append-only history table stores every accepted change, deduplicated by `(table, primary_key, source_lsn, event_index)`. The current table uses Delta MERGE or Iceberg equality deletes and updates, keyed by the primary key and guarded by source LSN so an older replay cannot win. A delete removes the current row or writes a tombstone according to retention policy. If analysts need temporal queries, a derived valid-from/valid-to table can be built from history rather than inventing timestamps.
+
+      Schema Registry compatibility rules allow additive nullable columns. A rename, type narrowing, or dropped column is a contract change: pause the affected table, quarantine records, migrate the target schema, and resume from the last LSN. Stream processors checkpoint topic offsets and target commit versions. Delta/Iceberg compaction runs separately and does not change logical ordering.
+
+      The freshness SLA is measured from source commit time to the latest target LSN, per table. Monitor connector health, WAL age, Kafka lag, snapshot progress, merge latency, commit failures, schema drift, duplicate rate, and small-file count. Reconcile source and target counts by partition, compare sampled checksums, and alert on LSN gaps. If a connector is down longer than WAL retention, stop claiming completeness and resnapshot into an isolated table.
+
+      Debezium plus Kafka gives a well-understood replayable CDC path; Flink or Spark Structured Streaming can normalize and merge, while Delta or Iceberg provides lakehouse transactions. Managed CDC reduces operations but can limit custom ordering and cost control. I would pilot three tables: a small high-churn table, the 2 TB table, and one with deletes and schema changes, measuring source CPU, WAL growth, freshness, and merge amplification.
+    hints:
+      - "O snapshot precisa capturar um ponto consistente e continuar lendo WAL depois desse ponto."
+      - "Guarde LSN, transaction e op; updated_at nao substitui ordenacao CDC."
+      - "Current state e history sao produtos diferentes, com MERGE idempotente e replay."
+      - "Schema breaking deve pausar ou ir para quarantine, nao quebrar todas as tabelas."
+    explain: |
+      O entrevistador procura dominio de CDC de verdade: snapshot sem perda, deletes, ordenacao, schema evolution e recuperacao apos outage. Um desenho que so diz Debezium e Kafka nao explica como o dado chega ao estado atual.
+
+      Follow-ups comuns: Como provar que nao perdeu mudancas durante snapshot? E se o WAL expirar? Como processar uma tabela sem primary key? Como impedir que replay antigo sobrescreva update novo?
+
+  - id: design.llm-document-pipeline
+    title: Reliable LLM document extraction pipeline
+    level: hard
+    companies: [Google, Amazon, Databricks]
+    tags: [LLM, orchestration, evaluation, human-in-the-loop]
+    minutes: 45
+    prompt: |
+      In 2026, design a document-processing platform that receives 10,000 PDFs per day from customers in multiple languages. It must extract 25 contract and invoice fields, including confidence and page-level evidence, using OCR plus an LLM. Files range from 1 page to 500 pages; 10% are scanned and 5% are malformed or password protected. The provider allows 60 requests per minute and has a token budget of 2 billion tokens per day. The product budget is $2,000 per day. Results should be available within 30 minutes for normal documents, with a human review queue for low-confidence fields. Providers can time out or return transient errors, and rerunning a file must not double-charge or create duplicate records.
+
+      Ask clarifying questions first. Clarify field schemas, acceptable accuracy, privacy boundaries, and whether providers may retain data.
+
+      **Cover:**
+      - durable ingestion, document identity, OCR/chunking, and workflow state;
+      - rate limits, retries, backoff, caching, idempotency, and cost controls;
+      - structured validation, confidence, evidence, and human review;
+      - offline evaluation, drift, prompt/model versioning, and auditability;
+      - security, SLAs, failure modes, and reprocessing.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define extraction schema, accuracy, privacy, provider policy, review, and latency. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate documents, pages, tokens, concurrency, budget, and queue time. -->
+
+      ## 3. High-level architecture
+      <!-- Show upload, object storage, OCR, orchestration, model gateway, validation, and review. -->
+
+      ## 4. Data model & storage
+      <!-- Define document version, attempt, field evidence, prompt/model version, and audit records. -->
+
+      ## 5. Processing (batch / workflow)
+      <!-- Explain chunking, structured output, rate limiting, retries, caching, and human escalation. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Specify extraction quality, cost, latency, provider errors, queue age, and privacy checks. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover malformed files, timeouts, duplicate uploads, model changes, and safe reruns. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Justify model routing and review thresholds, then describe an evaluation pilot. -->
+    rubric:
+      - Estimates pages, OCR/model tokens, request concurrency, 60 RPM limit, and daily cost.
+      - Creates a content-addressed document identity and versioned idempotent workflow state.
+      - Separates object storage, OCR, chunking, extraction, validation, and human review stages.
+      - Uses a provider gateway with token bucket rate limiting, bounded retries, jitter, and backoff.
+      - Prevents duplicate charges and writes with idempotency keys, cache, and attempt records.
+      - Requires typed structured output, field validation, confidence, and page-level evidence.
+      - Routes low-confidence or invalid fields to a review queue with an SLA and audit trail.
+      - Enforces the $2,000/day and token budgets with admission control and model routing.
+      - Versions prompts, schemas, models, OCR, and evaluation datasets for reproducibility.
+      - Measures field-level precision/recall, latency, cost, refusal/error rates, and drift.
+      - Protects PII and addresses provider retention, encryption, access, and deletion.
+    reference: |
+      I would clarify the 25-field schema and its ground truth, target accuracy by field, language mix, PII restrictions, provider retention, and whether the 30-minute SLA applies to the first result or reviewed result. I will assume every upload gets a versioned result, fields can be reviewed independently, and an external provider may process only redacted content under an approved contract.
+
+      Ten thousand documents/day averages 417/hour, but the important dimensions are pages and tokens. If the average is 40 pages and 4k tokens per page after OCR, that is 1.6B input tokens/day, close to the 2B budget. A 60 requests/minute provider limit is only one request/second, so long documents must be chunked and the queue must apply admission control. The $2,000 budget requires a cheap-first model and caching.
+
+      ```text
+      Upload API -> encrypted object store -> document registry / workflow queue
+                                             -> OCR + malware scan
+                                             -> page normalization / chunks
+                                             -> model gateway (rate + budget + cache)
+                                                  -> structured extraction
+                                             -> validators + evidence checks
+                                                  |-> accepted result store/API
+                                                  |-> human review queue
+      Versions, prompts, costs, and evaluations -> audit warehouse
+      ```
+
+      The document registry uses a hash of bytes plus tenant and logical document ID. A new byte hash is a new version; the same hash is a no-op or returns the existing result. Workflow state is a state machine with durable attempts: uploaded, scanned, OCR-ready, extracted, validated, review, accepted, or failed. Each provider call uses an idempotency key based on document version, chunk, field schema, and model version. A result ledger records whether a call was charged and its provider request ID.
+
+      OCR output is stored with page and bounding-box coordinates. A chunker preserves page boundaries and adds a small overlap only where needed. The model receives a strict JSON schema and must cite page and text evidence for each field. The validator checks types, dates, currencies, totals, cross-field constraints, allowed values, and evidence presence. It assigns field-level confidence rather than trusting a single model score. Low confidence, disagreement between models, missing evidence, or failed validation creates a review task; a reviewer can correct individual fields and the correction becomes labeled evaluation data.
+
+      The gateway implements a token-bucket limit of 60 RPM, concurrent-work limits, exponential backoff with jitter for 429 and transient 5xx, and a maximum attempt count. It does not retry permanent validation errors. A daily budget service reserves estimated tokens and dollars before submission, stops or downgrades work near the cap, and reserves capacity for high-priority customers. A small model handles classification and easy fields; a larger model is routed only for difficult chunks. Exact OCR and prompt cache hits avoid calls.
+
+      Evaluation uses a stratified golden set by document type, language, and field. Report field precision, recall, exact match or numeric tolerance, evidence accuracy, review rate, cost per document, p95 latency, and model refusal/error rates. Prompt, schema, OCR, and model versions are immutable in each result. Shadow evaluation and canary rollout catch drift. Human edits are sampled for quality control and feed regression tests.
+
+      Raw documents and extracted PII are encrypted, tenant-isolated, access logged, and retained only as policy permits. Malware and password failures are visible states, not silent drops. A provider outage pauses its queue and routes eligible work to an approved fallback; no automatic fallback may violate privacy policy. Reprocessing creates a new attempt and result version, while the accepted pointer changes atomically.
+
+      A workflow engine such as Temporal or Airflow plus a queue is useful; object storage is the durable artifact store, and Postgres or a warehouse holds metadata and results. LLM output is probabilistic, so deterministic validation, evidence, and human review are essential. I would next build a 1,000-document labeled pilot, measure tokens and field accuracy, and verify that the budget and 30-minute queue target hold at burst load.
+    hints:
+      - "Trate cada upload como versao com hash; retry nao pode gerar nova cobranca ou linha duplicada."
+      - "JSON estrito, validacao deterministica, evidencia por pagina e review humana tornam o LLM auditavel."
+      - "Rate limit e budget precisam de admission control antes da chamada ao provider."
+      - "Meça qualidade por campo em um golden set, nao apenas uma media geral."
+    explain: |
+      Aqui o entrevistador avalia engenharia de producao em torno do LLM, nao apenas prompt. Idempotencia, custos, limites, schema, evidencia e avaliacao sao mais importantes que escolher o modelo mais famoso.
+
+      Follow-ups comuns: Como evitar pagar duas vezes por retry? Como escolher threshold de review? O que fazer com PDF de 500 paginas? Como detectar queda de qualidade depois de trocar o modelo?
+
+  - id: design.data-quality-platform
+    title: Data quality and observability platform
+    level: hard
+    companies: [Databricks, Google, Amazon]
+    tags: [data quality, observability, contracts, lineage]
+    minutes: 45
+    prompt: |
+      Design a data-quality and observability platform for an organization with 5,000 production tables across a lakehouse and warehouse. The platform ingests batch and streaming data from 300 upstream systems and supports 1,000 analysts and ML jobs. Teams need contracts plus freshness, volume, schema, uniqueness, null, distribution, and referential checks. Alerts should reach the owning team within five minutes, route severity by downstream impact, and avoid paging on expected weekend or seasonal changes. When a table fails, users need lineage-based impact analysis and a trustworthy last-known-good version. The platform must control compute cost and keep detailed check history for one year.
+
+      Ask clarifying questions first. Clarify ownership, criticality tiers, and whether checks can block publication.
+
+      **Cover:**
+      - contracts and a declarative check model;
+      - scalable execution for batch and streaming tables;
+      - metadata, lineage, incident routing, and impact analysis;
+      - anomaly detection versus deterministic checks;
+      - quarantine, rollback, cost, privacy, and governance.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define table tiers, owners, blocking policy, consumers, and retention. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate check runs, metadata volume, compute, alert rate, and lineage size. -->
+
+      ## 3. High-level architecture
+      <!-- Draw contracts, scheduler/events, check runners, metadata store, lineage, and UI/alerts. -->
+
+      ## 4. Data model & storage
+      <!-- Define assets, checks, runs, observations, incidents, ownership, and versions. -->
+
+      ## 5. Processing (batch / streaming)
+      <!-- Explain push/pull checks, sampling, partitions, baselines, and publication gates. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Define freshness and alert SLAs, severity, suppression, and platform health metrics. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover runner failures, false positives, schema changes, late data, and reruns. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Compare centralized and federated execution and name a pilot. -->
+    rubric:
+      - Estimates 5,000 tables, check-run frequency, metadata growth, and compute cost.
+      - Defines an ownership and criticality contract with escalation and publication policy.
+      - Uses declarative, versioned checks covering freshness, volume, schema, nulls, uniqueness, and distributions.
+      - Distinguishes deterministic contract failures from statistical anomaly detection.
+      - Avoids full scans through partitions, sketches, sampling, and incremental metrics where safe.
+      - Collects run metadata, observed values, thresholds, evidence, and last-known-good versions.
+      - Integrates table and column lineage for impact analysis and severity routing.
+      - Delivers alerts within five minutes with deduplication, suppression, and actionable ownership.
+      - Supports quarantine or publication gates without hiding bad data or blocking everything.
+      - Keeps one year of history with privacy controls and bounded platform cost.
+      - Defines platform failure handling, backfills, rule changes, and auditability.
+    reference: |
+      I would ask which tables are tier 0, who owns an unowned asset, whether a failed check blocks downstream publication, and which lineage sources are authoritative. I will define three criticality tiers: tier 0 can block a published dataset, tier 1 alerts within an hour, and tier 2 records a warning. Owners and on-call routes are mandatory contract fields.
+
+      Five thousand tables with, say, 12 checks each is 60,000 checks per run. Running every check as a full table scan is too expensive, so the platform needs partition-aware execution, incremental statistics, and sampling. A run record and a few observed metrics per check per partition are small compared with data, but one year of history still needs retention and compaction.
+
+      ```text
+      Catalog / contracts / lineage -> check planner <- table events and schedulers
+                                             -> execution queue
+                                                  -> warehouse/lake/stream check runners
+                                             -> results + evidence store
+                                                  -> rule engine -> incidents/alerts
+                                                  -> lineage impact graph -> UI/API
+      Failed publication -> quarantine or last-known-good pointer
+      ```
+
+      A contract declares asset, owner, tier, freshness SLA, schema, partition key, allowed changes, checks, and blocking behavior. It is versioned in Git or a catalog and validated in CI. A check run records contract version, data version, partition, code version, start/end, status, observed value, threshold, and evidence location. PII values are never copied into the evidence store; samples are masked or hashed.
+
+      Freshness checks use the latest source or partition timestamp. Volume checks compare row counts and bytes to a fixed contract and a seasonal baseline. Schema checks detect missing, added, reordered, or type-changed columns. Uniqueness and referential checks can use partition keys and approximate sketches before escalating to an exact scan. Distribution checks use quantiles, null ratios, and category frequencies. Deterministic contract violations page reliably; anomaly detection requires a confidence and minimum-history policy to reduce false positives.
+
+      The planner subscribes to table-published events for low latency and schedules periodic checks for assets without events. A queue isolates runners and enforces per-warehouse budgets. Results are available within five minutes for tier 0. Check failures are deduplicated into one incident per asset and condition, routed to the owner and backup, and enriched with recent changes and downstream assets. Lineage is a graph of table and column dependencies; impact analysis ranks affected reports and ML jobs by criticality.
+
+      A failed table is not automatically deleted. A publication gate can keep the last-known-good pointer for consumers, write the new data to quarantine, or allow a documented warning for noncritical assets. Streaming checks inspect windows and stateful aggregates; batch checks inspect completed partitions. Late data can produce an expected temporary failure if the contract says “complete by” rather than “arrived by.”
+
+      The platform monitors its own event lag, runner queue age, check duration, alert delivery, false-positive rate, cost per asset, and missing lineage. If the platform is down, data jobs should fail open or closed by tier with an explicit policy, and the outage itself must alert. Rule changes rerun historical samples; backfills produce new run versions without erasing prior evidence. A last-known-good pointer can be rebuilt from immutable table snapshots.
+
+      A centralized control plane with federated execution keeps contracts, lineage, and routing consistent while allowing each warehouse or lake engine to run native checks. OpenLineage-style events, dbt tests, Great Expectations-like assertions, and a metadata store are compatible building blocks; I would avoid copying every row into a central service. I would pilot tier 0 tables, measure alert precision and cost, and tune baseline logic before onboarding all 5,000.
+    hints:
+      - "Contrato deve incluir owner, tier, SLA e se falha bloqueia publicacao."
+      - "Nao faca full scan sempre: use particoes, sketches, amostra e metricas incrementais."
+      - "Alerta precisa de contexto de lineage e deduplicacao para nao virar ruido."
+      - "Last-known-good e quarantine protegem consumidores sem apagar a evidencia do dado ruim."
+    explain: |
+      O foco e criar uma plataforma que as equipes realmente usem: regras objetivas, baixo custo, ownership e alertas acionaveis. O entrevistador tambem testa se voce observa a propria observabilidade e se separa contrato de anomalia estatistica.
+
+      Follow-ups comuns: Como escolher thresholds sazonais? O que fazer com tabela sem owner? Como evitar 60 mil queries caras? Quando uma falha deve bloquear um dashboard?
+
+  - id: design.feature-store
+    title: Consistent offline and online feature store
+    level: hard
+    companies: [Uber, Airbnb, Databricks]
+    tags: [ML platform, feature store, point-in-time, serving]
+    minutes: 45
+    prompt: |
+      Design a feature platform for fraud and ranking models. It serves 100,000 online feature reads per second with a p99 latency below 10 ms and must support 2,000 offline training jobs per month. Features are computed from clickstream, transactions, and profile data; some are streaming, some hourly, and some daily. Training data must be point-in-time correct, while online features must match training definitions. The system needs 30 days of online history, two years of offline history, feature backfills, late events, model-versioned views, and safe rollout of new feature definitions. A feature computation may fail or arrive late, and stale values must have explicit semantics.
+
+      Ask clarifying questions first. Define entity keys, freshness classes, and what a model does when a feature is missing.
+
+      **Cover:**
+      - feature definitions, ownership, registry, and lineage;
+      - offline time-travel joins and online serving architecture;
+      - batch and streaming computation, freshness, and late data;
+      - backfills, skew detection, versioning, and rollout;
+      - latency, availability, cost, security, and failure modes.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define entities, feature freshness, missing/stale policy, models, and compliance. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate entities, feature rows, write/read QPS, storage, and backfill compute. -->
+
+      ## 3. High-level architecture
+      <!-- Show sources, feature transformations, offline store, online store, registry, and serving. -->
+
+      ## 4. Data model & storage
+      <!-- Define entity-time feature facts, feature versions, TTL, statistics, and training datasets. -->
+
+      ## 5. Processing (batch / streaming)
+      <!-- Explain event-time computation, point-in-time joins, materialization, and backfills. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Cover online p99, freshness, nulls, train-serve skew, drift, and completeness. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover stale features, late events, replay, partial backfills, rollback, and dual writes. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Justify the serving and compute choices and define the first skew experiment. -->
+    rubric:
+      - Estimates 100k online reads/sec, p99 10 ms, write rate, entity cardinality, and history size.
+      - Defines entity keys, timestamps, freshness classes, TTLs, and missing or stale-value semantics.
+      - Uses a registry with versioned feature definitions, owners, lineage, and access controls.
+      - Stores offline feature history with event time and supports point-in-time correct joins.
+      - Separates a low-latency online store from a scalable offline lakehouse.
+      - Supports streaming, hourly, and daily computation with checkpoints and idempotent materialization.
+      - Handles late events, corrections, backfills, and atomic or versioned feature publication.
+      - Prevents training-serving skew through shared transformations or tested parity.
+      - Provides freshness, completeness, null, distribution, drift, and online latency monitoring.
+      - Enables model-specific feature views, canaries, rollback, and reproducible training snapshots.
+      - Covers online-store failure, cache fallback, security, cost, and retention.
+    reference: |
+      I would clarify the entities and join keys, whether reads are one feature or many vectors, the availability target in addition to p99 latency, and how each model treats stale or missing data. I will assume user, account, listing, and transaction entities; an online vector read should return a consistent feature set; and a model may use a documented default or abstain when a critical feature is stale.
+
+      At 100k reads/s and 10 ms p99, the online path needs an in-memory or SSD key-value design, partitioned and replicated across regions. If a vector has 100 features at 8 bytes each, the value is under 1 KB before metadata, but 30 days of history should not live in the online store. Offline storage is much larger and should be columnar and partitioned by feature date.
+
+      ```text
+      Events / CDC -> Kafka + lake raw
+                       |-> Flink/Spark feature jobs -> offline feature tables
+                       |                         \-> online materializer -> Redis/Cassandra
+      Feature registry + definitions + lineage + stats
+                       |-> point-in-time training set builder -> model registry
+      Model service -> feature gateway -> online store/cache -> vector + freshness metadata
+      ```
+
+      A feature definition includes entity key, value type, transformation code or SQL, event-time column, allowed lateness, freshness class, default policy, owner, privacy classification, and version. The registry publishes immutable versions. The online table is keyed by `(feature_set_version, entity_id)` and stores value, source event time, materialization version, and expiry. A feature gateway batches reads and returns freshness metadata; it never silently substitutes a stale value for a strict feature.
+
+      Offline facts are stored as `(entity_id, event_time, feature_name, value, feature_version)` or a wide equivalent in Delta/Iceberg. Training examples have an observation timestamp. The point-in-time join selects the latest feature value with event time less than or equal to the observation time, and excludes data whose availability timestamp was after that observation. This prevents label leakage and is why a current snapshot is not sufficient. Training datasets record source table versions, code commit, registry versions, and join parameters.
+
+      Streaming features use Flink keyed state and event-time windows with watermarks; hourly and daily features use Spark. Both paths write to offline tables first or use a shared transformation library, then materialize an online version. Materialization is idempotent by entity, feature version, and source offset. A backfill writes a new namespace or version, validates coverage and distributions, then atomically switches the registry pointer. Dual publication lets a model canary compare old and new vectors before rollout.
+
+      Freshness is measured from source event or commit to online availability, per feature. Monitor online p50/p99 latency, availability, cache hit rate, materialization lag, null/default rate, stale reads, training-serving skew, distribution drift, and point-in-time join coverage. A scheduled parity job computes the same entity-time examples through offline and online code and compares values within tolerance. Feature-level SLAs and owners make alerts actionable.
+
+      If a stream stalls, the online store keeps the last value with an expiry and explicit stale flag; critical models can fall back to a safe score or abstain. If the online store is unavailable, a regional replica or bounded cache can serve only values whose freshness policy permits it. Late events update future windows or trigger a correction policy; they must not rewrite historical training examples invisibly. Backfill failures leave the old version active, and replay uses checkpoints plus idempotent keys.
+
+      A managed feature store may speed adoption, but a lakehouse plus a small serving store gives control over point-in-time semantics and cost. Flink is suitable for stateful low-latency features, Spark for broad backfills, Iceberg or Delta for offline history, and Redis/Cassandra for predictable reads. I would first build one fraud feature set, prove point-in-time correctness with synthetic late data, and run a production-like 100k-read/s latency test.
+    hints:
+      - "Point-in-time join usa event time e availability time; snapshot atual causa leakage."
+      - "Online precisa guardar valor, timestamp, versao e expiracao, nao apenas um numero."
+      - "Shared transformation ou parity test reduz train-serve skew."
+      - "Backfill publica uma versao nova e troca o pointer somente apos validar."
+    explain: |
+      O entrevistador testa se voce entende a diferenca entre dado historico para treino e valor atual para serving. Point-in-time correctness, stale policy e rollout seguro sao os pontos que separam um feature store de dois bancos ligados por cron.
+
+      Follow-ups comuns: Como impedir leakage? O que o modelo faz se a feature atrasar? Como testar skew? Como fazer backfill sem mudar a versao que esta servindo?

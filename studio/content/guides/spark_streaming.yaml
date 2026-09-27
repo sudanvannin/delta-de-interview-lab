@@ -1,0 +1,797 @@
+# Guias de estudo: Spark e Streaming.
+guides:
+  - id: spark.execution-model
+    track: spark
+    title: Como o Spark executa seu código
+    minutes: 12
+    summary: Driver, executors, lazy evaluation, jobs, stages e tasks; o modelo mental que responde metade das perguntas de Spark.
+    body: |
+      ## As peças
+
+      - **Driver**: o processo que roda o seu código PySpark, monta o plano e agenda o trabalho. Um `collect()` grande traz tudo para ele, e é assim que o driver estoura a memória.
+      - **Executors**: processos nos workers que executam as tasks e guardam dados em cache. Cada executor tem N cores, e cada core roda uma task por vez.
+      - **Cluster manager** (YARN, Kubernetes, standalone): distribui recursos. No `local[*]` do app, driver e executor são o mesmo processo.
+
+      ## Lazy evaluation
+
+      Transformações (`filter`, `select`, `join`, `groupBy`) só registram o que fazer. Nada roda até uma **ação** (`count`, `collect`, `show`, `write`). Isso permite ao Catalyst otimizar o plano inteiro: empurrar filtros para a leitura, podar colunas e escolher a estratégia de join.
+
+      ## Jobs, stages e tasks
+
+      | Nível | O que é | Quem cria |
+      |---|---|---|
+      | Job | uma ação | cada `count`/`write`/`collect` |
+      | Stage | trecho sem shuffle | uma fronteira de shuffle quebra o job em stages |
+      | Task | uma partição processada por um core | uma por partição do stage |
+
+      ## Narrow x wide
+
+      - **Narrow**: cada partição de saída depende de uma partição de entrada (`filter`, `select`, `withColumn`). Roda sem mover dados.
+      - **Wide**: a saída depende de várias partições de entrada (`groupBy`, `join` sem broadcast, `distinct`, `orderBy`). Exige **shuffle**: escrever dados em disco, mandar pela rede e reler. É a operação mais cara do Spark.
+
+      No plano físico (`df.explain()`), o shuffle aparece como `Exchange`. Contar os `Exchange` de uma query é um jeito rápido de estimar o custo.
+
+      ## Spark UI
+
+      Em `http://localhost:4040` (o app usa o Spark local): a aba **Jobs** mostra ações; **Stages** mostra tempo por task (tasks muito mais lentas que a mediana indicam skew); **SQL** mostra o plano executado com linhas por operador; **Storage** mostra o que está em cache.
+
+      ## Como isso aparece na entrevista
+
+      "O que acontece quando você chama `df.groupBy(...).count()`?" é uma pergunta de abertura clássica. A resposta boa percorre: plano lógico, otimização, plano físico com um Exchange, dois stages, uma task por partição, e o resultado voltando ao driver só na ação.
+    examples:
+      - title: Veja o shuffle no plano
+        engine: spark
+        code: |
+          filtrado = trips.filter(F.col("status") == "completed")          # narrow
+          por_cidade = filtrado.groupBy("city").agg(F.count("*").alias("trips"))  # wide: shuffle
+          por_cidade.explain()   # procure 'Exchange hashpartitioning(city...)'
+          result = por_cidade.orderBy(F.desc("trips"))
+        note: O Exchange é a fronteira entre dois stages.
+      - title: Lazy até a ação
+        engine: spark
+        code: |
+          import time
+          t0 = time.time()
+          plano = events.filter(F.col("platform") == "ios").groupBy("event_name").count()
+          print(f"definir o plano: {time.time() - t0:.3f}s (nada rodou ainda)")
+          t0 = time.time()
+          linhas = plano.collect()
+          print(f"collect(): {time.time() - t0:.3f}s, {len(linhas)} linhas")
+          result = plano
+    takeaways:
+      - Transformações são lazy; ações disparam jobs.
+      - Shuffle separa stages e é a operação mais cara.
+      - Uma task por partição por stage; paralelismo = número de partições.
+      - collect() traz dados ao driver; use com resultado pequeno.
+    pitfalls:
+      - "Chamar collect() ou toPandas() num DataFrame grande e derrubar o driver."
+      - "Achar que o código 'rodou' na transformação; o erro só aparece na ação."
+      - "Várias ações sobre o mesmo DataFrame sem cache, recomputando tudo."
+    exercises: [spark.revenue-by-category, spark.top-drivers, spark.sql-median]
+    decks: [spark]
+    tags: [spark, lazy evaluation, shuffle, stages, spark ui]
+    references:
+      - {ref: paper-rdd, where: "O modelo original: RDDs, lineage e avaliação preguiçosa"}
+      - {ref: paper-mapreduce, where: "Map, shuffle e reduce: a origem dos stages"}
+      - {ref: spark-web-ui, where: "Jobs, stages, tasks e a aba SQL"}
+      - {ref: spark-definitive, where: "Partes I e II: arquitetura do Spark e API estruturada"}
+      - {ref: learning-spark, where: "Caps. 1-3: conceitos e DataFrame API"}
+
+  - id: spark.joins-and-skew
+    track: spark
+    title: Joins e skew no Spark
+    minutes: 13
+    summary: Broadcast, sort-merge e shuffle hash join, e o que fazer quando uma chave concentra os dados.
+    body: |
+      ## As estratégias de join
+
+      | Estratégia | Como funciona | Quando |
+      |---|---|---|
+      | Broadcast hash join | a tabela pequena vai inteira para cada executor; a grande não se move | um lado cabe na memória (padrão: até 10 MB estimados) |
+      | Sort-merge join | os dois lados são embaralhados e ordenados pela chave | padrão para duas tabelas grandes |
+      | Shuffle hash join | embaralha e monta hash de um lado por partição | quando um lado é bem menor mas não cabe no broadcast |
+
+      O limite de broadcast é `spark.sql.autoBroadcastJoinThreshold`. Você pode forçar com `F.broadcast(df)` ou `/*+ BROADCAST(t) */`. Com AQE ligado, o Spark também converte um sort-merge em broadcast **em tempo de execução** quando descobre que um lado ficou pequeno depois dos filtros.
+
+      ## Riscos do broadcast
+
+      Broadcast de uma tabela que parecia pequena mas não é derruba o driver e os executors. Estatísticas desatualizadas fazem isso acontecer. Na dúvida, verifique o tamanho real.
+
+      ## Skew
+
+      Skew é quando poucas chaves concentram a maior parte das linhas. No join ou no `groupBy`, todas as linhas de uma chave vão para a mesma task: uma task leva 10 minutos enquanto as outras levam 10 segundos. Sintomas na Spark UI: uma task muito mais lenta que a mediana, spill em disco, OOM num executor.
+
+      Nos dados do app, `trips` tem ~40% das corridas em New York: um bom laboratório.
+
+      ## Como tratar
+
+      1. **Broadcast** do lado pequeno, se possível: sem shuffle, sem skew.
+      2. **AQE skew join** (`spark.sql.adaptive.skewJoin.enabled`): o Spark divide partições enviesadas automaticamente.
+      3. **Salting**: adicione um sufixo aleatório à chave quente (0..N-1) no lado grande e replique N vezes o lado pequeno; o trabalho da chave se espalha em N tasks. Para agregações, faça em duas etapas: agregue por (chave, sal), depois por chave.
+      4. **Filtrar ou isolar** chaves quentes (ex.: NULL como chave de join é um skew clássico e muitas vezes deveria sair antes).
+
+      ## Como isso aparece na entrevista
+
+      "Um job trava em 99%. O que você investiga?" Resposta esperada: Spark UI, stage com uma task lenta, skew na chave; soluções em ordem de custo (broadcast, AQE, salting). Mostre que sabe **ver** o problema antes de consertar.
+    examples:
+      - title: Broadcast x sort-merge no plano
+        engine: spark
+        code: |
+          spark.conf.set("spark.sql.autoBroadcastJoinThreshold", -1)   # desliga o broadcast automático só nesta execução
+          pequeno = drivers.select("driver_id", "vehicle_type")
+          smj = trips.join(pequeno, "driver_id")
+          bhj = trips.join(F.broadcast(pequeno), "driver_id")
+          print("sem hint usa SortMergeJoin:   ", "SortMergeJoin" in smj._jdf.queryExecution().executedPlan().toString())
+          print("com hint usa BroadcastHashJoin:", "BroadcastHashJoin" in bhj._jdf.queryExecution().executedPlan().toString())
+          result = bhj.groupBy("vehicle_type").count()
+      - title: Salting numa agregação enviesada
+        engine: spark
+        code: |
+          SAL = 8
+          com_sal = trips.withColumn("sal", (F.rand(seed=42) * SAL).cast("int"))
+          parcial = com_sal.groupBy("city", "sal").agg(F.count("*").alias("n"), F.sum("distance_km").alias("km"))
+          result = (parcial.groupBy("city")
+                    .agg(F.sum("n").alias("trips"), F.round(F.sum("km"), 1).alias("km_total"))
+                    .orderBy(F.desc("trips")))
+        note: New York é a chave quente; o sal divide o trabalho dela em 8 grupos antes da soma final.
+    takeaways:
+      - Broadcast evita shuffle e skew quando um lado é pequeno.
+      - Sort-merge é o padrão entre tabelas grandes; custa dois shuffles e ordenação.
+      - Skew aparece como uma task muito mais lenta que as outras.
+      - AQE resolve boa parte do skew; salting é o recurso manual.
+    pitfalls:
+      - "Forçar broadcast de uma tabela grande e derrubar executors."
+      - "Salting sem replicar o lado pequeno do join, perdendo linhas."
+      - "Ignorar chaves NULL que concentram milhões de linhas numa task."
+    exercises: [spark.broadcast-join, spark.salted-city-join, spark.top-drivers]
+    decks: [spark]
+    tags: [broadcast, skew, salting, join, aqe]
+    references:
+      - {ref: spark-perf-tuning, where: "Join strategy hints e AQE skew join"}
+      - {ref: spark-hints, where: "BROADCAST, MERGE e SHUFFLE_HASH"}
+      - {ref: databricks-aqe-blog, where: "Conversão para broadcast e divisão de partições enviesadas em tempo de execução"}
+      - {ref: high-perf-spark, where: "Capítulo de joins, com os exemplos do livro"}
+      - {ref: learning-spark, where: "Cap. 7: otimização e estratégias de join"}
+
+  - id: spark.partitions-and-files
+    track: spark
+    title: Partições em memória e arquivos em disco
+    minutes: 12
+    summary: repartition x coalesce, partitionBy, small files e por que Parquet é o formato padrão.
+    body: |
+      ## Dois conceitos com o mesmo nome
+
+      - **Partição em memória**: um pedaço do DataFrame processado por uma task. Define o paralelismo.
+      - **Partição em disco**: uma pasta `coluna=valor` criada por `write.partitionBy(...)`. Define o que pode ser pulado na leitura (partition pruning).
+
+      ## repartition x coalesce
+
+      | | repartition(n, cols) | coalesce(n) |
+      |---|---|---|
+      | Shuffle | sim | não |
+      | Aumenta partições | sim | não |
+      | Distribuição | uniforme, ou por chave | junta partições vizinhas, pode desbalancear |
+      | Uso típico | antes de um join/escrita por chave | reduzir o número de arquivos no fim |
+
+      ## partitionBy na escrita
+
+      `df.write.partitionBy("dt")` cria `dt=2026-06-01/`, `dt=2026-06-02/`... Leituras com `WHERE dt = ...` só abrem as pastas necessárias. Escolha colunas de **baixa cardinalidade** que aparecem em filtros (data, país). Particionar por id cria milhões de pastas.
+
+      ## Small files
+
+      Cada task escreve um arquivo **por partição de disco que ela toca**. 200 tasks escrevendo em 30 dias viram até 6.000 arquivos pequenos. Muitos arquivos pequenos deixam a leitura lenta (abrir arquivo e ler metadados custa mais que ler os dados). Soluções:
+
+      - `repartition("dt")` antes do `partitionBy("dt")`: cada dia é escrito por uma task.
+      - Compactação periódica (`OPTIMIZE` no Delta).
+      - Tamanho alvo: arquivos de 128 MB a 1 GB.
+
+      ## Parquet em uma página
+
+      Colunar, comprimido, com **row groups** que guardam min/max de cada coluna. O leitor lê só as colunas pedidas (projection pushdown) e pula row groups cujo min/max não bate com o filtro (predicate pushdown). Por isso filtrar cedo e selecionar poucas colunas é tão efetivo.
+
+      ## Bucketing
+
+      Pré-organiza os dados por hash da chave em N buckets na escrita, evitando shuffle em joins repetidos pela mesma chave. Útil em tabelas grandes e estáveis; na prática, table formats modernos preferem clustering (Z-order, liquid clustering).
+
+      ## Como isso aparece na entrevista
+
+      "Seu job gera 50 mil arquivos pequenos por dia. O que fazer?" e "qual a diferença entre repartition e coalesce?" são perguntas diretas. Conecte partição de disco com pruning e partição de memória com paralelismo.
+    examples:
+      - title: repartition e coalesce na prática
+        engine: spark
+        code: |
+          print("partições de orders:", orders.rdd.getNumPartitions())
+          por_cliente = orders.repartition(8, "customer_id")
+          print("repartition(8):", por_cliente.rdd.getNumPartitions())
+          print("coalesce(2):   ", por_cliente.coalesce(2).rdd.getNumPartitions())
+          result = (por_cliente.groupBy(F.spark_partition_id().alias("particao"))
+                    .count().orderBy("particao"))
+      - title: partitionBy e quantos arquivos cada pasta recebe
+        engine: spark
+        code: |
+          import os
+          destino = WORK + "/bookings_city"
+          (bookings.join(listings.select("listing_id", "city"), "listing_id")
+              .repartition("city")
+              .write.mode("overwrite").partitionBy("city").parquet(destino))
+          for pasta in sorted(os.listdir(destino)):
+              if pasta.startswith("city="):
+                  arquivos = [f for f in os.listdir(os.path.join(destino, pasta)) if f.endswith(".parquet")]
+                  print(pasta, "->", len(arquivos), "arquivo(s)")
+          result = spark.read.parquet(destino).groupBy("city").count().orderBy("city")
+        note: Sem o repartition("city"), cada task escreveria um arquivo em cada cidade.
+    takeaways:
+      - Partição em memória define paralelismo; partição em disco define pruning.
+      - repartition embaralha; coalesce só junta e não aumenta.
+      - Particione em disco por colunas de baixa cardinalidade usadas em filtros.
+      - Small files se resolvem com repartition antes da escrita e compactação.
+    pitfalls:
+      - "partitionBy por coluna de alta cardinalidade (id, timestamp)."
+      - "coalesce(1) num dado grande: uma task faz tudo."
+      - "Escrever com 200 tasks em muitas partições de disco e gerar milhares de arquivos."
+    exercises: [spark.partitioned-write, spark.repartition-five-by-city]
+    decks: [spark, storage]
+    tags: [partitions, repartition, parquet, small files, partitionby]
+    references:
+      - {ref: parquet-format, where: "Row groups, column chunks e estatísticas"}
+      - {ref: paper-dremel, where: "A origem do formato colunar aninhado"}
+      - {ref: spark-perf-tuning, where: "Hints de repartition/coalesce e partições de shuffle"}
+      - {ref: databricks-liquid, where: "Clustering como alternativa ao partitionBy rígido"}
+
+  - id: spark.dataframe-patterns
+    track: spark
+    title: Padrões da DataFrame API
+    minutes: 12
+    summary: Window, pivot, arrays, JSON aninhado e a hierarquia built-in > pandas UDF > UDF Python.
+    body: |
+      ## Window no PySpark
+
+      ```python
+      w = Window.partitionBy("city").orderBy(F.desc("trips"), "driver_id")
+      df.withColumn("rn", F.row_number().over(w))
+      ```
+
+      Frames: `w.rowsBetween(Window.unboundedPreceding, Window.currentRow)` para soma acumulada, `rangeBetween(-6, 0)` sobre uma coluna numérica (ex.: número do dia) para janelas de calendário. Window sem `partitionBy` manda todos os dados para uma única task: o Spark avisa no log.
+
+      ## Pivot
+
+      `groupBy("city").pivot("vehicle_type", ["UberX", "Comfort"]).count()`. Passe a lista de valores: sem ela, o Spark roda um job extra para descobrir os distintos e a ordem das colunas vira surpresa.
+
+      ## Arrays e structs
+
+      - `collect_list` / `collect_set` agrupam valores num array; `array_sort`, `array_join`, `size` e `array_contains` operam nele sem explodir.
+      - `explode` transforma cada elemento em uma linha (e descarta arrays vazios); `explode_outer` mantém a linha com NULL.
+      - Acesse campos de struct com `col("user.id")` e expanda com `select("user.*")`.
+
+      ## JSON
+
+      `F.from_json(col, schema)` com o schema declarado (string DDL ou `StructType`). Registros corrompidos viram NULL; filtre e conte. Evite `spark.read.json` com inferência em produção: lê os dados duas vezes e o schema muda quando os dados mudam.
+
+      ## Funções: built-in, pandas UDF, UDF Python
+
+      | Tipo | Custo | Quando |
+      |---|---|---|
+      | Built-in (`F.*`) | roda na JVM, otimizado pelo Catalyst | sempre que existir |
+      | pandas UDF | vetorizado via Arrow, lotes de linhas | lógica que só existe em Python (bibliotecas) |
+      | UDF Python | serializa linha a linha para um processo Python | último recurso |
+
+      No plano, UDF Python aparece como `BatchEvalPython` e pandas UDF como `ArrowEvalPython`: dois lugares para procurar quando um job está lento.
+
+      ## Como isso aparece na entrevista
+
+      Codificar em PySpark ao vivo (Uber, Databricks) cobra exatamente estes padrões: top-N com Window, pivot, explode de JSON. Follow-up típico: "por que não usou UDF?".
+    examples:
+      - title: Pivot com lista de valores
+        engine: spark
+        code: |
+          concluidas = trips.filter(F.col("status") == "completed")
+          result = (concluidas.join(drivers.select("driver_id", "vehicle_type"), "driver_id")
+                    .groupBy("city")
+                    .pivot("vehicle_type", ["UberX", "Comfort", "XL", "Black"])
+                    .count()
+                    .na.fill(0)
+                    .orderBy("city"))
+      - title: Arrays sem explode
+        engine: spark
+        code: |
+          por_anuncio = listing_amenities.groupBy("listing_id").agg(F.array_sort(F.collect_set("amenity")).alias("itens"))
+          result = (por_anuncio
+                    .select("listing_id", F.size("itens").alias("n"),
+                            F.array_contains("itens", "pool").alias("tem_piscina"),
+                            F.array_join("itens", ", ").alias("comodidades"))
+                    .orderBy(F.desc("n"), "listing_id")
+                    .limit(10))
+      - title: UDF x built-in no plano
+        engine: spark
+        code: |
+          @F.udf("string")
+          def faixa_udf(fare):
+              return None if fare is None else ("low" if fare < 15 else "high")
+
+          com_udf = trips.select(faixa_udf("fare").alias("faixa"))
+          built_in = trips.select(F.when(F.col("fare") < 15, "low").when(F.col("fare").isNotNull(), "high").alias("faixa"))
+          print("UDF aparece como BatchEvalPython:", "BatchEvalPython" in com_udf._jdf.queryExecution().executedPlan().toString())
+          print("built-in também?:              ", "BatchEvalPython" in built_in._jdf.queryExecution().executedPlan().toString())
+          result = built_in.groupBy("faixa").count()
+    takeaways:
+      - Window sempre com partitionBy e ORDER BY desempatado.
+      - pivot com a lista de valores explícita.
+      - Funções de array evitam explode + regroup.
+      - Built-in antes de pandas UDF antes de UDF Python.
+    pitfalls:
+      - "Window sem partitionBy num dado grande: uma task só."
+      - "Inferir schema de JSON em produção."
+      - "UDF Python para lógica que existe em F.*."
+    exercises: [spark.pivot-vehicles, spark.amenity-arrays, spark.parse-json, spark.avoid-udf, spark.sessionize, spark.rolling-7d]
+    decks: [spark]
+    tags: [window, pivot, arrays, json, udf]
+    references:
+      - {ref: paper-sparksql, where: "Catalyst: por que built-ins são otimizáveis e UDFs não"}
+      - {ref: pyspark-api, where: "Funções de F, Window e arrays"}
+      - {ref: spark-sql-guide, where: "Guia da DataFrame API e do Spark SQL"}
+      - {ref: spark-definitive, where: "Caps. 6-7: tipos de dados complexos, agregações e janelas"}
+
+  - id: spark.delta-lake
+    track: spark
+    title: Delta Lake por dentro
+    minutes: 13
+    summary: Transaction log, MERGE, time travel, evolução de schema e manutenção com OPTIMIZE e VACUUM.
+    body: |
+      ## O que o Delta adiciona ao Parquet
+
+      Uma tabela Delta é um conjunto de arquivos Parquet mais uma pasta `_delta_log` com commits numerados (JSON e checkpoints). Cada commit diz quais arquivos entraram e saíram. Isso traz:
+
+      - **ACID**: leitores veem uma versão consistente; escritas concorrentes usam controle otimista.
+      - **Time travel**: leia uma versão ou um instante anterior (`versionAsOf`, `timestampAsOf`).
+      - **Schema enforcement**: escrita com schema incompatível falha; evolução é explícita (`mergeSchema`).
+
+      ## MERGE
+
+      O coração de upserts, CDC e SCD:
+
+      ```python
+      (DeltaTable.forPath(spark, caminho).alias("t")
+          .merge(novos.alias("s"), "t.id = s.id")
+          .whenMatchedUpdateAll()
+          .whenNotMatchedInsertAll()
+          .execute())
+      ```
+
+      Pontos de entrevista:
+
+      - A origem **não pode ter chaves duplicadas**: duas linhas da origem casando com a mesma do alvo gera erro. Deduplique antes.
+      - A ordem das cláusulas importa: um `whenMatchedDelete` com condição vem antes do `whenMatchedUpdate`.
+      - MERGE reescreve os **arquivos inteiros** que contêm linhas alteradas (copy-on-write). Com deletion vectors, marca linhas removidas sem reescrever na hora.
+
+      ## Manutenção
+
+      - `OPTIMIZE`: compacta arquivos pequenos em maiores.
+      - Z-order / liquid clustering: organiza os dados pelas colunas mais filtradas para pular arquivos (data skipping por min/max).
+      - `VACUUM`: apaga arquivos que não pertencem mais a versões dentro do período de retenção. Depois dele, o time travel para versões antigas deixa de funcionar.
+
+      ## Delta x Iceberg x Hudi
+
+      Os três resolvem o mesmo problema (tabelas ACID sobre object storage). Iceberg tem forte adoção multi-engine (Trino, Snowflake, Spark); Delta é nativo do Databricks; Hudi nasceu para upserts incrementais na Uber. Em system design, diga qual escolheria e por quê (ecossistema, engines que vão ler).
+
+      ## Como isso aparece na entrevista
+
+      "Como você implementaria upsert idempotente num lakehouse?", "o que é time travel e quando ele deixa de funcionar?", "por que MERGE ficou lento?" (arquivos demais, falta de clustering pela chave, origem com duplicatas).
+    examples:
+      - title: Criar, fazer MERGE e ver o histórico
+        engine: spark
+        code: |
+          from delta.tables import DeltaTable
+          caminho = WORK + "/dim_driver"
+          drivers.filter("driver_id <= 5").select("driver_id", "city", "rating").write.format("delta").save(caminho)
+
+          novos = (drivers.filter("driver_id BETWEEN 4 AND 7")
+                   .select("driver_id", "city", F.round(F.col("rating") - 0.5, 2).alias("rating")))
+          (DeltaTable.forPath(spark, caminho).alias("t")
+              .merge(novos.alias("s"), "t.driver_id = s.driver_id")
+              .whenMatchedUpdateAll()
+              .whenNotMatchedInsertAll()
+              .execute())
+
+          DeltaTable.forPath(spark, caminho).history().select("version", "operation").show()
+          result = spark.read.format("delta").load(caminho).orderBy("driver_id")
+      - title: Time travel
+        engine: spark
+        code: |
+          caminho = WORK + "/tt"
+          trips.filter("trip_id <= 3").select("trip_id", "status").write.format("delta").save(caminho)
+          trips.filter("trip_id BETWEEN 4 AND 5").select("trip_id", "status").write.format("delta").mode("append").save(caminho)
+          v0 = spark.read.format("delta").option("versionAsOf", 0).load(caminho).count()
+          v1 = spark.read.format("delta").load(caminho).count()
+          print(f"versão 0: {v0} linhas | versão atual: {v1} linhas")
+          result = spark.read.format("delta").option("versionAsOf", 0).load(caminho)
+    takeaways:
+      - Delta = Parquet + transaction log; o log dá ACID e time travel.
+      - MERGE exige origem sem chaves duplicadas.
+      - OPTIMIZE compacta; clustering melhora data skipping; VACUUM limita o time travel.
+      - Delta, Iceberg e Hudi resolvem o mesmo problema; a escolha é de ecossistema.
+    pitfalls:
+      - "MERGE com origem duplicada falhando por múltiplos matches."
+      - "Rodar VACUUM com retenção curta e perder versões ainda lidas."
+      - "Esquecer o custo de reescrita de arquivos em MERGEs frequentes."
+    exercises: [spark.delta-merge, spark.delta-scd2-merge, etl.merge-upsert, etl.scd2-customers]
+    decks: [storage, spark]
+    tags: [delta lake, merge, time travel, lakehouse, upsert]
+    references:
+      - {ref: paper-delta, where: "O transaction log e o protocolo de commit otimista"}
+      - {ref: paper-lakehouse, where: "Por que tabelas ACID sobre object storage"}
+      - {ref: delta-merge, where: "MERGE, SCD2 e deduplicação com exemplos"}
+      - {ref: delta-batch, where: "Time travel e evolução de schema"}
+      - {ref: iceberg-spec, where: "Para comparar: snapshots e manifests do Iceberg"}
+
+  - id: spark.tuning-aqe
+    track: spark
+    title: Tuning, AQE e diagnóstico
+    minutes: 11
+    summary: Um roteiro para achar por que um job está lento ou estourando memória, e o que o AQE já faz sozinho.
+    body: |
+      ## Adaptive Query Execution
+
+      Ligado por padrão desde o Spark 3.2. Depois de cada shuffle, o Spark olha as estatísticas reais e reotimiza:
+
+      - **Coalesce de partições**: junta partições pequenas pós-shuffle (menos tasks minúsculas).
+      - **Troca de estratégia de join**: sort-merge vira broadcast quando um lado ficou pequeno.
+      - **Skew join**: divide partições enviesadas em pedaços.
+
+      No plano, aparece `AdaptiveSparkPlan isFinalPlan=true` depois da execução, com `AQEShuffleRead` nos pontos ajustados.
+
+      ## spark.sql.shuffle.partitions
+
+      O padrão é 200. Para dados pequenos gera tasks demais; para dados grandes, partições gigantes que fazem spill. Com AQE, deixe um número alto e confie no coalesce; sem AQE, mire em partições de 100 a 200 MB.
+
+      ## Cache e persist
+
+      Só vale quando o mesmo DataFrame é usado em **várias ações**. `cache()` guarda em memória e disco (MEMORY_AND_DISK para DataFrames); o cache é preguiçoso e só acontece na primeira ação. Libere com `unpersist()`. Cachear tudo "por garantia" rouba memória de execução.
+
+      ## Memória: onde estoura
+
+      | Sintoma | Causa comum | Correção |
+      |---|---|---|
+      | OOM no driver | `collect`, `toPandas`, broadcast grande | agregue antes, escreva em vez de coletar |
+      | OOM no executor | skew, partições gigantes, UDF que acumula | mais partições, tratar skew, rever UDF |
+      | Spill em disco | partição maior que a memória da task | mais partições, filtrar antes |
+
+      ## Roteiro de diagnóstico
+
+      1. Qual stage demora? (Spark UI > Stages)
+      2. Todas as tasks são lentas (volume) ou uma só (skew)?
+      3. Há spill? Quanto shuffle foi lido e escrito?
+      4. O plano tem joins inesperados, UDFs, Exchanges desnecessários?
+      5. Os filtros estão sendo empurrados para a leitura (PushedFilters)?
+
+      ## Como isso aparece na entrevista
+
+      "Seu job diário passou de 20 min para 3 h. Como investiga?" Fale do roteiro acima antes de propor mudar configurações. Mudar `executor-memory` sem diagnóstico é o anti-sinal.
+    examples:
+      - title: O plano final do AQE
+        engine: spark
+        code: |
+          print("AQE ligado:", spark.conf.get("spark.sql.adaptive.enabled"))
+          print("shuffle partitions:", spark.conf.get("spark.sql.shuffle.partitions"))
+          por_plataforma = events.groupBy("platform").count()
+          por_plataforma.collect()   # executa: agora o plano final existe
+          plano = por_plataforma._jdf.queryExecution().executedPlan().toString()
+          print(plano[:700])
+          result = por_plataforma
+        note: Procure isFinalPlan=true e AQEShuffleRead coalescendo as partições.
+      - title: Cache só vale com várias ações
+        engine: spark
+        code: |
+          concluidas = trips.filter(F.col("status") == "completed").cache()
+          print("linhas:", concluidas.count())              # 1ª ação: materializa o cache
+          print("storage level:", concluidas.storageLevel)
+          media = concluidas.agg(F.round(F.avg("fare"), 2).alias("media")).collect()[0]["media"]
+          print("tarifa média:", media)                    # 2ª ação: lê do cache
+          result = concluidas.groupBy("city").agg(F.round(F.avg("fare"), 2).alias("media")).orderBy("city")
+    takeaways:
+      - AQE coalesce partições, troca joins e trata skew em tempo de execução.
+      - Cache só compensa com várias ações sobre o mesmo DataFrame.
+      - OOM no driver quase sempre é collect ou broadcast grande.
+      - Diagnostique pela Spark UI antes de mexer em configurações.
+    pitfalls:
+      - "Aumentar memória sem descobrir se o problema é skew."
+      - "Cachear DataFrames usados uma vez só."
+      - "shuffle.partitions fixo em 200 para qualquer volume sem AQE."
+    exercises: [spark.cache-reused-aggregates, spark.broadcast-join, spark.repartition-five-by-city]
+    decks: [spark]
+    tags: [aqe, tuning, cache, memory, spark ui]
+    references:
+      - {ref: databricks-aqe-blog, where: "Os três mecanismos do AQE com diagramas"}
+      - {ref: spark-perf-tuning, where: "Configurações do AQE e das partições de shuffle"}
+      - {ref: spark-tuning, where: "Memória, serialização e cache"}
+      - {ref: spark-web-ui, where: "Diagnóstico de stages lentos, skew e spill"}
+      - {ref: high-perf-spark, where: "Tuning em profundidade"}
+
+  - id: streaming.kafka-fundamentals
+    track: streaming
+    title: Kafka em 12 minutos
+    minutes: 12
+    summary: Tópicos, partições, chaves, consumer groups e offsets; o suficiente para qualquer system design com eventos.
+    body: |
+      ## O modelo
+
+      - **Tópico**: um log de eventos append-only, dividido em **partições**.
+      - **Partição**: sequência ordenada e imutável; cada mensagem tem um **offset**. A ordem só é garantida **dentro** da partição.
+      - **Chave**: o produtor calcula `hash(chave) % partições`. Mesma chave, mesma partição, ordem preservada por chave (ex.: todos os eventos de um usuário).
+      - **Brokers e replicação**: cada partição tem um líder e réplicas; `acks=all` com `min.insync.replicas` controla durabilidade.
+
+      ## Consumer groups
+
+      Consumidores com o mesmo `group.id` dividem as partições: cada partição é lida por **um** consumidor do grupo. Paralelismo máximo = número de partições. Grupos diferentes leem o mesmo tópico de forma independente (um para o data lake, outro para alertas).
+
+      Quando um consumidor entra ou sai, acontece um **rebalance** e as partições são redistribuídas.
+
+      ## Offsets e commits
+
+      O consumidor guarda até onde leu (offset commitado). Commitar **antes** de processar pode perder mensagens se cair (at-most-once); commitar **depois** pode reprocessar (at-least-once). Por isso o consumidor precisa ser idempotente.
+
+      ## Retenção e compactação
+
+      - Retenção por tempo/tamanho: eventos antigos são apagados.
+      - **Log compaction**: mantém só a última mensagem por chave, útil para tópicos de estado (ex.: último endereço do cliente).
+
+      ## Produtor idempotente e transações
+
+      `enable.idempotence=true` evita duplicatas causadas por retries do produtor. Transações permitem gravar em vários tópicos e commitar offsets atomicamente (a base do exactly-once de leitura-processamento-escrita).
+
+      ## Como isso aparece na entrevista
+
+      "Como garantir a ordem dos eventos de um pedido?" (mesma chave -> mesma partição), "como escalar o consumo?" (mais partições e consumidores), "o que acontece se o consumidor cair no meio?" (offsets, reprocessamento, idempotência).
+    examples:
+      - title: Particionamento por chave preserva a ordem por chave
+        engine: python
+        code: |
+          import zlib
+          from collections import defaultdict
+
+          PARTICOES = 3
+          eventos = [("pedido-1", "criado"), ("pedido-2", "criado"), ("pedido-1", "pago"),
+                     ("pedido-3", "criado"), ("pedido-2", "pago"), ("pedido-1", "enviado")]
+          log = defaultdict(list)
+          for chave, evento in eventos:
+              p = zlib.crc32(chave.encode()) % PARTICOES   # o Kafka usa murmur2; a ideia é a mesma
+              log[p].append((len(log[p]), chave, evento))  # (offset, chave, valor)
+          for p in sorted(log):
+              print(f"partição {p}:", log[p])
+      - title: Consumer group dividindo partições
+        engine: python
+        code: |
+          def atribuir(particoes, consumidores):
+              divisao = {c: [] for c in consumidores}
+              for i, p in enumerate(sorted(particoes)):
+                  divisao[consumidores[i % len(consumidores)]].append(p)
+              return divisao
+
+          print("2 consumidores:", atribuir(range(6), ["c1", "c2"]))
+          print("4 consumidores:", atribuir(range(6), ["c1", "c2", "c3", "c4"]))
+          print("8 consumidores:", atribuir(range(6), [f"c{i}" for i in range(1, 9)]), "(2 ficam ociosos)")
+    takeaways:
+      - Ordem só dentro da partição; a chave decide a partição.
+      - Paralelismo de consumo é limitado pelo número de partições.
+      - Commit depois de processar dá at-least-once; o consumidor precisa ser idempotente.
+      - Compaction guarda o último valor por chave.
+    pitfalls:
+      - "Prometer ordem global num tópico com várias partições."
+      - "Aumentar consumidores além do número de partições esperando mais vazão."
+      - "Mudar o número de partições e quebrar o mapeamento chave-partição."
+    exercises: [py.rate-limiter, py.event-windows]
+    decks: [streaming]
+    tags: [kafka, partitions, consumer groups, offsets, streaming]
+    references:
+      - {ref: paper-kafka, where: "O desenho original: log particionado e consumo por offset"}
+      - {ref: kafka-intro, where: "Tópicos, partições, produtores e consumidores"}
+      - {ref: kafka-definitive, where: "Capítulos de produtores, consumidores e replicação"}
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., cap. 11 (Stream Processing): logs particionados e brokers"}
+      - {ref: db-inside-out, where: "O log como centro da arquitetura"}
+
+  - id: streaming.event-time
+    track: streaming
+    title: Event time, janelas e watermarks
+    minutes: 12
+    summary: Por que o horário do evento importa mais que o do processamento, e como watermarks decidem quando uma janela fecha.
+    body: |
+      ## Dois relógios
+
+      - **Event time**: quando o evento aconteceu (no celular do usuário).
+      - **Processing time**: quando o sistema o processou.
+
+      Eles divergem: redes móveis atrasam, dispositivos ficam offline, produtores fazem retry. Métricas de negócio ("cliques por minuto") devem usar event time; senão um atraso de rede muda o número.
+
+      ## Janelas
+
+      | Tipo | Definição | Exemplo |
+      |---|---|---|
+      | Tumbling | tamanho fixo, sem sobreposição | contagem a cada 10 min |
+      | Sliding | tamanho fixo, desliza por um passo | média de 10 min atualizada a cada 1 min |
+      | Session | fecha após um período de inatividade | sessões de navegação com gap de 30 min |
+
+      ## Watermark
+
+      Como saber que "todos" os eventos das 10:00-10:10 chegaram? Nunca dá para ter certeza. A **watermark** é a afirmação do sistema: "não espero mais eventos com event time menor que W". Normalmente `W = maior event time visto - atraso tolerado`.
+
+      - Quando a watermark passa do fim da janela, ela pode ser **emitida** e seu estado liberado.
+      - Eventos que chegam com event time menor que a watermark são **atrasados**: descartados, mandados para um canal separado ou usados para corrigir o resultado.
+
+      O trade-off: atraso tolerado maior = resultados mais completos, porém mais lentos e mais estado em memória.
+
+      ## Estado
+
+      Agregações por janela e deduplicação guardam estado por chave e janela. Sem watermark, o estado cresce para sempre. Em Spark Structured Streaming: `df.withWatermark("event_ts", "10 minutes").groupBy(F.window("event_ts", "5 minutes"), "chave")`.
+
+      ## Como isso aparece na entrevista
+
+      System design de métricas em tempo real (Uber, ads, Netflix) sempre chega aqui: "e os eventos atrasados?". Resposta boa: event time + watermark com tolerância escolhida pelo negócio, eventos muito atrasados num caminho de correção batch, e reconciliação diária.
+    examples:
+      - title: Janelas tumbling de 10 minutos por event time (Spark)
+        engine: spark
+        code: |
+          dia = events.filter((F.col("event_ts") >= "2026-06-01 18:00:00") & (F.col("event_ts") < "2026-06-01 19:00:00"))
+          result = (dia.groupBy(F.window("event_ts", "10 minutes"), "platform")
+                    .count()
+                    .select(F.col("window.start").alias("inicio"), "platform", "count")
+                    .orderBy("inicio", "platform"))
+      - title: Simulador de watermark
+        engine: python
+        code: |
+          ATRASO = 5   # minutos de tolerância
+          chegadas = [(1, 1), (2, 3), (3, 2), (4, 9), (5, 4), (6, 12), (7, 6), (8, 15)]   # (ordem de chegada, event time em min)
+          maior, janelas, descartados = 0, {}, []
+          for ordem, t in chegadas:
+              maior = max(maior, t)
+              watermark = maior - ATRASO
+              if t < watermark:
+                  descartados.append(t)
+                  continue
+              janela = (t // 5) * 5
+              janelas[janela] = janelas.get(janela, 0) + 1
+              fechadas = sorted(j for j in janelas if j + 5 <= watermark)
+              print(f"chegou t={t:>2} | watermark={watermark:>2} | janelas fechadas={fechadas}")
+          print("contagem por janela:", dict(sorted(janelas.items())), "| atrasados descartados:", descartados)
+    takeaways:
+      - Métricas de negócio usam event time.
+      - Watermark = maior event time visto menos o atraso tolerado.
+      - Janela emite quando a watermark passa do seu fim; o estado é liberado.
+      - Tolerância maior dá completude e custa latência e memória.
+    pitfalls:
+      - "Agregar por processing time e ter números que mudam com a rede."
+      - "Streaming com estado sem watermark: memória cresce sem limite."
+      - "Não ter plano para eventos que chegam depois da watermark."
+    exercises: [spark.event-time-tumbling-10m, py.event-windows, py.sessionize, spark.sessionize]
+    decks: [streaming]
+    tags: [event time, watermark, windows, late data, streaming]
+    references:
+      - {ref: paper-dataflow, where: "O quê, onde, quando e como: janelas, watermarks e triggers"}
+      - {ref: streaming-systems-book, where: "Caps. 1-3: Streaming 101, janelas e watermarks"}
+      - {ref: flink-time, where: "Event time e watermarks no Flink"}
+      - {ref: spark-streaming-guide, where: "Janelas por event time e withWatermark no Spark"}
+
+  - id: streaming.delivery-guarantees
+    track: streaming
+    title: At-least-once, exactly-once e idempotência
+    minutes: 11
+    summary: O que cada garantia significa de verdade e por que idempotência é o que torna exactly-once possível na prática.
+    body: |
+      ## As três garantias
+
+      | Garantia | Pode perder? | Pode duplicar? | Como acontece |
+      |---|---|---|---|
+      | At-most-once | sim | não | commita antes de processar |
+      | At-least-once | não | sim | processa e commita depois; retries reenviam |
+      | Exactly-once (efeito) | não | não | at-least-once + deduplicação/idempotência ou transações |
+
+      "Exactly-once" quase sempre significa **efeito exatamente uma vez**: a mensagem pode ser entregue duas vezes, mas o resultado final é como se fosse uma.
+
+      ## Como se chega lá
+
+      1. **Sink idempotente**: escrever com uma chave determinística (upsert/MERGE pela chave do evento). Reprocessar o mesmo evento sobrescreve com o mesmo valor.
+      2. **Deduplicação por id de evento** dentro de uma janela de tempo (com watermark para limitar o estado).
+      3. **Transações**: Kafka permite consumir, produzir e commitar offsets atomicamente. Spark Structured Streaming usa **checkpoints** (offsets + estado) e sinks transacionais (Delta) para exactly-once fim a fim.
+
+      ## Checkpoints
+
+      Guardam os offsets processados e o estado das agregações. Depois de uma falha, o job retoma do último checkpoint. Mudar a lógica de forma incompatível (novas colunas de agrupamento) pode exigir descartar o checkpoint e reprocessar.
+
+      ## Onde as duplicatas nascem
+
+      - Retry do produtor depois de um timeout em que a mensagem na verdade chegou.
+      - Consumidor que processa e cai antes de commitar.
+      - Reprocessamento manual (replay) de um intervalo.
+
+      Seu pipeline precisa sobreviver às três.
+
+      ## Como isso aparece na entrevista
+
+      "Como garantir que um clique não é cobrado duas vezes?" A resposta forte: id único por clique na origem, dedupe por id com watermark, escrita idempotente, e reconciliação batch contra a fonte da verdade para faturamento.
+    examples:
+      - title: At-least-once com sink idempotente
+        engine: python
+        code: |
+          import random
+
+          random.seed(3)
+          eventos = [{"id": f"e{i}", "valor": i * 10} for i in range(1, 7)]
+          entregues = []
+          for e in eventos:
+              entregues.append(e)
+              if random.random() < 0.4:          # timeout: o produtor reenvia
+                  entregues.append(dict(e))
+
+          soma_ingenua = sum(e["valor"] for e in entregues)
+          tabela = {}
+          for e in entregues:                      # upsert pela chave do evento
+              tabela[e["id"]] = e["valor"]
+          print(f"entregas: {len(entregues)} para {len(eventos)} eventos")
+          print(f"soma ingênua: {soma_ingenua} | soma com sink idempotente: {sum(tabela.values())}")
+    takeaways:
+      - Exactly-once na prática é efeito único: at-least-once + idempotência.
+      - Sinks idempotentes escrevem por chave determinística.
+      - Dedupe por id precisa de watermark para limitar estado.
+      - Checkpoints guardam offsets e estado para retomar após falha.
+    pitfalls:
+      - "Prometer exactly-once sem dizer como as duplicatas são tratadas."
+      - "Chave de upsert gerada no processamento (UUID aleatório) em vez de vir do evento."
+      - "Trocar a lógica do job e reaproveitar um checkpoint incompatível."
+    exercises: [etl.dedupe-payments, spark.dedupe-payments, py.dedupe-latest, etl.retry-backoff]
+    decks: [streaming, pipelines]
+    tags: [exactly-once, idempotency, deduplication, checkpointing, streaming]
+    references:
+      - {ref: confluent-eos, where: "Produtor idempotente e transações, por uma das criadoras do Kafka"}
+      - {ref: confluent-transactions, where: "Consumir-processar-produzir de forma atômica"}
+      - {ref: paper-structured-streaming, where: "Exactly-once com checkpoints e sinks idempotentes"}
+      - {ref: streaming-systems-book, where: "Cap. 5: exactly-once e efeitos colaterais"}
+      - {ref: aws-idempotent-apis, where: "Idempotência como padrão de engenharia"}
+
+  - id: streaming.architecture
+    track: streaming
+    title: Arquiteturas batch, streaming e híbridas
+    minutes: 10
+    summary: Lambda, Kappa, micro-batch, Flink x Spark, e quando NÃO usar streaming.
+    body: |
+      ## Primeiro a pergunta de negócio
+
+      Streaming custa mais para construir e operar: estado, reprocessamento, monitoramento 24/7. Pergunte **qual latência o negócio precisa**. Relatório diário não precisa de streaming; detecção de fraude e preço dinâmico precisam.
+
+      ## Lambda
+
+      Duas camadas: **batch** (completa e correta, recalcula tudo periodicamente) e **speed** (rápida, aproximada). A camada de serviço combina as duas. Prós: correção garantida pelo batch. Contras: a mesma lógica escrita e mantida duas vezes.
+
+      ## Kappa
+
+      Uma única camada de streaming; reprocessar é reler o log (Kafka com retenção longa ou a tabela bronze) com uma nova versão do job. Menos código duplicado, exige log reprocessável e jobs idempotentes.
+
+      Na prática, muitas plataformas modernas são "Kappa com lakehouse": streaming grava em Delta/Iceberg, e o mesmo código roda em modo batch para backfills.
+
+      ## Micro-batch x contínuo
+
+      - **Spark Structured Streaming**: micro-batches (segundos), mesma API do batch, ótimo para gravar em lakehouse e para times que já usam Spark.
+      - **Flink**: processamento evento a evento, latência de milissegundos, estado muito grande e janelas sofisticadas; preferido para casos de latência muito baixa.
+
+      ## Reconciliação
+
+      Mesmo com streaming, sistemas que envolvem dinheiro têm um batch diário que recalcula a partir da fonte da verdade e corrige/alerta divergências. Citar isso em system design é sinal de experiência.
+
+      ## Como isso aparece na entrevista
+
+      Quase todo system design de dados passa por "batch ou streaming?". Estrutura da resposta: requisito de freshness, volume, necessidade de correção, custo e equipe; depois a escolha e o plano de reprocessamento.
+    examples: []
+    takeaways:
+      - Escolha streaming pela latência que o negócio exige, não por moda.
+      - Lambda duplica lógica; Kappa exige log reprocessável.
+      - Spark micro-batch para lakehouse; Flink para latência de milissegundos.
+      - Reconciliação batch continua valendo para dinheiro.
+    pitfalls:
+      - "Propor streaming para um relatório diário."
+      - "Não ter caminho de reprocessamento quando a lógica muda."
+    exercises: [design.ride-metrics-streaming, design.ad-click-aggregation, design.netflix-viewing-history]
+    decks: [streaming]
+    tags: [streaming, batch, lambda, kappa, architecture]
+    references:
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., caps. 10-12: batch, stream e o futuro dos sistemas de dados"}
+      - {ref: paper-dataflow, where: "Batch e streaming unificados no mesmo modelo"}
+      - {ref: paper-structured-streaming, where: "Streaming com a mesma API do batch"}
+      - {ref: paper-lakehouse, where: "Streaming gravando em tabelas do lakehouse"}
+      - {ref: db-inside-out, where: "Kappa na prática: o log como fonte da verdade"}

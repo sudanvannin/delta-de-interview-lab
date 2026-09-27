@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}{{ m.title }} - Spark Lab{% endblock %}
+{% block content %}
+<a class="back" href="/">&larr; Trilha</a>
+<div class="module-head">
+  <div>
+    <span class="tag">Modulo {{ m.id[1:] }}</span>
+    <h1>{{ m.title }}</h1>
+    <p class="muted">{{ m.summary }}</p>
+    <div class="topics">{% for t in m.topics %}<span class="chip">{{ t }}</span>{% endfor %}</div>
+  </div>
+  <div class="actions">
+    <a class="btn primary" href="{{ m.jupyter_url }}" target="_blank">Abrir notebook no Jupyter &#8599;</a>
+    <a class="btn" href="{{ spark_ui }}" target="_blank">Spark UI &#8599;</a>
+  </div>
+</div>
+
+<div class="bar wide"><div style="width: {{ m.pct }}%"></div></div>
+<p class="muted small">{{ m.done }}/{{ m.total }} concluidos</p>
+
+<table class="exercises">
+  <thead><tr><th></th><th>Exercicio</th><th>Nivel</th><th>Tentativas</th><th></th></tr></thead>
+  <tbody>
+  {% for e in m.exercises %}
+    <tr class="{{ e.state }}">
+      <td><span class="dot {{ e.state }}"></span></td>
+      <td><code>{{ e.id }}</code> {{ e.title }}</td>
+      <td class="level">{{ "●" * e.level }}{{ "○" * (3 - e.level) }}</td>
+      <td>{{ e.attempts }}</td>
+      <td class="muted small">{% if e.solution_seen %}viu a solucao{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+{% if m.references %}
+<div class="howto refs">
+  <h3>Referencias</h3>
+  {% for source in ["Spark", "Databricks", "Delta"] %}
+    {% set group = m.references | selectattr("source", "equalto", source) | list %}
+    {% if group %}
+    <p class="muted small">{{ source }}</p>
+    <ul>
+      {% for r in group %}<li><a href="{{ r.url }}" target="_blank" rel="noopener">{{ r.title }} &#8599;</a></li>{% endfor %}
+    </ul>
+    {% endif %}
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="howto">
+  <h3>Como praticar</h3>
+  <ol>
+    <li>Abra o notebook, rode a celula de setup e leia a teoria.</li>
+    <li>Complete os <code># TODO</code> e rode a celula com <code>check("{{ m.exercises[0].id }}", resposta)</code>.</li>
+    <li>Travou? <code>hint("...")</code> da uma dica; <code>solution("...")</code> mostra a resposta (fica registrado).</li>
+  </ol>
+  <form method="post" action="/module/{{ m.id }}/reset" onsubmit="return confirm('Zerar o progresso deste modulo?')">
+    <button class="btn danger" type="submit">Zerar progresso do modulo</button>
+  </form>
+</div>
+{% endblock %}

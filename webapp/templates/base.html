@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Spark Lab{% endblock %}</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="/"><span class="spark">&#9889;</span> Spark Lab</a>
+    <nav>
+      <a href="/">Trilha</a>
+      <a href="/cheatsheet">Cheatsheet</a>
+      <a href="http://localhost:8888/lab" target="_blank">Jupyter &#8599;</a>
+      <a href="{{ spark_ui }}" target="_blank">Spark UI &#8599;</a>
+    </nav>
+  </header>
+  <main>{% block content %}{% endblock %}</main>
+  <script>
+    // atualiza o status dos exercicios quando o check() roda no Jupyter
+    let last = null;
+    async function poll() {
+      try {
+        const r = await fetch("/api/progress");
+        const s = JSON.stringify(await r.json());
+        if (last !== null && s !== last) location.reload();
+        last = s;
+      } catch (e) {}
+    }
+    poll(); setInterval(poll, 4000);
+  </script>
+</body>
+</html>

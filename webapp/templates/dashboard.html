@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="stats">
+  <div class="stat">
+    <div class="ring" style="--p: {{ pct }}"><span>{{ pct }}%</span></div>
+    <div><div class="label">Progresso</div><div class="value">{{ done }} / {{ total }} exercicios</div></div>
+  </div>
+  <div class="stat"><div class="label">Sequencia</div><div class="value big">{{ streak }} <small>dia{{ 's' if streak != 1 }}</small></div></div>
+  <div class="stat"><div class="label">Tentativas</div><div class="value big">{{ attempts }}</div></div>
+  {% if next %}
+  <a class="stat next" href="{{ next.module.jupyter_url }}" target="_blank">
+    <div class="label">Proximo exercicio</div>
+    <div class="value">{{ next.id }} &middot; {{ next.title }}</div>
+    <div class="muted">{{ next.module.title }} &rarr; abrir no Jupyter</div>
+  </a>
+  {% else %}
+  <div class="stat next"><div class="label">Trilha completa!</div><div class="value">Parabens &#127881;</div></div>
+  {% endif %}
+</section>
+
+<h2>Trilha</h2>
+<section class="modules">
+  {% for m in modules %}
+  <a class="card" href="/module/{{ m.id }}">
+    <div class="card-head">
+      <span class="tag">{{ m.id[1:] }}</span>
+      <h3>{{ m.title }}</h3>
+    </div>
+    <p class="muted">{{ m.summary }}</p>
+    <div class="dots">
+      {% for e in m.exercises %}<span class="dot {{ e.state }}" title="{{ e.id }} - {{ e.title }}"></span>{% endfor %}
+    </div>
+    <div class="bar"><div style="width: {{ m.pct }}%"></div></div>
+    <div class="muted small">{{ m.done }}/{{ m.total }} concluidos</div>
+  </a>
+  {% endfor %}
+</section>
+{% endblock %}

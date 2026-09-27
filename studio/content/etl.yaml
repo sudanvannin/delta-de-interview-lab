@@ -1,0 +1,825 @@
+track: etl
+exercises:
+  - id: etl.dedupe-payments
+    title: Deduplicate payment events
+    level: easy
+    engine: sql
+    companies: [Amazon, Uber]
+    tags: [deduplication, window functions, late arriving data]
+    minutes: 12
+    tables: [raw_payments]
+    prompt: |
+      Build a curated payment table from the at-least-once ingestion table `raw_payments`.
+      The raw data contains exact duplicate rows and multiple versions of the same
+      `payment_id`. Keep exactly one row per `payment_id`: the row with the greatest
+      `ingested_at`. If two rows tie on `ingested_at`, use a deterministic tie-break that
+      leaves identical duplicates equivalent.
+
+      Create `clean_payments` with exactly these columns, in this order:
+      `payment_id`, `order_id`, `amount`, `currency`, `status`, `paid_at`.
+      Preserve the selected values and do not include `ingested_at` in the output.
+
+      **Output:** the table `clean_payments`, one row per payment, with the columns above.
+    starter: |
+      -- Start by selecting the latest version for each payment_id.
+      SELECT payment_id, order_id, amount, currency, status, paid_at
+      FROM raw_payments
+      LIMIT 10;
+    solution: |
+      CREATE TABLE clean_payments AS
+      SELECT payment_id, order_id, amount, currency, status, paid_at
+      FROM raw_payments
+      QUALIFY ROW_NUMBER() OVER (
+          PARTITION BY payment_id
+          ORDER BY ingested_at DESC
+      ) = 1;
+    check:
+      mode: state
+      queries:
+        - "SELECT * FROM clean_payments"
+    hints:
+      - "Use ROW_NUMBER partitioned by payment_id and order by ingested_at descending."
+      - "The deduplication query must create a new table; a SELECT alone does not materialize the curated result."
+    explain: |
+      A carga precisa ser deterministica: primeiro particione pela chave de negocio e depois
+      escolha a versao mais recente. `QUALIFY` e um atalho do DuckDB para filtrar o resultado
+      de uma window function; em bancos mais antigos, coloque o ROW_NUMBER em uma CTE e filtre
+      no SELECT externo. Em producao, uma coluna de ingestao monotonicamente crescente ou um
+      tie-breaker tecnico ajuda quando duas versoes chegam com o mesmo timestamp.
+
+  - id: etl.merge-upsert
+    title: Apply a product merge-upsert
+    level: medium
+    engine: sql
+    companies: [Amazon, Databricks]
+    tags: [MERGE, upsert, soft delete]
+    minutes: 18
+    tables: [products]
+    setup: |
+      CREATE TABLE dim_product AS
+      SELECT product_id,
+             name,
+             category,
+             ROUND(price * 0.9, 2) AS price,
+             DATE '2026-05-01' AS updated_at
+      FROM products
+      WHERE product_id <= 50;
+
+      CREATE TABLE stg_product_updates AS
+      SELECT product_id,
+             name,
+             category,
+             price,
+             product_id IN (41, 42) AS is_deleted,
+             DATE '2026-06-01' AS updated_at
+      FROM products
+      WHERE product_id BETWEEN 41 AND 60;
+    prompt: |
+      Apply the complete staging batch in `stg_product_updates` to `dim_product`.
+      The target already contains product ids 1 through 50, with an older price. The
+      staging batch contains product ids 41 through 60; ids 41 and 42 are flagged for
+      deletion.
+
+      Implement these MERGE semantics using `product_id` as the key:
+      - A matched row with `is_deleted = true` must be deleted.
+      - A matched row that is not deleted must be updated with the staging name, category,
+        price, and updated_at.
+      - A not-matched row that is not deleted must be inserted.
+      - A not-matched deleted row must not be inserted.
+
+      The final table must be named `dim_product` with exactly these columns, in this order:
+      `product_id`, `name`, `category`, `price`, `updated_at`. Keep prices rounded to 2 decimals.
+
+      **Output:** `dim_product`, ordered by `product_id` in the verification query.
+    starter: |
+      -- Inspect the incoming batch before deciding how to apply it.
+      SELECT product_id, is_deleted
+      FROM stg_product_updates
+      ORDER BY product_id;
+    solution: |
+      MERGE INTO dim_product AS d
+      USING stg_product_updates AS s
+      ON d.product_id = s.product_id
+      WHEN MATCHED AND s.is_deleted THEN DELETE
+      WHEN MATCHED THEN UPDATE SET
+          name = s.name,
+          category = s.category,
+          price = ROUND(s.price, 2),
+          updated_at = s.updated_at
+      WHEN NOT MATCHED AND NOT s.is_deleted THEN
+          INSERT (product_id, name, category, price, updated_at)
+          VALUES (s.product_id, s.name, s.category, ROUND(s.price, 2), s.updated_at);
+    check:
+      mode: state
+      queries:
+        - "SELECT * FROM dim_product ORDER BY product_id"
+    hints:
+      - "Match on product_id and put the delete condition before the general matched update."
+      - "The insert branch also needs a condition so deleted new products are skipped."
+    explain: |
+      O desafio e separar as tres transicoes: delete para chaves existentes marcadas,
+      update para existentes nao marcadas e insert para chaves novas nao marcadas.
+      `MERGE INTO` e suportado pelo DuckDB e deixa a intencao explicita; em engines que
+      nao possuem MERGE, o equivalente costuma ser DELETE, UPDATE e INSERT em uma transacao.
+      A regra de negocio deve deixar claro se delete e fisico ou soft delete; aqui e fisico.
+
+  - id: etl.scd2-customers
+    title: Maintain a customer SCD Type 2 dimension
+    level: hard
+    engine: sql
+    companies: [Amazon, Airbnb, Databricks]
+    tags: [SCD Type 2, dimensions, surrogate keys]
+    minutes: 25
+    tables: [customers]
+    setup: |
+      CREATE TABLE dim_customer AS
+      SELECT customer_id AS customer_key,
+             customer_id,
+             country,
+             segment,
+             signup_date AS valid_from,
+             CAST(NULL AS DATE) AS valid_to,
+             TRUE AS is_current
+      FROM customers
+      WHERE customer_id BETWEEN 1 AND 200;
+
+      CREATE TABLE stg_customer_changes AS
+      SELECT c.customer_id,
+             CASE WHEN c.customer_id % 3 = 0
+                  THEN CASE WHEN c.country = 'US' THEN 'BR' ELSE 'US' END
+                  ELSE c.country END AS country,
+             CASE WHEN c.customer_id % 4 = 0
+                  THEN CASE WHEN c.segment = 'consumer' THEN 'premium' ELSE 'consumer' END
+                  ELSE c.segment END AS segment,
+             DATE '2026-06-01' AS change_date
+      FROM customers c
+      WHERE c.customer_id BETWEEN 171 AND 200
+      UNION ALL
+      SELECT 200 + r.customer_id,
+             c.country,
+             c.segment,
+             DATE '2026-06-01'
+      FROM range(1, 11) AS r(customer_id)
+      JOIN customers c ON c.customer_id = r.customer_id;
+    prompt: |
+      Apply the batch in `stg_customer_changes` to the existing `dim_customer` using
+      SCD Type 2 semantics. The initial dimension has one current row for customers 1
+      through 200. The staging batch contains changed and unchanged versions of existing
+      customers plus new customers 201 through 210.
+
+      For an existing customer whose country or segment changed, close the current row by
+      setting `valid_to = change_date` and `is_current = false`, then insert one new current
+      version with `valid_from = change_date`, `valid_to = NULL`, and `is_current = true`.
+      Unchanged staging rows must not create a new version. Insert new customers as current
+      rows with `valid_from = change_date`. Every inserted row, including a changed version,
+      must receive a fresh `customer_key`: use the maximum customer_key before the load plus
+      `ROW_NUMBER() OVER (ORDER BY customer_id)` across the rows being inserted. Do not
+      change historical values.
+
+      The final `dim_customer` table must have exactly these columns, in this order:
+      `customer_key`, `customer_id`, `country`, `segment`, `valid_from`, `valid_to`, `is_current`.
+
+      **Output:** all rows of `dim_customer`, ordered by `customer_id`, then `valid_from`.
+    starter: |
+      -- Identify rows in the staging batch that might need a dimension change.
+      SELECT s.customer_id, s.country, s.segment, s.change_date
+      FROM stg_customer_changes s
+      JOIN dim_customer d ON d.customer_id = s.customer_id AND d.is_current
+      ORDER BY s.customer_id;
+    solution: |
+      CREATE TEMP TABLE _scd2_changes AS
+      SELECT s.customer_id,
+             s.country,
+             s.segment,
+             s.change_date
+      FROM stg_customer_changes s
+      LEFT JOIN dim_customer d
+        ON d.customer_id = s.customer_id
+       AND d.is_current
+      WHERE d.customer_id IS NULL
+         OR d.country IS DISTINCT FROM s.country
+         OR d.segment IS DISTINCT FROM s.segment;
+
+      UPDATE dim_customer AS d
+      SET valid_to = c.change_date,
+          is_current = FALSE
+      FROM _scd2_changes AS c
+      WHERE d.customer_id = c.customer_id
+        AND d.is_current;
+
+      INSERT INTO dim_customer
+          (customer_key, customer_id, country, segment, valid_from, valid_to, is_current)
+      SELECT base.max_key + ROW_NUMBER() OVER (ORDER BY c.customer_id),
+             c.customer_id,
+             c.country,
+             c.segment,
+             c.change_date,
+             CAST(NULL AS DATE),
+             TRUE
+      FROM _scd2_changes AS c
+      CROSS JOIN (SELECT MAX(customer_key) AS max_key FROM dim_customer) AS base;
+    check:
+      mode: state
+      queries:
+        - "SELECT * FROM dim_customer ORDER BY customer_id, valid_from"
+    hints:
+      - "Materialize the changed and new rows before updating the current records; the same set drives the insert."
+      - "Compare the business attributes, not the surrogate key, and use IS DISTINCT FROM when NULL-safe comparison matters."
+      - "Assign surrogate keys from one stable ordered set so the result does not depend on join order."
+    explain: |
+      SCD2 preserva a historia: a linha antiga deixa de ser current e uma nova linha recebe
+      a nova vigencia. O snapshot temporario evita que o UPDATE altere a fonte usada no INSERT.
+      A comparacao deve ignorar linhas sem mudanca, senao cada carga cria uma versao falsa.
+      `IS DISTINCT FROM` e um operador DuckDB/PostgreSQL para comparacao segura com NULL; em
+      engines sem ele, expanda a condicao com testes explicitos de NULL. Em um pipeline real,
+      o controle de concorrencia e a transacao sao tao importantes quanto o SQL.
+
+  - id: etl.idempotent-partition
+    title: Reload one daily partition idempotently
+    level: medium
+    engine: sql
+    companies: [Amazon, Uber, Netflix]
+    tags: [idempotency, partition loads, aggregation]
+    minutes: 18
+    tables: [orders, order_items, products]
+    setup: |
+      CREATE TABLE fct_daily_sales AS
+      SELECT o.order_ts::DATE AS ds,
+             p.category,
+             COUNT(DISTINCT o.order_id) AS orders,
+             ROUND(SUM(oi.quantity * oi.unit_price), 2) AS revenue
+      FROM orders o
+      JOIN order_items oi ON oi.order_id = o.order_id
+      JOIN products p ON p.product_id = oi.product_id
+      WHERE o.status <> 'cancelled'
+        AND oi.quantity > 0
+        AND oi.unit_price > 0
+        AND o.order_ts >= TIMESTAMP '2026-06-01'
+        AND o.order_ts < TIMESTAMP '2026-06-15'
+      GROUP BY o.order_ts::DATE, p.category;
+
+      INSERT INTO fct_daily_sales VALUES
+          (DATE '2026-06-15', 'STALE_PARTITION', 999, 99999.99);
+    prompt: |
+      Load the daily sales partition for `ds = DATE '2026-06-15'` into the existing
+      `fct_daily_sales` table. The table has one row per day and product category. Use
+      non-cancelled orders and only valid items where `quantity > 0` and `unit_price > 0`.
+      Revenue is the sum of `quantity * unit_price`, rounded to 2 decimals, and orders is
+      the count of distinct orders in the category.
+
+      The target already contains a stale, incorrect row for June 15. Replace the entire
+      June 15 partition before inserting the recomputed rows. The script is run twice, so
+      it must be idempotent and must not duplicate rows.
+
+      Keep the existing table name and exactly these columns:
+      `ds`, `category`, `orders`, `revenue`.
+
+      **Output:** the table `fct_daily_sales`, ordered by `ds`, then `category` in the verification query.
+    starter: |
+      -- Compute the requested day's source rows before writing the target partition.
+      SELECT o.order_ts::DATE AS ds, p.category,
+             COUNT(DISTINCT o.order_id) AS orders,
+             ROUND(SUM(oi.quantity * oi.unit_price), 2) AS revenue
+      FROM orders o
+      JOIN order_items oi ON oi.order_id = o.order_id
+      JOIN products p ON p.product_id = oi.product_id
+      WHERE o.order_ts::DATE = DATE '2026-06-15'
+      GROUP BY 1, 2;
+    solution: |
+      DELETE FROM fct_daily_sales
+      WHERE ds = DATE '2026-06-15';
+
+      INSERT INTO fct_daily_sales (ds, category, orders, revenue)
+      SELECT o.order_ts::DATE AS ds,
+             p.category,
+             COUNT(DISTINCT o.order_id) AS orders,
+             ROUND(SUM(oi.quantity * oi.unit_price), 2) AS revenue
+      FROM orders o
+      JOIN order_items oi ON oi.order_id = o.order_id
+      JOIN products p ON p.product_id = oi.product_id
+      WHERE o.status <> 'cancelled'
+        AND oi.quantity > 0
+        AND oi.unit_price > 0
+        AND o.order_ts >= TIMESTAMP '2026-06-15'
+        AND o.order_ts < TIMESTAMP '2026-06-16'
+      GROUP BY o.order_ts::DATE, p.category;
+    check:
+      mode: state
+      runs: 2
+      queries:
+        - "SELECT * FROM fct_daily_sales ORDER BY ds, category"
+    hints:
+      - "A partition replacement can be expressed as DELETE for the partition followed by INSERT of the complete recomputation."
+      - "Use a half-open timestamp interval so every instant on June 15 is included and June 16 is excluded."
+    explain: |
+      Idempotencia significa que a segunda execucao produz exatamente o mesmo estado da
+      primeira. O padrao DELETE+INSERT e simples quando a particao inteira e recomputada;
+      em tabelas muito grandes, uma troca atomica de particao ou MERGE pode reduzir a janela
+      de indisponibilidade. O `COUNT(DISTINCT order_id)` protege contra o fan-out dos itens.
+
+  - id: etl.cdc-apply
+    title: Apply a log-based CDC stream
+    level: medium
+    engine: sql
+    companies: [Amazon, Uber, Databricks]
+    tags: [CDC, latest state, tombstones]
+    minutes: 16
+    tables: [raw_orders_cdc]
+    prompt: |
+      Build the current orders snapshot from the log table `raw_orders_cdc`.
+      Each row contains an operation (`I`, `U`, or `D`) and a monotonically increasing `lsn`.
+      For every `order_id`, keep only the row with the greatest `lsn`. If that latest row has
+      operation `D`, the order must be absent from the snapshot, even if an earlier operation
+      inserted it. This includes orders that were deleted and later re-inserted: their latest
+      operation determines the result.
+
+      Create `orders_current` with exactly these columns, in this order:
+      `order_id`, `customer_id`, `status`, `amount`, `last_changed_at`.
+
+      **Output:** all rows of `orders_current`, ordered by `order_id`.
+    starter: |
+      -- The latest event is not necessarily the first row returned by the raw table.
+      SELECT order_id, op, lsn
+      FROM raw_orders_cdc
+      ORDER BY order_id, lsn;
+    solution: |
+      CREATE TABLE orders_current AS
+      SELECT order_id,
+             customer_id,
+             status,
+             amount,
+             changed_at AS last_changed_at
+      FROM raw_orders_cdc
+      QUALIFY ROW_NUMBER() OVER (
+          PARTITION BY order_id
+          ORDER BY lsn DESC
+      ) = 1
+      AND op <> 'D';
+    check:
+      mode: state
+      queries:
+        - "SELECT * FROM orders_current ORDER BY order_id"
+    hints:
+      - "Rank events within each order_id by lsn descending, then keep rank one."
+      - "Filter tombstones only after selecting the latest event; filtering all D rows earlier would resurrect deleted records."
+    explain: |
+      CDC exige separar duas ideias: qual evento e o mais recente e se esse evento e um
+      tombstone. Filtrar `op <> 'D'` antes da window e uma armadilha, pois remove a evidencia
+      de uma exclusao final. `ROW_NUMBER` e portavel; `QUALIFY` e um atalho DuckDB para a
+      subconsulta que filtraria a window em outros bancos.
+
+  - id: etl.asof-fx
+    title: Convert payments with an as-of FX join
+    level: hard
+    engine: sql
+    companies: [Amazon, Airbnb, Uber]
+    tags: [ASOF JOIN, time validity, currency conversion]
+    minutes: 22
+    tables: [payments, fx_rates]
+    prompt: |
+      Convert every payment whose `paid_at` falls in June 2026 to USD. For a non-USD
+      currency, use the most recent `fx_rates` row for that currency whose `rate_date` is
+      less than or equal to the payment's calendar date. Weekends have no rate, so the join
+      must carry forward the latest weekday rate. USD does not appear in `fx_rates`; use a
+      rate of `1.0` for USD.
+
+      Return exactly one row per June payment with these columns, in this order:
+      `payment_id`, `currency`, `amount`, `usd_rate`, `amount_usd`.
+      Preserve the payment amount, use the selected FX rate in `usd_rate`, and round only
+      `amount_usd` to 2 decimals. Keep payments of every status.
+
+      **Output:** the rows ordered by `payment_id`.
+    starter: |
+      SELECT payment_id, currency, amount
+      FROM payments
+      WHERE paid_at >= TIMESTAMP '2026-06-01'
+        AND paid_at < TIMESTAMP '2026-07-01';
+    solution: |
+      SELECT p.payment_id,
+             p.currency,
+             p.amount,
+             CASE WHEN p.currency = 'USD' THEN 1.0 ELSE r.usd_rate END AS usd_rate,
+             ROUND(p.amount * CASE WHEN p.currency = 'USD' THEN 1.0 ELSE r.usd_rate END, 2) AS amount_usd
+      FROM payments AS p
+      LEFT JOIN LATERAL (
+          SELECT f.usd_rate
+          FROM fx_rates AS f
+          WHERE f.currency = p.currency
+            AND f.rate_date <= p.paid_at::DATE
+          ORDER BY f.rate_date DESC
+          LIMIT 1
+      ) AS r ON TRUE
+      WHERE p.paid_at >= TIMESTAMP '2026-06-01'
+        AND p.paid_at < TIMESTAMP '2026-07-01'
+      ORDER BY p.payment_id;
+    hints:
+      - "The effective rate is the last rate at or before the payment date, not an exact-date equality."
+      - "A lateral subquery ordered by rate_date descending with LIMIT 1 is one portable way to express the as-of lookup."
+      - "Keep USD in the payment stream with a conditional rate of 1.0 rather than expecting a USD row in fx_rates."
+    explain: |
+      Esse e um temporal lookup: para cada pagamento, procure a maior rate_date que ainda
+      nao ultrapassou a data do pagamento. O DuckDB tambem oferece `ASOF JOIN`, por exemplo
+      com a condicao `f.rate_date <= p.paid_at::DATE`; o LATERAL torna o desempate e o LIMIT 1
+      explicitos e e mais reconhecivel em entrevistas. A taxa usada na multiplicacao deve ser
+      a taxa efetiva, enquanto o arredondamento monetario fica no valor convertido final.
+
+  - id: etl.data-quality-report
+    title: Build a data quality report
+    level: medium
+    engine: sql
+    companies: [Amazon, Google, Databricks]
+    tags: [data quality, rule metrics, NULL handling]
+    minutes: 18
+    tables: [order_items, orders, customers]
+    prompt: |
+      Produce a compact data-quality report over the mock e-commerce tables. Return exactly
+      one row for each of these six rules, including rules with zero violations:
+
+      - `order_items.quantity_not_positive`: item rows whose quantity is NULL or <= 0.
+      - `order_items.unit_price_null`: item rows whose unit_price is NULL.
+      - `order_items.unit_price_negative`: item rows whose unit_price is < 0.
+      - `order_items.orphan_order_id`: item rows whose order_id has no matching order.
+      - `customers.email_null`: customer rows whose email is NULL.
+      - `customers.email_duplicate_normalized`: customer rows whose `lower(trim(email))`
+        value is shared by another customer; NULL e-mails are ignored.
+
+      Output exactly two columns: `rule`, `violations`. Return the rules ordered by `rule`.
+
+      **Output:** six rows with the exact rule names above and their integer violation counts.
+    starter: |
+      SELECT 'order_items.quantity_not_positive' AS rule,
+             COUNT(*) AS violations
+      FROM order_items
+      WHERE quantity <= 0;
+    solution: |
+      WITH duplicate_emails AS (
+          SELECT lower(trim(email)) AS normalized_email
+          FROM customers
+          WHERE email IS NOT NULL
+          GROUP BY 1
+          HAVING COUNT(*) > 1
+      ),
+      rules AS (
+          SELECT 'order_items.quantity_not_positive' AS rule,
+                 COUNT(*) AS violations
+          FROM order_items
+          WHERE quantity IS NULL OR quantity <= 0
+          UNION ALL
+          SELECT 'order_items.unit_price_null', COUNT(*)
+          FROM order_items
+          WHERE unit_price IS NULL
+          UNION ALL
+          SELECT 'order_items.unit_price_negative', COUNT(*)
+          FROM order_items
+          WHERE unit_price < 0
+          UNION ALL
+          SELECT 'order_items.orphan_order_id', COUNT(*)
+          FROM order_items oi
+          LEFT JOIN orders o ON o.order_id = oi.order_id
+          WHERE o.order_id IS NULL
+          UNION ALL
+          SELECT 'customers.email_null', COUNT(*)
+          FROM customers
+          WHERE email IS NULL
+          UNION ALL
+          SELECT 'customers.email_duplicate_normalized', COUNT(*)
+          FROM customers c
+          JOIN duplicate_emails d ON d.normalized_email = lower(trim(c.email))
+      )
+      SELECT rule, violations
+      FROM rules
+      ORDER BY rule;
+    check:
+      ordered: true
+      mode: result
+    hints:
+      - "Start from a six-row list of rule names built with UNION ALL so a zero count still has a row."
+      - "For duplicate normalized e-mails, first find duplicated normalized values, then count customer rows joined to those values."
+      - "Use a LEFT JOIN from order_items to detect orphan rows without turning the check into an inner join."
+    explain: |
+      Relatorios de qualidade precisam ser estaveis para dashboards: cada regra deve aparecer
+      mesmo quando nao ha falhas. Por isso cada contagem e uma linha de uma relacao de regras,
+      combinada com `UNION ALL`. A regra de e-mail conta clientes, nao grupos duplicados, e a
+      normalizacao precisa ser a mesma no GROUP BY e no JOIN. Em producao, essas regras podem
+      virar testes declarativos com limiares e historico de tendencia.
+
+  - id: etl.incremental-watermark
+    title: Load an incremental watermark batch
+    level: medium
+    engine: sql
+    companies: [Google, Amazon, Databricks]
+    tags: [incremental loads, watermark, idempotency]
+    minutes: 20
+    tables: [events]
+    setup: |
+      CREATE TABLE events_target AS
+      SELECT *
+      FROM events
+      WHERE event_ts < TIMESTAMP '2026-06-05';
+
+      CREATE TABLE etl_watermark (table_name VARCHAR, last_ts TIMESTAMP);
+      INSERT INTO etl_watermark
+      SELECT 'events', MAX(event_ts)
+      FROM events_target;
+    prompt: |
+      Load the next incremental batch from `events` into `events_target`.
+      The current watermark is stored in `etl_watermark` for `table_name = 'events'`.
+      Insert only rows with `event_ts > last_ts` and `event_ts < TIMESTAMP '2026-06-10'`;
+      the second condition is the fixed batch cutoff and is exclusive.
+
+      After loading, advance `etl_watermark.last_ts` to the maximum timestamp actually
+      present in `events_target`. The script is run twice, so the second run must insert no
+      duplicates and must leave the same watermark. Keep all original columns of `events` in
+      `events_target` and do not load rows at or after the cutoff.
+
+      **Output:** after the load, the verification queries show daily event counts and the
+      single `events` watermark row.
+    starter: |
+      -- Inspect the current watermark and the candidate batch.
+      SELECT e.event_ts, w.last_ts
+      FROM events e
+      CROSS JOIN etl_watermark w
+      WHERE w.table_name = 'events'
+      ORDER BY e.event_ts
+      LIMIT 20;
+    solution: |
+      INSERT INTO events_target
+      SELECT e.*
+      FROM events AS e
+      CROSS JOIN etl_watermark AS w
+      WHERE w.table_name = 'events'
+        AND e.event_ts > w.last_ts
+        AND e.event_ts < TIMESTAMP '2026-06-10';
+
+      UPDATE etl_watermark
+      SET last_ts = (
+          SELECT MAX(event_ts)
+          FROM events_target
+      )
+      WHERE table_name = 'events';
+    check:
+      mode: state
+      runs: 2
+      queries:
+        - "SELECT event_ts::DATE AS d, COUNT(*) AS n FROM events_target GROUP BY 1 ORDER BY 1"
+        - "SELECT * FROM etl_watermark"
+      labels: [daily counts, watermark]
+    hints:
+      - "Read the watermark in the INSERT predicate and use a strict greater-than comparison."
+      - "Advance the watermark only after the insert, using the target's maximum event_ts."
+      - "The half-open cutoff prevents the batch from claiming future events and makes the load boundary explicit."
+    explain: |
+      Watermark incremental evita reprocessar tudo: o estado persistido define o inicio e o
+      cutoff define o fim da janela. O operador `>` torna a segunda execucao idempotente para
+      eventos posteriores ao watermark. Em sistemas reais, timestamps iguais podem exigir uma
+      chave composta `(event_ts, event_id)` para nao pular eventos; aqui a especificacao usa
+      exatamente event_ts. Atualize o watermark na mesma transacao do INSERT.
+
+  - id: etl.retry-backoff
+    title: Implement retry with exponential backoff
+    level: medium
+    engine: python
+    companies: [Amazon, Google, Databricks]
+    tags: [retries, exponential backoff, reliability]
+    minutes: 15
+    prompt: |
+      Implement `call_with_retries(fn, max_attempts=4, base_delay=0.5,
+      retry_on=(Exception,), sleep=time.sleep)`.
+
+      Call `fn()` and return its result on the first success. If the call raises an exception
+      that is an instance of `retry_on`, sleep for `base_delay * 2**(attempt - 1)` seconds,
+      where the first retry uses attempt 1, then call the function again. After
+      `max_attempts` failed attempts, re-raise the last exception. An exception that is not
+      an instance of `retry_on` must propagate immediately without sleeping. Do not sleep
+      after the final failed attempt. Tests inject a fake `sleep` function, so do not hard-code
+      a different sleeping mechanism.
+
+      **Output:** the return value of `fn()` on success, or the final exception on failure.
+    starter: |
+      import time
+
+
+      def call_with_retries(fn, max_attempts=4, base_delay=0.5,
+                            retry_on=(Exception,), sleep=time.sleep):
+          pass
+    solution: |
+      import time
+
+
+      def call_with_retries(fn, max_attempts=4, base_delay=0.5,
+                            retry_on=(Exception,), sleep=time.sleep):
+          for attempt in range(1, max_attempts + 1):
+              try:
+                  return fn()
+              except retry_on:
+                  if attempt == max_attempts:
+                      raise
+                  sleep(base_delay * (2 ** (attempt - 1)))
+
+          raise RuntimeError('max_attempts must be positive')
+    tests:
+      - name: succeeds after transient failures
+        code: |
+          calls = []
+          delays = []
+
+          def flaky():
+              calls.append(len(calls) + 1)
+              if len(calls) < 3:
+                  raise ValueError('temporary')
+              return 'ok'
+
+          eq(call_with_retries(flaky, max_attempts=4, base_delay=0.5, sleep=delays.append), 'ok')
+          eq(calls, [1, 2, 3])
+          eq(delays, [0.5, 1.0])
+      - name: success on first call does not sleep
+        code: |
+          delays = []
+          eq(call_with_retries(lambda: 42, sleep=delays.append), 42)
+          eq(delays, [])
+      - name: exhausted retries re-raise the last exception
+        code: |
+          delays = []
+
+          def always_fails():
+              raise KeyError('down')
+
+          try:
+              call_with_retries(always_fails, max_attempts=3, base_delay=2, sleep=delays.append)
+              assert False, 'expected KeyError'
+          except KeyError as exc:
+              eq(str(exc), "'down'")
+          eq(delays, [2, 4])
+      - name: non-retryable exception is immediate
+        code: |
+          delays = []
+
+          def bad_input():
+              raise TypeError('invalid')
+
+          try:
+              call_with_retries(bad_input, retry_on=(ValueError,), sleep=delays.append)
+              assert False, 'expected TypeError'
+          except TypeError as exc:
+              eq(str(exc), 'invalid')
+          eq(delays, [])
+      - name: custom retry tuple and backoff start
+        code: |
+          delays = []
+          attempts = [0]
+
+          def recover():
+              attempts[0] += 1
+              if attempts[0] == 1:
+                  raise RuntimeError('retry')
+              return 7
+
+          eq(call_with_retries(recover, max_attempts=2, base_delay=0.25,
+                               retry_on=(RuntimeError,), sleep=delays.append), 7)
+          eq(delays, [0.25])
+    hints:
+      - "O numero da tentativa deve controlar tanto o limite quanto o expoente do backoff."
+      - "Capture apenas retry_on; uma excecao de outro tipo deve escapar sem entrar no bloco de sleep."
+      - "Use raise sem argumento na ultima falha para preservar a excecao e o traceback originais."
+    explain: |
+      O loop tem no maximo `max_attempts` chamadas. Depois de uma falha recuperavel, o sleep
+      acontece antes da proxima tentativa, por isso existem no maximo `max_attempts - 1`
+      delays. Um `except retry_on` deixa excecoes nao recuperaveis propagarem naturalmente.
+      Em producao, retries devem combinar jitter, timeout por chamada e observabilidade para
+      nao sincronizar muitos workers no mesmo instante.
+
+  - id: etl.schema-drift
+    title: Normalize records under schema drift
+    level: medium
+    engine: python
+    companies: [Airbnb, Amazon, Databricks]
+    tags: [schema drift, type casting, ingestion]
+    minutes: 20
+    prompt: |
+      Implement `normalize(records, schema, renames=None)` for semi-structured ingestion.
+
+      `schema` maps a field name to one of `"int"`, `"float"`, `"str"`, or `"bool"`.
+      For each input record, first apply `renames` as an `old_name -> new_name` mapping,
+      then cast the schema fields. Strings such as `"12"`, `"3.5"`, and `"true"` or
+      `"false"` in any case must become the corresponding typed values. Missing schema
+      fields become `None`. An uncastable value becomes `None` and adds a problem tuple
+      `(index, field, raw_value)` to the problems list, where index is the zero-based record
+      index. A present `None` is treated as a missing value and is not a problem.
+
+      Fields not present in `schema` go into an `_extra` dictionary after renaming. Add
+      `_extra` to a row only when it is non-empty. Return `(rows, problems)`, preserving
+      record order and schema field order. Do not mutate the input records.
+
+      **Output:** a tuple of normalized row dictionaries and problem tuples as specified.
+    starter: |
+      def normalize(records, schema, renames=None):
+          pass
+    solution: |
+      def normalize(records, schema, renames=None):
+          renames = renames or {}
+          rows = []
+          problems = []
+          missing = object()
+
+          def cast(value, kind):
+              if value is None:
+                  return None
+              if kind == 'int':
+                  return int(value)
+              if kind == 'float':
+                  return float(value)
+              if kind == 'str':
+                  return str(value)
+              if kind == 'bool':
+                  if isinstance(value, bool):
+                      return value
+                  if isinstance(value, str):
+                      normalized = value.strip().lower()
+                      if normalized == 'true':
+                          return True
+                      if normalized == 'false':
+                          return False
+                  if isinstance(value, (int, float)) and value in (0, 1):
+                      return bool(value)
+                  raise ValueError('not a boolean')
+              raise ValueError('unknown schema type')
+
+          for index, record in enumerate(records):
+              renamed = {renames.get(key, key): value for key, value in record.items()}
+              row = {}
+              for field, kind in schema.items():
+                  raw = renamed.get(field, missing)
+                  if raw is missing or raw is None:
+                      row[field] = None
+                      continue
+                  try:
+                      row[field] = cast(raw, kind)
+                  except (TypeError, ValueError, OverflowError):
+                      row[field] = None
+                      problems.append((index, field, raw))
+
+              extra = {key: value for key, value in renamed.items() if key not in schema}
+              if extra:
+                  row['_extra'] = extra
+              rows.append(row)
+          return rows, problems
+    tests:
+      - name: casts fields and keeps extras
+        code: |
+          rows, problems = normalize(
+              [{'id': '12', 'score': '3.5', 'active': 'TrUe', 'note': 'new'}],
+              {'id': 'int', 'score': 'float', 'active': 'bool'},
+          )
+          eq(rows, [{'id': 12, 'score': 3.5, 'active': True,
+                     '_extra': {'note': 'new'}}])
+          eq(problems, [])
+      - name: renames happen before casting
+        code: |
+          rows, problems = normalize(
+              [{'user_id': '7', 'name': 'Ana'}],
+              {'customer_id': 'int', 'name': 'str', 'country': 'str'},
+              renames={'user_id': 'customer_id'},
+          )
+          eq(rows, [{'customer_id': 7, 'name': 'Ana', 'country': None}])
+          eq(problems, [])
+      - name: invalid values become null and are reported
+        code: |
+          rows, problems = normalize(
+              [{'id': 'x', 'amount': 'oops', 'active': 'maybe'},
+               {'id': '2', 'amount': None, 'active': 'false'}],
+              {'id': 'int', 'amount': 'float', 'active': 'bool'},
+          )
+          eq(rows, [
+              {'id': None, 'amount': None, 'active': None},
+              {'id': 2, 'amount': None, 'active': False},
+          ])
+          eq(problems, [(0, 'id', 'x'), (0, 'amount', 'oops'), (0, 'active', 'maybe')])
+      - name: missing and null values are not problems
+        code: |
+          rows, problems = normalize(
+              [{'id': None}, {}],
+              {'id': 'int', 'enabled': 'bool'},
+          )
+          eq(rows, [
+              {'id': None, 'enabled': None},
+              {'id': None, 'enabled': None},
+          ])
+          eq(problems, [])
+      - name: boolean strings are case insensitive
+        code: |
+          rows, problems = normalize(
+              [{'a': 'TRUE', 'b': 'false', 'c': 1, 'd': 0}],
+              {'a': 'bool', 'b': 'bool', 'c': 'bool', 'd': 'bool'},
+          )
+          eq(rows, [{'a': True, 'b': False, 'c': True, 'd': False}])
+          eq(problems, [])
+    hints:
+      - "Crie primeiro um dicionario renomeado; assim schema, extras e cast usam os mesmos nomes finais."
+      - "Separe campo ausente ou None de falha de conversao: somente a segunda situacao gera um problema."
+      - "Monte cada row percorrendo schema.items() e coloque chaves desconhecidas em _extra somente quando houver alguma."
+    explain: |
+      A ordem das operacoes importa: renomear antes de validar permite que uma coluna legada
+      seja aceita pelo schema canonico. O sentinel distingue ausencia de um valor explicitamente
+      None. Problemas guardam o valor bruto para que o pipeline possa ser corrigido ou enviado
+      a uma fila de rejeitos. O casting de bool foi deliberadamente restrito a true/false e aos
+      numericos 0/1; transformar qualquer string nao vazia em True esconderia drift de dados.

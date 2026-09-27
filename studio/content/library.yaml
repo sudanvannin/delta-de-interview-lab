@@ -1,0 +1,1827 @@
+# Biblioteca curada do delta. Cada URL foi testada (HTTP 200) antes de entrar.
+# Campos: id, title, author?, kind, url, free, level (essential|extra), tracks, topics, why.
+items:
+- id: duckdb-window
+  title: 'DuckDB: window functions'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - sql
+  topics:
+  - window functions
+  - window frame
+  - row_number
+  - dense_rank
+  - lag
+  url: https://duckdb.org/docs/stable/sql/functions/window_functions
+  why: Referência objetiva de ranking, LAG/LEAD e frames, no mesmo dialeto dos exercícios do app.
+  author: DuckDB Labs
+- id: duckdb-qualify
+  title: 'DuckDB: QUALIFY'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - qualify
+  - top-n per group
+  - row_number
+  url: https://duckdb.org/docs/stable/sql/query_syntax/qualify
+  why: O atalho para filtrar por window function que Snowflake, Databricks e BigQuery também têm.
+  author: DuckDB Labs
+- id: duckdb-asof
+  title: 'DuckDB: ASOF JOIN'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - sql
+  - etl
+  topics:
+  - asof join
+  - join
+  - fx
+  url: https://duckdb.org/docs/stable/guides/sql_features/asof_join
+  why: Explica o join 'valor vigente na data', comum em conversão de moeda e preços.
+  author: DuckDB Labs
+- id: pg-window-tutorial
+  title: 'PostgreSQL: tutorial de window functions'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - sql
+  topics:
+  - window functions
+  - window frame
+  - partition by
+  url: https://www.postgresql.org/docs/current/tutorial-window.html
+  why: A introdução mais clara a janelas; curta e com exemplos pequenos.
+  author: PostgreSQL Global Development Group
+- id: pg-window-functions
+  title: 'PostgreSQL: funções de janela'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - row_number
+  - rank
+  - dense_rank
+  - lag
+  - lead
+  - first_value
+  url: https://www.postgresql.org/docs/current/functions-window.html
+  why: Lista completa das funções de janela e do comportamento do frame padrão.
+  author: PostgreSQL Global Development Group
+- id: pg-explain
+  title: 'PostgreSQL: usando EXPLAIN'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - sql
+  topics:
+  - explain
+  - performance
+  - indexes
+  url: https://www.postgresql.org/docs/current/using-explain.html
+  why: Como ler um plano de execução; a base para qualquer conversa de performance de query.
+  author: PostgreSQL Global Development Group
+- id: pg-subquery
+  title: 'PostgreSQL: expressões de subconsulta (IN, EXISTS, NOT IN)'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - anti-join
+  - not exists
+  - null handling
+  url: https://www.postgresql.org/docs/current/functions-subquery.html
+  why: Documenta por que NOT IN com NULL devolve vazio, uma pegadinha clássica.
+  author: PostgreSQL Global Development Group
+- id: modern-sql
+  title: Modern SQL (Markus Winand)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - window functions
+  - filter
+  - lateral
+  - recursive cte
+  url: https://modern-sql.com/
+  why: Recursos modernos do SQL explicados com a compatibilidade de cada banco.
+  author: Markus Winand
+- id: use-the-index-luke
+  title: Use The Index, Luke!
+  author: Markus Winand
+  kind: book
+  free: true
+  level: essential
+  tracks:
+  - sql
+  topics:
+  - indexes
+  - performance
+  - explain
+  - sargable
+  url: https://use-the-index-luke.com/
+  why: Livro gratuito sobre índices e planos; ótimo para perguntas de performance de SQL.
+- id: py-collections
+  title: 'Python: collections'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - python
+  topics:
+  - dict
+  - counter
+  - deque
+  - defaultdict
+  url: https://docs.python.org/3/library/collections.html
+  why: Counter, defaultdict e deque resolvem metade dos problemas de phone screen.
+  author: Python Software Foundation
+- id: py-heapq
+  title: 'Python: heapq'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - python
+  topics:
+  - heapq
+  - top-k
+  - streaming
+  url: https://docs.python.org/3/library/heapq.html
+  why: Heaps para top-K e mediana móvel, com exemplos da própria documentação.
+  author: Python Software Foundation
+- id: py-itertools
+  title: 'Python: itertools'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - python
+  topics:
+  - generators
+  - grouping
+  - iterators
+  url: https://docs.python.org/3/library/itertools.html
+  why: Ferramentas para processar dados grandes em streaming, sem carregar tudo na memória.
+  author: Python Software Foundation
+- id: py-bisect
+  title: 'Python: bisect'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - python
+  topics:
+  - sorting
+  - binary search
+  url: https://docs.python.org/3/library/bisect.html
+  why: Busca binária pronta para inserir e consultar listas ordenadas.
+  author: Python Software Foundation
+- id: py-timecomplexity
+  title: 'Python Wiki: TimeComplexity'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - python
+  topics:
+  - complexity
+  - dict
+  - set
+  - sorting
+  url: https://wiki.python.org/moin/TimeComplexity
+  why: Tabela de custo das operações de list, dict e set para justificar Big-O na entrevista.
+  author: Python Software Foundation
+- id: spark-sql-guide
+  title: 'Spark: SQL, DataFrames and Datasets Guide'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - spark
+  topics:
+  - dataframe
+  - spark sql
+  - groupby
+  url: https://spark.apache.org/docs/latest/sql-programming-guide.html
+  why: O guia oficial da API que você usa nos exercícios de Spark.
+  author: Apache Spark
+- id: spark-perf-tuning
+  title: 'Spark: Performance Tuning (AQE, joins, partições)'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - spark
+  topics:
+  - aqe
+  - broadcast
+  - skew
+  - partitions
+  - performance
+  url: https://spark.apache.org/docs/latest/sql-performance-tuning.html
+  why: Explica AQE, hints de join e skew join direto da fonte.
+  author: Apache Spark
+- id: spark-tuning
+  title: 'Spark: Tuning (memória e serialização)'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - memory
+  - tuning
+  - cache
+  url: https://spark.apache.org/docs/latest/tuning.html
+  why: Como o Spark usa memória e por que jobs estouram; base para perguntas de OOM.
+  author: Apache Spark
+- id: spark-web-ui
+  title: 'Spark: Web UI'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - spark ui
+  - stages
+  - shuffle
+  url: https://spark.apache.org/docs/latest/web-ui.html
+  why: Aprenda a ler jobs, stages e o SQL tab para diagnosticar skew e spill.
+  author: Apache Spark
+- id: spark-streaming-guide
+  title: 'Spark: Structured Streaming Programming Guide'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - spark
+  - streaming
+  topics:
+  - streaming
+  - watermark
+  - windows
+  - checkpointing
+  url: https://spark.apache.org/docs/latest/streaming/index.html
+  why: Janelas por event time, watermarks e garantias de entrega no Spark.
+  author: Apache Spark
+- id: pyspark-api
+  title: 'PySpark: referência de pyspark.sql'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - dataframe
+  - functions
+  - window
+  url: https://spark.apache.org/docs/latest/api/python/reference/pyspark.sql/index.html
+  why: Todas as funções de F e da Window API em um lugar.
+  author: Apache Spark
+- id: delta-merge
+  title: 'Delta Lake: updates, deletes e MERGE'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - spark
+  - etl
+  topics:
+  - merge
+  - upsert
+  - scd type 2
+  - delta lake
+  url: https://docs.delta.io/latest/delta-update.html
+  why: MERGE, SCD2 e deduplicação em Delta, com exemplos em Python e SQL.
+  author: Delta Lake (Linux Foundation)
+- id: delta-batch
+  title: 'Delta Lake: leituras, escritas e time travel'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - spark
+  - etl
+  topics:
+  - time travel
+  - schema evolution
+  - delta lake
+  url: https://docs.delta.io/latest/delta-batch.html
+  why: Time travel, schema enforcement e evolução de schema.
+  author: Delta Lake (Linux Foundation)
+- id: databricks-aqe
+  title: 'Databricks: Adaptive Query Execution'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - aqe
+  - skew
+  - broadcast
+  url: https://docs.databricks.com/aws/en/optimizations/aqe
+  why: O que o AQE muda em tempo de execução e quando ele não resolve sozinho.
+  author: Databricks
+- id: databricks-liquid
+  title: 'Databricks: liquid clustering'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - spark
+  - design
+  topics:
+  - clustering
+  - z-order
+  - lakehouse
+  url: https://docs.databricks.com/aws/en/delta/clustering
+  why: O sucessor do Z-order e de particionamento rígido em tabelas Delta.
+  author: Databricks
+- id: iceberg-docs
+  title: 'Apache Iceberg: documentação'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - spark
+  topics:
+  - table formats
+  - lakehouse
+  - time travel
+  url: https://iceberg.apache.org/docs/latest/
+  why: O outro table format dominante; útil para comparar com Delta em system design.
+  author: Apache Iceberg
+- id: kafka-intro
+  title: 'Apache Kafka: introdução'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - streaming
+  topics:
+  - kafka
+  - partitions
+  - consumer groups
+  url: https://kafka.apache.org/intro
+  why: Tópicos, partições e consumer groups explicados pelos autores.
+  author: Apache Kafka
+- id: kafka-design
+  title: 'Apache Kafka: design'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - streaming
+  - design
+  topics:
+  - kafka
+  - delivery semantics
+  - replication
+  url: https://kafka.apache.org/documentation/#design
+  why: Por que o Kafka é rápido e como ele garante entrega e ordenação.
+  author: Apache Kafka
+- id: confluent-delivery
+  title: 'Confluent: semânticas de entrega'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - streaming
+  topics:
+  - exactly-once
+  - at-least-once
+  - idempotency
+  url: https://docs.confluent.io/kafka/design/delivery-semantics.html
+  why: At-least-once, at-most-once e exactly-once sem mistério.
+  author: Confluent
+- id: flink-time
+  title: 'Apache Flink: tempo e watermarks'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - streaming
+  topics:
+  - event time
+  - watermark
+  - late data
+  url: https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/
+  why: A melhor explicação de event time e watermarks, independente de ferramenta.
+  author: Apache Flink
+- id: debezium-docs
+  title: 'Debezium: documentação'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - streaming
+  topics:
+  - cdc
+  - kafka
+  - postgres
+  url: https://debezium.io/documentation/reference/stable/index.html
+  why: 'CDC por log de verdade: snapshot inicial, deletes e evolução de schema.'
+  author: Debezium (Red Hat)
+- id: airflow-dags
+  title: 'Apache Airflow: DAGs'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - etl
+  topics:
+  - airflow
+  - orchestration
+  - dag
+  url: https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html
+  why: Conceitos de DAG, dependências e execução no orquestrador mais cobrado.
+  author: Apache Airflow
+- id: airflow-dag-runs
+  title: 'Apache Airflow: DAG runs, data interval e catchup'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - etl
+  topics:
+  - backfill
+  - catchup
+  - data interval
+  url: https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html
+  why: 'Data interval, catchup e backfill: onde nascem muitos bugs de pipeline.'
+  author: Apache Airflow
+- id: dbt-incremental
+  title: 'dbt: modelos incrementais'
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - etl
+  - modeling
+  topics:
+  - incremental
+  - merge
+  - dbt
+  url: https://docs.getdbt.com/docs/build/incremental-models
+  why: Como o dbt faz cargas incrementais e quais estratégias existem.
+  author: dbt Labs
+- id: dbt-tests
+  title: 'dbt: data tests'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - etl
+  topics:
+  - data quality
+  - tests
+  - dbt
+  url: https://docs.getdbt.com/docs/build/data-tests
+  why: Testes de unicidade, not null e relacionamento declarados junto do modelo.
+  author: dbt Labs
+- id: dbt-snapshots
+  title: 'dbt: snapshots (SCD tipo 2)'
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - modeling
+  topics:
+  - scd type 2
+  - snapshots
+  - dbt
+  url: https://docs.getdbt.com/docs/build/snapshots
+  why: SCD2 automatizado; ótimo para comparar com o MERGE manual.
+  author: dbt Labs
+- id: ddia
+  title: Designing Data-Intensive Applications
+  author: Martin Kleppmann
+  kind: book
+  free: false
+  level: essential
+  tracks:
+  - design
+  - streaming
+  - etl
+  topics:
+  - replication
+  - partitioning
+  - streaming
+  - batch
+  - consistency
+  url: https://dataintensive.net/
+  why: O livro mais citado em system design de dados; cobre armazenamento, replicação, batch e streaming.
+- id: dw-toolkit
+  title: The Data Warehouse Toolkit (3ª ed.)
+  author: Ralph Kimball, Margy Ross
+  kind: book
+  free: false
+  level: essential
+  tracks:
+  - modeling
+  topics:
+  - star schema
+  - grain
+  - scd
+  - fact tables
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/books/data-warehouse-dw-toolkit/
+  why: A referência de modelagem dimensional que as rodadas de data modeling assumem.
+- id: fundamentals-de
+  title: Fundamentals of Data Engineering
+  author: Joe Reis, Matt Housley
+  kind: book
+  free: false
+  level: essential
+  tracks:
+  - design
+  - etl
+  topics:
+  - data lifecycle
+  - orchestration
+  - storage
+  url: https://www.amazon.com/Fundamentals-Data-Engineering-Robust-Systems/dp/1098108302
+  why: Visão completa do ciclo de vida de dados; ótimo para organizar respostas de design.
+- id: spark-definitive
+  title: 'Spark: The Definitive Guide'
+  author: Bill Chambers, Matei Zaharia
+  kind: book
+  free: false
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - dataframe
+  - spark sql
+  - execution
+  url: https://github.com/databricks/Spark-The-Definitive-Guide
+  why: Repositório oficial do livro, com o código e os dados de todos os capítulos; o livro cobre API estruturada e execução.
+- id: learning-spark
+  title: Learning Spark (2ª ed.)
+  author: Damji, Wenig, Das, Lee
+  kind: book
+  free: false
+  level: essential
+  tracks:
+  - spark
+  topics:
+  - dataframe
+  - delta lake
+  - streaming
+  - tuning
+  url: https://github.com/databricks/LearningSparkV2
+  why: Repositório oficial da 2ª edição, com notebooks de Spark 3, Delta e Structured Streaming.
+- id: high-perf-spark
+  title: High Performance Spark
+  author: Holden Karau, Rachel Warren
+  kind: book
+  free: false
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - performance
+  - joins
+  - skew
+  - partitions
+  url: https://github.com/high-performance-spark/high-performance-spark-examples
+  why: 'Exemplos oficiais do livro: joins, skew e partições em profundidade, bom para vagas sêniores.'
+- id: kafka-definitive
+  title: 'Kafka: The Definitive Guide (2ª ed.)'
+  author: Shapira, Palino, Sivaram, Petty
+  kind: book
+  free: true
+  level: extra
+  tracks:
+  - streaming
+  topics:
+  - kafka
+  - replication
+  - consumer groups
+  url: https://www.confluent.io/resources/kafka-the-definitive-guide-v2/
+  why: 'E-book gratuito (com cadastro) na Confluent: Kafka por dentro, das partições às transações.'
+- id: sdi-bytebytego
+  title: System Design Interview (vol. 1 e 2) / ByteByteGo
+  author: Alex Xu
+  kind: book
+  free: false
+  level: extra
+  tracks:
+  - design
+  topics:
+  - system design
+  - estimation
+  - scalability
+  url: https://bytebytego.com/
+  why: Roteiro de system design e estimativas; o vol. 2 tem ad click aggregation, pergunta clássica de DE.
+- id: datalemur
+  title: DataLemur
+  kind: practice
+  free: true
+  level: essential
+  tracks:
+  - sql
+  topics:
+  - window functions
+  - metrics
+  - interview
+  url: https://datalemur.com/
+  why: Perguntas de SQL de entrevistas reais de big techs, com dificuldade marcada.
+  author: Nick Singh
+- id: stratascratch
+  title: StrataScratch
+  kind: practice
+  free: false
+  level: essential
+  tracks:
+  - sql
+  - python
+  topics:
+  - interview
+  - metrics
+  - pandas
+  url: https://www.stratascratch.com/
+  why: Banco grande de perguntas de SQL e Python por empresa.
+  author: StrataScratch
+- id: hackerrank-sql
+  title: 'HackerRank: SQL'
+  kind: practice
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - join
+  - aggregation
+  url: https://www.hackerrank.com/domains/sql
+  why: Muitos exercícios curtos, bons para aquecimento.
+  author: HackerRank
+- id: sqlbolt
+  title: SQLBolt
+  kind: practice
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - select
+  - join
+  - aggregation
+  url: https://sqlbolt.com/
+  why: Revisão interativa rápida do básico de SQL.
+  author: SQLBolt
+- id: pgexercises
+  title: PostgreSQL Exercises
+  kind: practice
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - join
+  - window functions
+  - recursive cte
+  url: https://pgexercises.com/
+  why: Exercícios em um schema único que vão até recursão e janelas.
+  author: Alisdair Owens
+- id: selectstar
+  title: Select Star SQL
+  kind: course
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - aggregation
+  - self-join
+  - window functions
+  url: https://selectstarsql.com/
+  why: Livro interativo que ensina SQL analisando um dataset real.
+  author: Zi Chong Kao
+- id: neetcode
+  title: NeetCode
+  kind: practice
+  free: true
+  level: extra
+  tracks:
+  - python
+  topics:
+  - algorithms
+  - heapq
+  - sorting
+  - hash map
+  url: https://neetcode.io/
+  why: Padrões de algoritmos organizados; bom complemento para o screen de Python.
+  author: NeetCode
+- id: advent-of-code
+  title: Advent of Code
+  kind: practice
+  free: true
+  level: extra
+  tracks:
+  - python
+  topics:
+  - parsing
+  - algorithms
+  url: https://adventofcode.com/
+  why: Treino divertido de parsing e manipulação de dados em Python.
+  author: Eric Wastl
+- id: de-zoomcamp
+  title: Data Engineering Zoomcamp (DataTalksClub)
+  kind: course
+  free: true
+  level: essential
+  tracks:
+  - etl
+  - spark
+  - streaming
+  topics:
+  - orchestration
+  - spark
+  - kafka
+  - warehouse
+  url: https://github.com/DataTalksClub/data-engineering-zoomcamp
+  why: 'Curso gratuito completo: orquestração, warehouse, Spark e Kafka com projeto final.'
+  author: DataTalksClub
+- id: dbt-learn
+  title: dbt Learn
+  kind: course
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - modeling
+  topics:
+  - dbt
+  - elt
+  - tests
+  url: https://learn.getdbt.com/
+  why: Cursos oficiais e gratuitos de dbt.
+  author: dbt Labs
+- id: databricks-academy
+  title: Databricks Academy
+  kind: course
+  free: true
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - spark
+  - delta lake
+  - lakehouse
+  url: https://www.databricks.com/learn/training/home
+  why: Trilhas oficiais de Spark e Delta, várias gratuitas.
+  author: Databricks
+- id: confluent-courses
+  title: 'Confluent Developer: cursos'
+  kind: course
+  free: true
+  level: extra
+  tracks:
+  - streaming
+  topics:
+  - kafka
+  - streaming
+  - event time
+  url: https://developer.confluent.io/courses/
+  why: Cursos curtos e gratuitos de Kafka e processamento de streams.
+  author: Confluent
+- id: kimball-techniques
+  title: 'Kimball Group: técnicas de modelagem dimensional'
+  kind: guide
+  free: true
+  level: essential
+  tracks:
+  - modeling
+  topics:
+  - star schema
+  - grain
+  - scd
+  - bridge tables
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/
+  why: Cada técnica dimensional em uma página curta, direto dos autores.
+  author: Kimball Group
+- id: tih-behavioral
+  title: 'Tech Interview Handbook: entrevista comportamental'
+  kind: guide
+  free: true
+  level: essential
+  tracks:
+  - behavioral
+  topics:
+  - star
+  - behavioral
+  - storytelling
+  url: https://www.techinterviewhandbook.org/behavioral-interview/
+  why: Guia prático de STAR com perguntas comuns e como se preparar.
+  author: Yangshun Tay (Tech Interview Handbook)
+- id: amazon-lps
+  title: 'Amazon: Leadership Principles'
+  kind: guide
+  free: true
+  level: essential
+  tracks:
+  - behavioral
+  topics:
+  - leadership principles
+  - amazon
+  url: https://www.amazon.jobs/content/en/our-workplace/leadership-principles
+  why: O texto oficial dos LPs, que aparecem em quase toda rodada da Amazon.
+  author: Amazon
+- id: exponent-de
+  title: 'Exponent: guia de entrevista de data engineering'
+  kind: guide
+  free: true
+  level: essential
+  tracks:
+  - design
+  - sql
+  topics:
+  - interview
+  - system design
+  - data modeling
+  url: https://www.tryexponent.com/blog/data-engineering-interview
+  why: Formato das rodadas e um plano de estudo de 4 semanas (o mesmo que o app segue).
+  author: Exponent
+- id: sd-primer
+  title: The System Design Primer
+  kind: guide
+  free: true
+  level: essential
+  tracks:
+  - design
+  topics:
+  - scalability
+  - caching
+  - databases
+  - estimation
+  url: https://github.com/donnemartin/system-design-primer
+  why: Fundamentos de system design e estimativas, gratuito e muito completo.
+  author: Donne Martin
+- id: datadriven-faang
+  title: 'DataDriven: perguntas de DE por empresa'
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - sql
+  - design
+  topics:
+  - interview
+  - faang
+  url: https://datadriven.io/faang-data-engineer-interview-questions
+  why: O que cada big tech enfatiza na entrevista de DE.
+- id: start-de
+  title: Start Data Engineering
+  kind: article
+  free: true
+  level: essential
+  tracks:
+  - etl
+  - modeling
+  - design
+  topics:
+  - data pipelines
+  - data modeling
+  - interview
+  url: https://www.startdataengineering.com/
+  why: Artigos práticos de pipelines, modelagem e preparação para entrevista.
+  author: Joseph Machado
+- id: latency-numbers
+  title: Latency numbers every programmer should know
+  kind: article
+  free: true
+  level: essential
+  tracks:
+  - design
+  topics:
+  - estimation
+  - latency
+  url: https://gist.github.com/jboner/2841832
+  why: A tabela de latências que sustenta qualquer estimativa de back-of-the-envelope.
+  author: Jeff Dean, Peter Norvig (compilado por Jonas Bonér)
+- id: meta-eng-blog
+  title: Engineering at Meta
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - data platform
+  - scalability
+  url: https://engineering.fb.com/
+  why: Posts sobre infraestrutura de dados da Meta.
+  author: Meta Engineering
+- id: seattle-data-guy
+  title: Seattle Data Guy (YouTube)
+  kind: video
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - design
+  topics:
+  - career
+  - data pipelines
+  - interview
+  url: https://www.youtube.com/@SeattleDataGuy
+  why: Carreira e entrevistas de DE por quem trabalhou em big tech.
+  author: Benjamin Rogojan
+- id: bytebytego-yt
+  title: ByteByteGo (YouTube)
+  kind: video
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - system design
+  - scalability
+  url: https://www.youtube.com/@ByteByteGo
+  why: Conceitos de system design em vídeos curtos e bem desenhados.
+  author: Alex Xu
+- id: data-with-zach
+  title: Data with Zach (YouTube)
+  kind: video
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  - spark
+  topics:
+  - data modeling
+  - spark
+  - interview
+  url: https://www.youtube.com/@EcZachly_
+  why: Modelagem e Spark na visão de quem foi DE na Meta e na Netflix.
+  author: Zach Wilson
+- id: duckdb-tool
+  title: DuckDB
+  kind: tool
+  free: true
+  level: extra
+  tracks:
+  - sql
+  - python
+  topics:
+  - sql
+  - analytics
+  url: https://duckdb.org/
+  why: O motor dos exercícios de SQL do app; use no seu computador para treinar com qualquer CSV/Parquet.
+  author: DuckDB Labs
+- id: excalidraw
+  title: Excalidraw
+  kind: tool
+  free: true
+  level: essential
+  tracks:
+  - design
+  topics:
+  - system design
+  - diagrams
+  url: https://excalidraw.com/
+  why: Quadro branco usado em muitas entrevistas remotas; pratique desenhar nele.
+  author: Excalidraw
+- id: dbdiagram
+  title: dbdiagram.io
+  kind: tool
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - data modeling
+  - star schema
+  - diagrams
+  url: https://dbdiagram.io/
+  why: Desenhe star schemas rapidamente para treinar a rodada de modelagem.
+  author: Holistics
+- id: db-inside-out
+  title: Turning the database inside-out
+  author: Martin Kleppmann
+  kind: article
+  free: true
+  level: essential
+  tracks:
+  - streaming
+  - design
+  topics:
+  - cdc
+  - kafka
+  - streaming
+  - event sourcing
+  url: https://martin.kleppmann.com/2015/03/04/turning-the-database-inside-out.html
+  why: Por que o log de eventos no centro da arquitetura muda o jeito de pensar CDC e streaming.
+- id: big-book-de
+  title: Big Book of Data Engineering
+  author: Databricks
+  kind: book
+  free: true
+  level: extra
+  tracks:
+  - spark
+  - etl
+  - design
+  topics:
+  - lakehouse
+  - delta lake
+  - streaming
+  - orchestration
+  url: https://www.databricks.com/resources/ebook/big-book-of-data-engineering
+  why: E-book gratuito com padrões reais de pipelines em lakehouse.
+- id: paper-mapreduce
+  title: 'MapReduce: Simplified Data Processing on Large Clusters'
+  author: Jeffrey Dean, Sanjay Ghemawat (OSDI 2004)
+  kind: paper
+  free: true
+  level: essential
+  tracks:
+  - spark
+  - design
+  topics:
+  - mapreduce
+  - batch
+  - shuffle
+  url: https://research.google/pubs/mapreduce-simplified-data-processing-on-large-clusters/
+  why: O artigo que definiu map, shuffle e reduce; a base conceitual do Spark e de toda pergunta sobre shuffle.
+- id: paper-rdd
+  title: Resilient Distributed Datasets (RDDs)
+  author: Matei Zaharia et al. (NSDI 2012)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - spark
+  - lazy evaluation
+  - fault tolerance
+  url: https://www.usenix.org/conference/nsdi12/technical-sessions/presentation/zaharia
+  why: 'O artigo que criou o Spark: lineage, lazy evaluation e tolerância a falhas.'
+- id: paper-sparksql
+  title: 'Spark SQL: Relational Data Processing in Spark'
+  author: Michael Armbrust et al. (SIGMOD 2015)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - spark
+  - sql
+  topics:
+  - catalyst
+  - dataframe
+  - spark sql
+  url: https://people.csail.mit.edu/matei/papers/2015/sigmod_spark_sql.pdf
+  why: Como a DataFrame API e o otimizador Catalyst funcionam por dentro.
+- id: paper-delta
+  title: 'Delta Lake: High-Performance ACID Table Storage over Cloud Object Stores'
+  author: Michael Armbrust et al. (VLDB 2020)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - spark
+  - etl
+  - design
+  topics:
+  - delta lake
+  - transaction log
+  - acid
+  url: https://www.vldb.org/pvldb/vol13/p3411-armbrust.pdf
+  why: O transaction log do Delta explicado pelos criadores.
+- id: paper-lakehouse
+  title: 'Lakehouse: A New Generation of Open Platforms'
+  author: Michael Armbrust, Ali Ghodsi, Reynold Xin, Matei Zaharia (CIDR 2021)
+  kind: paper
+  free: true
+  level: essential
+  tracks:
+  - design
+  - etl
+  topics:
+  - lakehouse
+  - warehouse
+  - data lake
+  url: https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf
+  why: O argumento original do lakehouse contra a arquitetura lake + warehouse.
+- id: paper-dataflow
+  title: The Dataflow Model
+  author: Tyler Akidau et al. (VLDB 2015)
+  kind: paper
+  free: true
+  level: essential
+  tracks:
+  - streaming
+  - design
+  topics:
+  - event time
+  - watermark
+  - windows
+  - late data
+  url: https://www.vldb.org/pvldb/vol8/p1792-Akidau.pdf
+  why: O artigo do Google que formalizou event time, janelas, watermarks e triggers.
+- id: paper-kafka
+  title: 'Kafka: a Distributed Messaging System for Log Processing'
+  author: Jay Kreps, Neha Narkhede, Jun Rao (NetDB 2011)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - streaming
+  topics:
+  - kafka
+  - partitions
+  - log
+  url: https://www.microsoft.com/en-us/research/wp-content/uploads/2017/09/Kafka.pdf
+  why: 'O artigo original do Kafka no LinkedIn: por que um log particionado.'
+- id: paper-structured-streaming
+  title: 'Structured Streaming: A Declarative API for Real-Time Applications in Apache Spark'
+  author: Michael Armbrust et al. (SIGMOD 2018)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - streaming
+  - spark
+  topics:
+  - streaming
+  - exactly-once
+  - checkpointing
+  url: https://people.eecs.berkeley.edu/~matei/papers/2018/sigmod_structured_streaming.pdf
+  why: Como o Spark trata streaming como uma tabela sem fim e garante exactly-once.
+- id: paper-db-architecture
+  title: Architecture of a Database System
+  author: Joseph Hellerstein, Michael Stonebraker, James Hamilton (2007)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - sql
+  - design
+  topics:
+  - query processing
+  - optimizer
+  - performance
+  url: https://dsf.berkeley.edu/papers/fntdb07-architecture.pdf
+  why: Como um banco processa e otimiza uma query, escrito por três referências da área.
+- id: paper-dremel
+  title: 'Dremel: Interactive Analysis of Web-Scale Datasets'
+  author: Sergey Melnik et al. (VLDB 2010)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - design
+  - spark
+  topics:
+  - columnar
+  - parquet
+  - nested data
+  url: https://static.googleusercontent.com/media/research.google.com/en//pubs/archive/36632.pdf
+  why: O formato colunar aninhado que inspirou o Parquet e o BigQuery.
+- id: databricks-aqe-blog
+  title: 'Adaptive Query Execution: Speeding Up Spark SQL at Runtime'
+  author: Databricks Engineering (2020)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - aqe
+  - skew
+  - broadcast
+  url: https://www.databricks.com/blog/2020/05/29/adaptive-query-execution-speeding-up-spark-sql-at-runtime.html
+  why: O anúncio técnico do AQE, com os três mecanismos explicados com diagramas.
+- id: kleppmann-cp-ap
+  title: Please stop calling databases CP or AP
+  author: Martin Kleppmann (2015)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - cap
+  - consistency
+  url: https://martin.kleppmann.com/2015/05/11/please-stop-calling-databases-cp-or-ap.html
+  why: Por que o teorema CAP é mal usado em entrevistas e o que dizer no lugar.
+- id: confluent-eos
+  title: 'Exactly-once Semantics is Possible: Here is How Apache Kafka Does it'
+  author: Neha Narkhede (Confluent, 2017)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - streaming
+  topics:
+  - exactly-once
+  - idempotency
+  - kafka
+  url: https://www.confluent.io/blog/exactly-once-semantics-are-possible-heres-how-apache-kafka-does-it/
+  why: Produtor idempotente e transações explicados por uma das criadoras do Kafka.
+- id: confluent-transactions
+  title: Transactions in Apache Kafka
+  author: Apurva Mehta, Jason Gustafson (Confluent)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - streaming
+  topics:
+  - exactly-once
+  - transactions
+  - kafka
+  url: https://www.confluent.io/blog/transactions-apache-kafka/
+  why: Como funciona a transação consumir-processar-produzir no Kafka.
+- id: debezium-log-cdc
+  title: Five Advantages of Log-Based Change Data Capture
+  author: Gunnar Morling (Debezium, 2018)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - streaming
+  topics:
+  - cdc
+  - deletes
+  - log
+  url: https://debezium.io/blog/2018/07/19/advantages-of-log-based-change-data-capture/
+  why: Por que CDC por log supera consultas por timestamp, do líder do projeto Debezium.
+- id: fowler-data-mesh
+  title: Data Mesh Principles and Logical Architecture
+  author: Zhamak Dehghani (martinfowler.com, 2020)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - design
+  - modeling
+  topics:
+  - data mesh
+  - ownership
+  - data products
+  url: https://martinfowler.com/articles/data-mesh-principles.html
+  why: Os quatro princípios do data mesh, direto da autora do conceito.
+- id: huyen-realtime-ml
+  title: 'Real-time machine learning: challenges and solutions'
+  author: Chip Huyen (2022)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - feature store
+  - streaming
+  - machine learning
+  url: https://huyenchip.com/2022/01/02/real-time-machine-learning-challenges-and-solutions.html
+  why: Features online x offline e os desafios de ML em tempo real.
+- id: aws-retries-jitter
+  title: Timeouts, retries, and backoff with jitter
+  author: Marc Brooker (Amazon Builders' Library)
+  kind: article
+  free: true
+  level: essential
+  tracks:
+  - etl
+  - design
+  topics:
+  - retries
+  - backoff
+  - jitter
+  url: https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/
+  why: Como a Amazon desenha timeouts e retries sem derrubar os próprios serviços.
+- id: aws-idempotent-apis
+  title: Making retries safe with idempotent APIs
+  author: Malcolm Featonby (Amazon Builders' Library)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - design
+  - streaming
+  topics:
+  - idempotency
+  - retries
+  url: https://aws.amazon.com/builders-library/making-retries-safe-with-idempotent-apis/
+  why: Idempotência na prática, com os padrões usados dentro da Amazon.
+- id: aws-backoff-blog
+  title: Exponential Backoff And Jitter
+  author: Marc Brooker (AWS Architecture Blog, 2015)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - etl
+  topics:
+  - retries
+  - backoff
+  - jitter
+  url: https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/
+  why: A simulação clássica que mostra por que jitter reduz a disputa entre clientes.
+- id: sre-slo
+  title: 'Site Reliability Engineering: Service Level Objectives'
+  author: Chris Jones, John Wilkes, Niall Murphy, Cody Smith (Google)
+  kind: book
+  free: true
+  level: essential
+  tracks:
+  - design
+  - etl
+  topics:
+  - slo
+  - sla
+  - sli
+  url: https://sre.google/sre-book/service-level-objectives/
+  why: SLI, SLO e SLA definidos por quem criou a disciplina de SRE.
+- id: sre-monitoring
+  title: 'Site Reliability Engineering: Monitoring Distributed Systems'
+  author: Rob Ewaschuk (Google)
+  kind: book
+  free: true
+  level: extra
+  tracks:
+  - design
+  - etl
+  topics:
+  - observability
+  - alerts
+  - monitoring
+  url: https://sre.google/sre-book/monitoring-distributed-systems/
+  why: Alertar por sintoma e os quatro sinais de ouro; vale igual para pipelines.
+- id: sre-overload
+  title: 'Site Reliability Engineering: Handling Overload'
+  author: Alejandro Forero Cuervo (Google)
+  kind: book
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - backpressure
+  - reliability
+  - load
+  url: https://sre.google/sre-book/handling-overload/
+  why: Como sistemas reais se protegem de sobrecarga; base para falar de backpressure.
+- id: winand-functions
+  title: 'Use The Index, Luke: funções no WHERE'
+  author: Markus Winand
+  kind: guide
+  free: true
+  level: essential
+  tracks:
+  - sql
+  topics:
+  - sargable
+  - indexes
+  - performance
+  url: https://use-the-index-luke.com/sql/where-clause/functions
+  why: Por que envolver a coluna numa função desliga o índice, e como contornar.
+- id: winand-explain
+  title: 'Use The Index, Luke: lendo planos de execução'
+  author: Markus Winand
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - explain
+  - performance
+  url: https://use-the-index-luke.com/sql/explain-plan
+  why: Como ler o plano de execução em cada banco.
+- id: winand-filter
+  title: 'Modern SQL: a cláusula FILTER'
+  author: Markus Winand
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - conditional aggregation
+  - filter
+  url: https://modern-sql.com/feature/filter
+  why: Agregação condicional com FILTER e o equivalente portátil com CASE.
+- id: winand-qualify
+  title: 'Modern SQL: QUALIFY'
+  author: Markus Winand
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - sql
+  topics:
+  - qualify
+  - window functions
+  url: https://modern-sql.com/caniuse/qualify
+  why: Quais bancos suportam QUALIFY e como escrever sem ele.
+- id: kimball-10-rules
+  title: The 10 Essential Rules of Dimensional Modeling
+  author: Margy Ross (Kimball Group, 2009)
+  kind: article
+  free: true
+  level: essential
+  tracks:
+  - modeling
+  topics:
+  - star schema
+  - grain
+  - dimensions
+  url: https://www.kimballgroup.com/2009/05/the-10-essential-rules-of-dimensional-modeling/
+  why: As regras de modelagem dimensional em uma página, da coautora do Toolkit.
+- id: kimball-grain
+  title: 'Kimball: Grain'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  - sql
+  topics:
+  - grain
+  - fact tables
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/grain/
+  why: A definição de grão e por que ele vem antes de tudo.
+- id: kimball-scd2
+  title: 'Kimball: SCD Type 2 (Add New Row)'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  - etl
+  topics:
+  - scd type 2
+  - dimensions
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/type-2/
+  why: O SCD tipo 2 na fonte, com vigência e chave substituta.
+- id: kimball-surrogate
+  title: 'Kimball: Surrogate Keys'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  - etl
+  topics:
+  - surrogate keys
+  - dimensions
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/surrogate-key/
+  why: Por que a fato usa chaves substitutas e não as chaves da origem.
+- id: kimball-accumulating
+  title: 'Kimball: Accumulating Snapshot Fact Tables'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - accumulating snapshot
+  - fact tables
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/accumulating-snapshot-fact-table/
+  why: Fatos que acompanham um processo com etapas, atualizados a cada marco.
+- id: kimball-periodic
+  title: 'Kimball: Periodic Snapshot Fact Tables'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - periodic snapshot
+  - fact tables
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/periodic-snapshot-fact-table/
+  why: Estado de uma entidade em intervalos regulares.
+- id: kimball-additivity
+  title: 'Kimball: Additive, Semi-Additive, and Non-Additive Facts'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - additivity
+  - fact tables
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/additive-semi-additive-non-additive-fact/
+  why: Por que saldo não se soma no tempo e taxa não se soma nunca.
+- id: kimball-conformed
+  title: 'Kimball: Conformed Dimensions'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - conformed dimensions
+  - dimensions
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/conformed-dimension/
+  why: Dimensões compartilhadas entre fatos, a base de um warehouse integrado.
+- id: kimball-role-playing
+  title: 'Kimball: Role-Playing Dimensions'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - role-playing
+  - dimensions
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/role-playing-dimension/
+  why: Uma dimensão, vários papéis (várias datas na mesma fato).
+- id: kimball-junk
+  title: 'Kimball: Junk Dimensions'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - junk dimension
+  - dimensions
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/junk-dimension/
+  why: Como agrupar flags de baixa cardinalidade.
+- id: kimball-degenerate
+  title: 'Kimball: Degenerate Dimensions'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - degenerate dimension
+  - dimensions
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/degenerate-dimension/
+  why: Identificadores que ficam na fato sem dimensão própria.
+- id: kimball-bridge
+  title: 'Kimball: Multivalued Dimensions and Bridge Tables'
+  author: Kimball Group
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - modeling
+  topics:
+  - bridge tables
+  - many-to-many
+  url: https://www.kimballgroup.com/data-warehouse-business-intelligence-resources/kimball-techniques/dimensional-modeling-techniques/multivalued-dimension-bridge-table/
+  why: Relações N:N entre fato e dimensão, com fator de alocação.
+- id: fluent-python
+  title: Fluent Python (2ª ed.)
+  author: Luciano Ramalho
+  kind: book
+  free: false
+  level: essential
+  tracks:
+  - python
+  topics:
+  - dict
+  - generators
+  - data model
+  url: https://www.amazon.com/Fluent-Python-Concise-Effective-Programming/dp/1492056359
+  why: O livro de Python idiomático mais respeitado, escrito por um brasileiro.
+- id: py-sorting-howto
+  title: 'Python: Sorting HOWTO'
+  author: Andrew Dalke, Raymond Hettinger
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - python
+  topics:
+  - sorting
+  - key functions
+  url: https://docs.python.org/3/howto/sorting.html
+  why: Ordenação estável, chaves compostas e desempates, direto da documentação oficial.
+- id: py-functional-howto
+  title: 'Python: Functional Programming HOWTO'
+  author: A. M. Kuchling
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - python
+  topics:
+  - generators
+  - iterators
+  - itertools
+  url: https://docs.python.org/3/howto/functional.html
+  why: Iteradores, generators e itertools explicados em profundidade.
+- id: hettinger-idiomatic
+  title: Transforming Code into Beautiful, Idiomatic Python (PyCon 2013)
+  author: Raymond Hettinger
+  kind: video
+  free: true
+  level: extra
+  tracks:
+  - python
+  topics:
+  - idiomatic python
+  - dict
+  - iterators
+  url: https://www.youtube.com/watch?v=OSGv2VnC0go
+  why: A palestra clássica de um core developer do Python sobre escrever código idiomático.
+- id: streaming-systems-book
+  title: Streaming Systems
+  author: Tyler Akidau, Slava Chernyak, Reuven Lax
+  kind: book
+  free: false
+  level: essential
+  tracks:
+  - streaming
+  topics:
+  - event time
+  - watermark
+  - windows
+  - exactly-once
+  url: https://www.amazon.com/Streaming-Systems-Where-Large-Scale-Processing/dp/1491983876
+  why: O livro dos criadores do Dataflow/Beam sobre watermarks, janelas e exactly-once.
+- id: ace-ds-interview
+  title: Ace the Data Science Interview
+  author: Nick Singh, Kevin Huo
+  kind: book
+  free: false
+  level: extra
+  tracks:
+  - sql
+  - behavioral
+  topics:
+  - metrics
+  - product sense
+  - interview
+  url: https://www.acethedatascienceinterview.com/
+  why: 'Dos autores do DataLemur: SQL, métricas de produto e entrevistas de dados.'
+- id: amazon-interviewing
+  title: Interviewing at Amazon
+  author: Amazon
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - behavioral
+  topics:
+  - star
+  - leadership principles
+  - amazon
+  url: https://www.amazon.jobs/content/en/how-we-hire/interviewing-at-amazon
+  why: Como a própria Amazon descreve o loop e o método STAR.
+- id: tih-behavioral-questions
+  title: The 30 most common behavioral interview questions
+  author: Yangshun Tay (Tech Interview Handbook)
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - behavioral
+  topics:
+  - behavioral
+  - story bank
+  url: https://www.techinterviewhandbook.org/behavioral-interview-questions/
+  why: Lista das perguntas mais comuns para montar o banco de histórias.
+- id: bytebytego-sd101
+  title: System Design 101
+  author: Alex Xu (ByteByteGo)
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - system design
+  - architecture
+  url: https://github.com/ByteByteGoHq/system-design-101
+  why: Conceitos de system design em diagramas curtos, gratuito.
+- id: spark-hints
+  title: 'Spark: hints de join e particionamento'
+  author: Apache Spark
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - spark
+  topics:
+  - broadcast
+  - hints
+  - join
+  url: https://spark.apache.org/docs/latest/sql-ref-syntax-qry-select-hints.html
+  why: BROADCAST, MERGE, SHUFFLE_HASH, REPARTITION e REBALANCE.
+- id: parquet-format
+  title: 'Apache Parquet: formato do arquivo'
+  author: Apache Parquet
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - spark
+  - design
+  topics:
+  - parquet
+  - row groups
+  - columnar
+  url: https://parquet.apache.org/docs/file-format/
+  why: 'Row groups, páginas e metadados: por que o Parquet pula dados.'
+- id: iceberg-spec
+  title: 'Apache Iceberg: especificação da tabela'
+  author: Apache Iceberg
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - spark
+  topics:
+  - table formats
+  - snapshots
+  - lakehouse
+  url: https://iceberg.apache.org/spec/
+  why: Snapshots, manifests e metadados de um table format em detalhe.
+- id: airflow-best-practices
+  title: 'Airflow: boas práticas'
+  author: Apache Airflow
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - etl
+  topics:
+  - airflow
+  - idempotency
+  - orchestration
+  url: https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html
+  why: Idempotência, código no topo do DAG e testes, da documentação oficial.
+- id: dbt-structure
+  title: How we structure our dbt projects
+  author: dbt Labs
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - modeling
+  topics:
+  - dbt
+  - medallion
+  - staging
+  url: https://docs.getdbt.com/best-practices/how-we-structure/1-guide-overview
+  why: 'Staging, intermediate e marts: a organização de camadas recomendada pelo dbt.'
+- id: datacontract-spec
+  title: Data Contract Specification
+  author: datacontract.com
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - etl
+  topics:
+  - data contracts
+  - data quality
+  - schema
+  url: https://datacontract.com/
+  why: Um formato aberto de contrato de dados, com exemplos.
+- id: databricks-medallion
+  title: Medallion architecture
+  author: Databricks
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - design
+  topics:
+  - medallion
+  - lakehouse
+  url: https://www.databricks.com/glossary/medallion-architecture
+  why: Bronze, silver e gold explicados pela Databricks.

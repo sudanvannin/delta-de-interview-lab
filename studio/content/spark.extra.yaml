@@ -1,0 +1,469 @@
+track: spark
+exercises:
+  - id: spark.approx-distinct-platform
+    title: Approximate distinct users by platform
+    level: easy
+    companies: [Meta, Databricks]
+    tags: [approx_count_distinct, HyperLogLog, aggregation]
+    minutes: 10
+    tables: [events]
+    check:
+      mode: assert
+      assert: |
+        expected = (
+            events.filter((F.col("event_ts") >= "2026-06-01") & (F.col("event_ts") < "2026-07-01"))
+            .groupBy("platform")
+            .agg(F.countDistinct("user_id").alias("exact_users"))
+        )
+        expected_rows = {r["platform"]: r["exact_users"] for r in expected.collect()}
+        assert result.columns == ["platform", "exact_users", "approx_users"]
+        rows = result.collect()
+        assert {r["platform"] for r in rows} == set(expected_rows)
+        for row in rows:
+            exact = expected_rows[row["platform"]]
+            assert row["exact_users"] == exact
+            assert abs(row["approx_users"] - exact) <= max(2, exact * 0.10)
+    prompt: |
+      Using the DataFrame API, analyze events in June 2026 by platform.
+      Return both the exact number of distinct users and an approximate number using
+      Spark's approx_count_distinct aggregation. The approximate value is accepted
+      when it is within 10% of the exact value; do not collect all user IDs to Python.
+
+      Output (result): platform, exact_users, approx_users. Return one row per platform
+      and order by platform.
+    starter: |
+      result = (
+          events.filter((F.col("event_ts") >= "2026-06-01") & (F.col("event_ts") < "2026-07-01"))
+          .groupBy("platform")
+          .count()
+      )
+    solution: |
+      june = events.filter(
+          (F.col("event_ts") >= "2026-06-01") & (F.col("event_ts") < "2026-07-01")
+      )
+      result = (
+          june.groupBy("platform")
+          .agg(
+              F.countDistinct("user_id").alias("exact_users"),
+              F.approx_count_distinct("user_id", rsd=0.05).alias("approx_users"),
+          )
+          .orderBy("platform")
+      )
+    hints:
+      - "Use F.countDistinct para a referencia exata e F.approx_count_distinct para a estimativa."
+      - "A aproximacao mantem um sketch pequeno; nao use collect ou um set Python com todos os usuarios."
+    explain: |
+      approx_count_distinct usa um sketch do tipo HyperLogLog para trocar um pouco de precisao por muito menos
+      memoria. Isso e util em cardinalidades enormes e em agregacoes por janela ou particao. O valor aproximado
+      pode variar dentro do erro esperado, enquanto countDistinct precisa manter mais estado e pode ser caro.
+
+  - id: spark.reactions-post-type
+    title: Reaction coverage by post type
+    level: easy
+    companies: [Meta, Airbnb]
+    tags: [explode, pivot, collect_set, many-to-many]
+    minutes: 12
+    tables: [posts, reactions]
+    prompt: |
+      For posts created in June 2026, count the number of distinct posts that received at least
+      one reaction of each reaction type, grouped by post_type. A post counts at most once for a given
+      reaction type, even if many users gave that reaction to the post.
+
+      Use the reaction types in this exact order: like, love, haha, wow, sad, angry.
+      Missing combinations must be zero.
+
+      Output (result): post_type, like, love, haha, wow, sad, angry. Return one row per post type,
+      ordered by post_type.
+    starter: |
+      result = reactions.groupBy("reaction").count()
+    solution: |
+      june_posts = posts.filter(
+          (F.col("created_at") >= "2026-06-01") & (F.col("created_at") < "2026-07-01")
+      ).select("post_id", "post_type")
+      distinct_reactions = (
+          june_posts.join(reactions.select("post_id", "reaction"), "post_id")
+          .dropDuplicates(["post_id", "reaction"])
+      )
+      per_post = distinct_reactions.groupBy("post_id", "post_type").agg(
+          F.collect_set("reaction").alias("reaction_types")
+      )
+      exploded = per_post.select("post_type", F.explode("reaction_types").alias("reaction"))
+      result = (
+          exploded.groupBy("post_type")
+          .pivot("reaction", ["like", "love", "haha", "wow", "sad", "angry"])
+          .count()
+          .na.fill(0)
+          .select("post_type", "like", "love", "haha", "wow", "sad", "angry")
+          .orderBy("post_type")
+      )
+    hints:
+      - "Remova duplicatas por post_id e reaction antes de contar para que cada post conte uma vez."
+      - "collect_set cria um array por post; explode transforma cada tipo em uma linha antes do pivot."
+      - "Passe a lista de reacoes ao pivot para fixar colunas e ordem, depois use na.fill(0)."
+    explain: |
+      O join e muitos-para-muitos, entao contar diretamente pode medir usuarios ou eventos em vez de posts.
+      Primeiro deduplicamos a relacao post x tipo de reacao, depois agregamos os tipos em um array, explodimos
+      esse array e fazemos o pivot. A lista explicita no pivot evita um job extra e deixa o schema estavel.
+
+  - id: spark.event-time-tumbling-10m
+    title: Event-time tumbling windows
+    level: medium
+    companies: [Meta, Uber, Netflix]
+    tags: [window, event time, tumbling window, batch]
+    minutes: 15
+    tables: [events]
+    prompt: |
+      Reproduce a structured-streaming aggregation in batch. For every event in June 2026, create
+      non-overlapping 10-minute event-time windows and count events per platform.
+      Use F.window on event_ts; do not group by the ingestion order or by a formatted string.
+
+      Output (result): window_start and window_end (timestamps), platform, events.
+      Include only windows that contain events and order by window_start, then platform.
+    starter: |
+      result = (
+          events.filter((F.col("event_ts") >= "2026-06-01") & (F.col("event_ts") < "2026-07-01"))
+          .groupBy("platform")
+          .count()
+      )
+    solution: |
+      june = events.filter(
+          (F.col("event_ts") >= "2026-06-01") & (F.col("event_ts") < "2026-07-01")
+      )
+      windowed = june.groupBy(F.window("event_ts", "10 minutes"), "platform").agg(
+          F.count("*").alias("events")
+      )
+      result = (
+          windowed.select(
+              F.col("window.start").alias("window_start"),
+              F.col("window.end").alias("window_end"),
+              "platform",
+              "events",
+          )
+          .orderBy("window_start", "platform")
+      )
+    hints:
+      - "Filtre o intervalo semiaberto de junho antes do groupBy para nao incluir julho."
+      - "F.window('event_ts', '10 minutes') devolve uma struct com start e end; selecione esses campos."
+    explain: |
+      Janela tumbling particiona o tempo em intervalos fixos sem sobreposicao. Em Structured Streaming, a mesma
+      expressao pode ser combinada com watermark para limitar o estado e tratar eventos atrasados. Em batch nao
+      ha watermark: todos os eventos disponiveis participam da agregacao, usando o timestamp do evento.
+
+  - id: spark.cache-reused-aggregates
+    title: Cache a reused filtered DataFrame
+    level: medium
+    companies: [Databricks, Netflix]
+    tags: [cache, persist, storageLevel, reuse]
+    minutes: 15
+    tables: [trips]
+    check:
+      mode: assert
+      assert: |
+        expected_base = trips.filter(
+            (F.col("status") == "completed")
+            & (F.col("requested_at") >= "2026-06-01")
+            & (F.col("requested_at") < "2026-07-01")
+        ).select("trip_id", "driver_id", "city", "fare")
+        expected_city = expected_base.groupBy("city").agg(
+            F.count("*").alias("trips"), F.round(F.avg("fare"), 2).alias("avg_fare")
+        )
+        expected_driver = expected_base.groupBy("driver_id").agg(
+            F.count("*").alias("trips"), F.round(F.avg("fare"), 2).alias("avg_fare")
+        )
+        assert filtered.storageLevel.useMemory, "filtered nao foi cacheado em memoria."
+        assert spark.catalog.isCached("completed_june_trips"), "A view completed_june_trips nao esta cacheada."
+        assert result.columns == ["city", "trips", "avg_fare"]
+        assert result.exceptAll(expected_city).count() == 0
+        assert expected_city.exceptAll(result).count() == 0
+        assert by_driver.columns == ["driver_id", "trips", "avg_fare"]
+        assert by_driver.exceptAll(expected_driver).count() == 0
+        assert expected_driver.exceptAll(by_driver).count() == 0
+    prompt: |
+      Filter trips to completed trips requested in June 2026, selecting only trip_id, driver_id,
+      city, and fare. This filtered DataFrame is reused for two independent aggregates, so cache it in
+      memory and register it as the temporary view completed_june_trips.
+
+      Build a city aggregate with the trip count and average fare, and expose it as result. Also build a
+      driver aggregate with the same two metrics and expose it as by_driver. Round both average columns to
+      2 decimals. The check inspects both the DataFrame storage level and the catalog cache state.
+
+      Output (result): city, trips, avg_fare, ordered by city.
+    starter: |
+      filtered = trips.filter(
+          (F.col("status") == "completed")
+          & (F.col("requested_at") >= "2026-06-01")
+          & (F.col("requested_at") < "2026-07-01")
+      ).select("trip_id", "driver_id", "city", "fare")
+      filtered.createOrReplaceTempView("completed_june_trips")
+      by_driver = filtered.groupBy("driver_id").agg(F.count("*").alias("trips"))
+      result = filtered.groupBy("city").agg(F.count("*").alias("trips"))
+    solution: |
+      filtered = trips.filter(
+          (F.col("status") == "completed")
+          & (F.col("requested_at") >= "2026-06-01")
+          & (F.col("requested_at") < "2026-07-01")
+      ).select("trip_id", "driver_id", "city", "fare")
+      filtered.cache()
+      filtered.createOrReplaceTempView("completed_june_trips")
+      spark.catalog.cacheTable("completed_june_trips")
+
+      by_city = filtered.groupBy("city").agg(
+          F.count("*").alias("trips"), F.round(F.avg("fare"), 2).alias("avg_fare")
+      )
+      by_driver = filtered.groupBy("driver_id").agg(
+          F.count("*").alias("trips"), F.round(F.avg("fare"), 2).alias("avg_fare")
+      )
+      result = by_city.select("city", "trips", "avg_fare").orderBy("city")
+    hints:
+      - "cache() altera o storageLevel; cacheTable() registra a view no catalogo para reuso explicito."
+      - "Crie a view depois de definir o DataFrame cacheado e mantenha o mesmo filtered nas duas agregacoes."
+    explain: |
+      Cache evita reler e recalcular a mesma linhagem quando ha varias acoes ou varios consumidores. cache() e
+      uma persistencia lazy: a primeira acao materializa os dados. Em producao, escolha o nivel de storage conforme
+      memoria e custo de recomputacao, descache quando o ciclo terminar e nao cache tudo por padrao.
+
+  - id: spark.repartition-five-by-city
+    title: Repartition an output for parallelism
+    level: medium
+    companies: [Databricks, Amazon]
+    tags: [repartition, coalesce, shuffle, partitions]
+    minutes: 12
+    tables: [trips]
+    conf: {spark.sql.adaptive.coalescePartitions.enabled: false}
+    check:
+      mode: assert
+      assert: |
+        expected = trips.filter(
+            (F.col("status") == "completed")
+            & (F.col("requested_at") >= "2026-06-01")
+            & (F.col("requested_at") < "2026-07-01")
+        ).select("trip_id", "city", "fare")
+        assert result.columns == ["trip_id", "city", "fare"]
+        assert result.rdd.getNumPartitions() == 5, "O resultado precisa ter exatamente 5 particoes."
+        assert result.exceptAll(expected).count() == 0
+        assert expected.exceptAll(result).count() == 0
+    prompt: |
+      Prepare the final DataFrame for a downstream consumer that expects exactly 5 partitions and
+      hash distribution by city. Use completed trips requested in June 2026 and keep only the
+      requested output columns.
+
+      The local session starts with 4 shuffle partitions. Increase the partition count to 5; coalesce
+      cannot increase parallelism and is therefore the wrong operation here.
+
+      Output (result): trip_id, city, fare. The check verifies both row correctness and
+      result.rdd.getNumPartitions() == 5.
+    starter: |
+      result = (
+          trips.filter((F.col("status") == "completed") & (F.col("requested_at") >= "2026-06-01")
+                       & (F.col("requested_at") < "2026-07-01"))
+          .select("trip_id", "city", "fare")
+          .coalesce(2)
+      )
+    solution: |
+      june = trips.filter(
+          (F.col("status") == "completed")
+          & (F.col("requested_at") >= "2026-06-01")
+          & (F.col("requested_at") < "2026-07-01")
+      ).select("trip_id", "city", "fare")
+      result = june.repartition(5, "city")
+    hints:
+      - "repartition(5, 'city') faz shuffle e cria cinco particoes hash pela cidade."
+      - "coalesce so reduz particoes sem shuffle; ele nao consegue sair de 4 para 5."
+    explain: |
+      repartition redistribui dados com shuffle e pode aumentar ou reduzir o paralelismo. coalesce apenas
+      junta particoes existentes, evitando shuffle, mas nao aumenta a quantidade. Em producao, confira o tamanho
+      dos arquivos e o skew: cinco particoes fixas podem ser pouco ou muito dependendo do volume real.
+
+  - id: spark.salted-city-join
+    title: Salt a skewed city join
+    level: hard
+    companies: [Uber, Databricks]
+    tags: [salting, skew, join, AQE]
+    minutes: 22
+    tables: [trips]
+    check:
+      ordered: true
+    prompt: |
+      The trips table is skewed: New York contains roughly 40% of the rows. Build this five-row
+      city_targets DataFrame exactly as follows:
+
+        city, region, fare_multiplier
+        New York, NA, 1.08
+        San Francisco, NA, 1.12
+        London, EU, 1.05
+        Sao Paulo, LATAM, 0.97
+        Mexico City, LATAM, 1.03
+
+      For completed trips requested in June 2026, use 8 deterministic salt buckets derived from
+      trip_id: add the salt to the large side, replicate city_targets to salts 0 through 7, and join
+      on both city and salt. Then aggregate the joined rows by city and region.
+
+      Output (result): city, region, trips, adjusted_revenue, avg_adjusted_fare.
+      Adjusted fare is fare * fare_multiplier; round both monetary columns to 2 decimals. Order by
+      city. The correctness check does not require a particular physical plan, but be ready to explain
+      why salting helps and when AQE skew join handling may be enough.
+    starter: |
+      city_targets = spark.createDataFrame(
+          [("New York", "NA", 1.08), ("San Francisco", "NA", 1.12), ("London", "EU", 1.05),
+           ("Sao Paulo", "LATAM", 0.97), ("Mexico City", "LATAM", 1.03)],
+          ["city", "region", "fare_multiplier"],
+      )
+      june = trips.filter((F.col("status") == "completed") & (F.col("requested_at") >= "2026-06-01")
+                          & (F.col("requested_at") < "2026-07-01"))
+      result = june.join(city_targets, "city").groupBy("city", "region").count()
+    solution: |
+      city_targets = spark.createDataFrame(
+          [("New York", "NA", 1.08), ("San Francisco", "NA", 1.12), ("London", "EU", 1.05),
+           ("Sao Paulo", "LATAM", 0.97), ("Mexico City", "LATAM", 1.03)],
+          ["city", "region", "fare_multiplier"],
+      )
+      salt_count = 8
+      salted_trips = (
+          trips.filter(
+              (F.col("status") == "completed")
+              & (F.col("requested_at") >= "2026-06-01")
+              & (F.col("requested_at") < "2026-07-01")
+          )
+          .withColumn("salt", F.pmod(F.xxhash64("trip_id"), F.lit(salt_count)).cast("int"))
+      )
+      salted_targets = city_targets.withColumn(
+          "salt", F.explode(F.sequence(F.lit(0), F.lit(salt_count - 1)))
+      )
+      joined = salted_trips.join(salted_targets, ["city", "salt"])
+      adjusted = F.col("fare") * F.col("fare_multiplier")
+      result = (
+          joined.groupBy("city", "region")
+          .agg(
+              F.count("*").alias("trips"),
+              F.round(F.sum(adjusted), 2).alias("adjusted_revenue"),
+              F.round(F.avg(adjusted), 2).alias("avg_adjusted_fare"),
+          )
+          .select("city", "region", "trips", "adjusted_revenue", "avg_adjusted_fare")
+          .orderBy("city")
+      )
+    hints:
+      - "Gere o salt com pmod(xxhash64(trip_id), 8) para distribuir a cidade quente em varias chaves."
+      - "Repita cada linha da tabela pequena com sequence(0, 7) e explode antes do join."
+      - "Agregue depois do join; cada viagem encontra exatamente uma copia do alvo porque o salt e igual."
+    explain: |
+      Skew cria uma particao enorme quando muitas linhas da chave quente vao para a mesma task. Salting adiciona
+      uma chave artificial, espalha as linhas grandes e replica a dimensao pequena para cada salt. O custo e mais
+      dados no lado pequeno e uma etapa extra. AQE pode detectar particoes skew e dividi-las automaticamente, mas
+      depende da configuracao, do tamanho e do formato do join; salting explicito continua util quando o skew e
+      conhecido e persistente.
+
+  - id: spark.delta-scd2-merge
+    title: Maintain a Delta SCD2 dimension with MERGE
+    level: hard
+    companies: [Databricks, Airbnb]
+    tags: [Delta Lake, MERGE, SCD2, slowly changing dimension]
+    minutes: 25
+    tables: [drivers]
+    setup: |
+      from delta.tables import DeltaTable
+
+      base = (
+          drivers.filter(F.col("driver_id") <= 8)
+          .select("driver_id", "city", "vehicle_type", "rating")
+          .withColumn("valid_from", F.to_date(F.lit("2026-06-01")))
+          .withColumn("valid_to", F.to_date(F.lit("9999-12-31")))
+          .withColumn("is_current", F.lit(True))
+      )
+      base.write.format("delta").mode("overwrite").save(WORK + "/dim_driver_scd")
+
+      changed = (
+          drivers.filter(F.col("driver_id").isin(2, 5))
+          .select("driver_id", "city", "vehicle_type", "rating")
+          .withColumn("city", F.when(F.col("city") == "New York", "London").otherwise("New York"))
+          .withColumn("vehicle_type", F.when(F.col("vehicle_type") == "Black", "Comfort").otherwise("Black"))
+          .withColumn("rating", F.round(F.col("rating") + F.lit(0.05), 2))
+          .withColumn("effective_date", F.to_date(F.lit("2026-06-15")))
+      )
+      new_driver = spark.createDataFrame(
+          [(999, "Lisbon", "Comfort", 4.7, "2026-06-20")],
+          "driver_id INT, city STRING, vehicle_type STRING, rating DOUBLE, effective_date STRING",
+      ).withColumn("effective_date", F.to_date("effective_date"))
+      driver_changes = changed.unionByName(new_driver)
+    check:
+      mode: state
+      ordered: true
+      state: 'spark.read.format("delta").load(WORK + "/dim_driver_scd").orderBy("driver_id", "valid_from")'
+    prompt: |
+      A Delta table already exists at WORK + "/dim_driver_scd" with one current version for drivers 1..8.
+      Its columns are driver_id, city, vehicle_type, rating, valid_from, valid_to, and is_current.
+      The setup also creates driver_changes, containing changed versions for drivers 2 and 5 plus a new
+      driver 999. Each source row has an effective_date.
+
+      Implement SCD Type 2 with Delta MERGE operations:
+
+      - For each changed existing driver, expire the current row with valid_to = effective_date - 1 day
+        and is_current = false.
+      - Insert the new version with valid_from = effective_date, valid_to = 9999-12-31, and is_current = true.
+      - Insert a new driver as its first current version.
+      - Do not create a new version when the source attributes are unchanged.
+
+      The check reads the Delta table after your code. Do not replace the table with a non-Delta write.
+
+      Output: no result DataFrame is required. The final Delta table must keep the seven columns above;
+      the checker orders rows by driver_id, then valid_from.
+    starter: |
+      target = DeltaTable.forPath(spark, WORK + "/dim_driver_scd")
+      target.toDF().show(5)
+    solution: |
+      target = DeltaTable.forPath(spark, WORK + "/dim_driver_scd")
+      current = target.toDF().filter(F.col("is_current")).alias("t")
+      changes = driver_changes.alias("s")
+      changed_versions = (
+          changes.join(current, F.col("s.driver_id") == F.col("t.driver_id"), "left")
+          .filter(
+              F.col("t.driver_id").isNull()
+              | (F.col("s.city") != F.col("t.city"))
+              | (F.col("s.vehicle_type") != F.col("t.vehicle_type"))
+              | (F.col("s.rating") != F.col("t.rating"))
+          )
+          .select(
+              F.col("s.driver_id").alias("driver_id"),
+              F.col("s.city").alias("city"),
+              F.col("s.vehicle_type").alias("vehicle_type"),
+              F.col("s.rating").alias("rating"),
+              F.col("s.effective_date").alias("effective_date"),
+          )
+          .cache()
+      )
+      changed_versions.count()
+
+      (target.alias("t")
+          .merge(
+              changed_versions.alias("s"),
+              "t.driver_id = s.driver_id AND t.is_current = true",
+          )
+          .whenMatchedUpdate(set={
+              "valid_to": "date_sub(s.effective_date, 1)",
+              "is_current": "false",
+          })
+          .execute())
+
+      (target.alias("t")
+          .merge(
+              changed_versions.alias("s"),
+              "t.driver_id = s.driver_id AND t.is_current = true",
+          )
+          .whenNotMatchedInsert(values={
+              "driver_id": "s.driver_id",
+              "city": "s.city",
+              "vehicle_type": "s.vehicle_type",
+              "rating": "s.rating",
+              "valid_from": "s.effective_date",
+              "valid_to": "CAST('9999-12-31' AS DATE)",
+              "is_current": "true",
+          })
+          .execute())
+    hints:
+      - "Compare driver_changes with the current rows first; unchanged attributes nao devem abrir uma versao."
+      - "Expire as linhas atuais com um MERGE e depois faca outro MERGE para inserir as novas versoes."
+      - "Materialize o conjunto de mudancas antes do primeiro MERGE para que a origem nao mude durante a escrita."
+    explain: |
+      SCD2 preserva historico: nunca sobrescreve a versao antiga, apenas fecha seu intervalo e insere uma nova
+      linha atual. A condicao de MERGE precisa limitar o match a is_current para que uma alteracao nao atinja o
+      historico. Em producao, dedupe a origem por chave e effective_date, trate updates fora de ordem e valide
+      que os intervalos de uma chave nao se sobrepoem. O Delta transaction log fornece atomicidade e auditoria.

@@ -1,0 +1,350 @@
+exercises:
+  beh.customer-obsession:
+    title: Conte sobre uma vez em que você melhorou a experiência do cliente
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que você partiu de um problema do cliente e usou engenharia de dados para melhorar a experiência dele.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Como você soube que esse era o problema mais importante para o cliente?
+      - Que trade-off você fez entre velocidade, confiabilidade e escopo?
+      - Como você mediu se a experiência do cliente realmente melhorou?
+
+      **O que buscamos:** Buscamos empatia com o cliente, uma decisão clara sustentada por dados e impacto mensurável para o usuário.
+    rubric:
+      - Conecta o trabalho de engenharia a uma dor específica do cliente.
+      - Usa "eu" para distinguir ações pessoais de atividades da equipe.
+      - Explica como a prioridade do cliente foi validada com dados ou evidências diretas.
+      - Explicita um trade-off entre velocidade, confiabilidade, custo ou escopo.
+      - Quantifica o impacto para o cliente com uma linha de base e um resultado.
+      - Menciona como a qualidade ou a atualização dos dados afetou o resultado apresentado ao cliente.
+      - Mostra que o resultado foi medido após o lançamento, e não apenas previsto.
+    reference: |
+      **Situação:** Em um marketplace, os clientes viam estimativas de entrega desatualizadas nos horários de pico. O serviço de estimativas consumia um fluxo de localizações do nosso pipeline Spark, mas o pipeline tinha uma meta de atualização de seis horas e frequentemente não a cumpria quando arquivos de GPS chegavam atrasados. Os chamados de suporte mencionando "previsão de chegada errada" tinham dobrado em três semanas.
+
+      **Tarefa:** Eu era responsável pela parte de plataforma de dados de um esforço de duas semanas para tornar confiáveis as entradas das estimativas, sem atrasar a entrega planejada de precificação. Eu precisava melhorar a atualização preservando a reprodutibilidade histórica para a equipe de modelos.
+
+      **Ação:** Fiz um join dos timestamps dos chamados de suporte com os metadados de execução do pipeline e descobri que 70% das estimativas ruins vinham após partições carregadas depois do snapshot do modelo. Propus um fluxo incremental menor para localizações recentes, com um caminho de backfill para arquivos atrasados. Adicionei uma verificação de watermark, uma tabela de quarentena para partições atrasadas e uma métrica de atualização visível para Produto e Suporte. Também trabalhei com o engenheiro de modelos para que o serviço recorresse ao snapshot verificado anterior, em vez de misturar dados parciais. Antes do rollout, fiz replay de duas semanas de tráfego e comparei o erro das estimativas por cidade e hora.
+
+      **Resultado:** A mediana do atraso de atualização das entradas caiu de 5 horas e 42 minutos para 18 minutos, e o p95 ficou abaixo de 31 minutos durante o pico seguinte. A proporção de pedidos com correção da previsão de chegada em até 30 minutos caiu de 8,4% para 5,1%, enquanto o fallback atendeu 0,6% das requisições. Os chamados relacionados caíram 36% no mês seguinte. Entregamos a versão de precificação no prazo porque o caminho incremental não exigiu mudar o contrato do modelo.
+
+      **O que aprendi:** "Impacto para o cliente" precisa de uma métrica observável, não apenas de um job mais rápido. Eu envolveria o Suporte mais cedo na próxima vez para podermos definir a métrica de correção antes da implementação.
+  beh.ownership-pipeline-failure:
+    title: Conte sobre uma vez em que você assumiu a responsabilidade por uma falha de pipeline
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que um pipeline de dados falhou e você assumiu a responsabilidade além das suas atribuições formais.
+
+      **Possíveis perguntas de aprofundamento:**
+      - O que você fez nos primeiros 30 minutos?
+      - Como decidiu entre corrigir, fazer rollback e comunicar um resultado incompleto?
+      - Que mudança permanente impediu a recorrência?
+
+      **O que buscamos:** Buscamos responsabilidade com serenidade, bom julgamento em incidentes e prevenção duradoura, em vez de heroísmo.
+    rubric:
+      - Assume a responsabilidade pelo resultado sem culpar outra equipe.
+      - Separa a contenção imediata da correção da causa raiz.
+      - Descreve uma regra clara de decisão para rollback, replay ou dados parciais.
+      - Comunica impacto e status de recuperação às partes afetadas.
+      - Preserva a correção dos dados em vez de publicar silenciosamente um resultado errado.
+      - Quantifica indisponibilidade, partições afetadas, impacto no SLA ou recorrência.
+      - Adiciona depois um controle automatizado, runbook ou melhoria na definição de responsabilidades.
+    reference: |
+      **Situação:** Eu era o engenheiro de plantão quando nossa tabela diária de receita falhou às 06:20, duas horas antes da revisão de projeções de Finanças. Uma mudança de schema na fonte de pagamentos renomeou `currency_code` para `currency`; o job de ingestão parou após carregar 80% das partições. O dashboard mostrava os dados completos do dia anterior, o que tornava fácil não perceber o problema.
+
+      **Tarefa:** Eu era responsável por entregar a Finanças um dataset correto e claramente identificado antes da revisão, impedindo que os analistas tratassem a carga parcial como completa. A equipe da fonte estava em outro fuso horário e não estava disponível de imediato.
+
+      **Ação:** Primeiro pausei a atualização do dashboard downstream e publiquei o impacto, o escopo e o horário da próxima atualização no canal do incidente. Verifiquei os arquivos brutos de entrada e confirmei que nenhum pagamento estava faltando; apenas o mapeamento do contrato havia quebrado. Ajustei o parser para aceitar ambos os nomes de campo, executei-o em uma partição pequena e comparei contagens de linhas e totais de valores com o snapshot bruto anterior. Fiz replay apenas das partições que falharam e depois executei verificações de pagamentos duplicados e reconciliação antes de liberar a tabela. Enviei a Finanças um link para os resultados da validação e um aviso de que a entrada da projeção estava atrasada em 47 minutos. Depois, adicionei um teste de contrato com um arquivo representativo da fonte, uma coluna de status de atualização no dashboard e um canário que falha antes de qualquer publicação downstream.
+
+      **Resultado:** A tabela estava correta e disponível às 07:07, com 47 minutos de atraso, sem pagamentos duplicados nem divergência de receita em relação à fonte bruta. Finanças concluiu a revisão usando a tabela validada. O teste de contrato detectou duas mudanças incompatíveis posteriores na fonte antes da produção, e incidentes semelhantes caíram de três por trimestre para zero nos dois trimestres seguintes.
+
+      **O que aprendi:** Recuperar o serviço é apenas metade de assumir a responsabilidade. Eu adicionaria um processo de mudança de schema da fonte mais cedo, mas ainda manteria o parser tolerante quando o impacto no negócio justificasse isso.
+  beh.dive-deep-discrepancy:
+    title: Conte sobre uma vez em que você investigou uma divergência de dados
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que dois relatórios divergiam e você precisou investigar a fundo para encontrar a causa real.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Quais hipóteses você testou e como as eliminou?
+      - Que definição ou join mudou o número?
+      - Como tornou a métrica corrigida confiável depois disso?
+
+      **O que buscamos:** Buscamos investigação estruturada, atenção ao grão e às definições e conclusões baseadas em evidências.
+    rubric:
+      - Declara as duas definições da métrica e o grão pretendido de cada uma.
+      - Quantifica a divergência antes de investigá-la.
+      - Testa várias causas plausíveis com evidências direcionadas.
+      - Verifica joins, duplicatas, fusos horários, dados atrasados e limites dos filtros.
+      - Identifica a causa raiz em vez de parar em um sintoma plausível.
+      - Usa "eu" para a investigação e a ação corretiva.
+      - Adiciona documentação, testes ou definição de responsáveis que impeçam desvios na definição.
+      - Quantifica o resultado corrigido e o impacto na decisão.
+    reference: |
+      **Situação:** Produto reportou 1,28 milhão de corridas concluídas em março, enquanto a tabela de fechamento financeiro reportou 1,17 milhão. A diferença de 9,4% alterava as provisões de bônus dos motoristas, e ambas as equipes acreditavam que seu dashboard era a fonte oficial. Eu era o engenheiro de dados responsável pelo suporte à camada de métricas de corridas.
+
+      **Tarefa:** Eu tinha um dia útil para reconciliar a contagem antes de Finanças fechar o mês. Precisava estabelecer a definição pretendida, provar a causa com consultas reproduzíveis e deixar as duas equipes com uma única métrica governada.
+
+      **Ação:** Primeiro registrei as duas definições. Produto contava corridas criadas em março cujo status eventualmente se tornou concluído; Finanças contava corridas concluídas em março com base no timestamp de desembarque. Depois comparei as contagens por dia, cidade e status. A diferença aparecia quase inteiramente nas corridas solicitadas em 31 de março e concluídas após a meia-noite. Restava uma segunda diferença de 1,8%. Verifiquei o join entre corridas e pagamentos no seu grão e descobri que 2,1% das corridas tinham duas tentativas de pagamento, causando fan-out na consulta de Finanças. Usei uma agregação de pagamentos com uma linha por corrida e passei a fazer o join com esse resultado. Por fim, reconciliei uma amostra de 500 IDs de corrida com o log bruto de eventos e revisei a definição com Produto e Finanças.
+
+      **Resultado:** A diferença original de 110.000 corridas se dividia em 82.000 diferenças legítimas de definição e 28.000 linhas duplicadas pelo join de pagamentos. Após concordarmos que o fechamento financeiro usaria a data de desembarque e um status de pagamento deduplicado, ambos os relatórios passaram a coincidir em 1.198.432 corridas. A consulta corrigida reduziu o tempo de execução do fechamento financeiro de 24 minutos para 9, e a definição da métrica e o teste de grão foram adicionados ao repositório compartilhado.
+
+      **O que aprendi:** Uma divergência costuma ser um problema de definição antes de ser um problema de dados. Eu exigiria um responsável e um grão em toda especificação de métrica crítica antes da construção dos dashboards.
+  beh.bias-for-action:
+    title: Conte sobre uma decisão que você tomou com dados incompletos
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que você precisou tomar uma decisão de engenharia de dados com informações incompletas ou pouco confiáveis.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Qual era a parte reversível e a irreversível da decisão?
+      - Quais riscos você aceitou e quais controles de proteção adicionou?
+      - Que evidência teria feito você mudar de ideia?
+
+      **O que buscamos:** Buscamos ação decisiva sob incerteza com gestão explícita de riscos, e não impulsividade.
+    rubric:
+      - Identifica a incerteza e separa fatos de suposições.
+      - Identifica pelo menos duas opções e o custo de esperar.
+      - Explica por que a ação escolhida era reversível ou tinha impacto adequadamente contido.
+      - Adiciona validação, monitoramento ou um mecanismo de rollback.
+      - Envolve a parte interessada correta sem transformar a consulta em paralisia.
+      - Quantifica tempo economizado, alcance do impacto ou qualidade do resultado.
+      - Declara que nova evidência teria mudado a decisão.
+    reference: |
+      **Situação:** Durante uma promoção de feriado, um fluxo de dados de um parceiro parou de enviar atualizações de zonas de entrega às 10:15. Tínhamos apenas 40% do arquivo esperado e nenhuma confirmação de que a falha estava no sistema do parceiro ou na nossa transferência. Se esperássemos pela certeza, o checkout poderia prometer datas de entrega que Operações não conseguiria cumprir.
+
+      **Tarefa:** Eu era responsável pela decisão sobre o caminho dos dados nas seis horas seguintes. Precisava manter o checkout útil sem publicar silenciosamente uma atualização completa não verificada.
+
+      **Ação:** Listei três opções: usar o arquivo parcial, congelar todas as zonas ou servir o último snapshot verificado e marcar as zonas afetadas como desconhecidas. Escolhi a terceira porque era reversível e limitava o risco aos 6% de zonas sem snapshot recente. Adicionei um controle de atualização que rejeitava o arquivo parcial a menos que os limites de contagem de linhas e cobertura fossem atendidos e expus um indicador `data_status` para que o checkout pudesse mostrar a estimativa conservadora para zonas desconhecidas. Pedi a Operações que revisasse a lista de zonas afetadas enquanto eu verificava os logs de transferência e solicitava um segundo arquivo ao parceiro. A cada 30 minutos, comparava a cobertura recebida com o limite e publicava uma atualização com a incerteza restante.
+
+      **Resultado:** Evitamos publicar datas incorretas em aproximadamente 2,4 milhões de sessões de checkout e mantivemos 94% das zonas com dados atuais verificados. O parceiro reenviou as partições ausentes após 93 minutos; o backfill foi concluído em 18 minutos, e eu só removi o fallback depois que a reconciliação passou. O controle passou a fazer parte do contrato padrão do fluxo e bloqueou dois arquivos parciais posteriores em testes.
+
+      **O que aprendi:** Decisões rápidas são mais seguras quando o sistema torna a incerteza visível. Na próxima vez, eu estabeleceria um caminho de escalonamento com o parceiro antes do evento de pico.
+  beh.disagree-and-commit:
+    title: Conte sobre uma vez em que você discordou de uma decisão
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que você discordou fortemente de uma decisão técnica ou de produto, mas a equipe seguiu em frente mesmo assim.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Como você tornou a discordância concreta, em vez de pessoal?
+      - O que você fez depois que a decisão foi tomada?
+      - O que o resultado ensinou sobre sua posição original?
+
+      **O que buscamos:** Buscamos questionamento respeitoso, influência baseada em evidências e compromisso real após o alinhamento.
+    rubric:
+      - Mostra que a discordância era sobre dados, riscos ou trade-offs, e não sobre pessoas.
+      - Torna a posição original específica e sustentada por evidências.
+      - Propõe uma alternativa viável em vez de apenas criticar.
+      - Escolhe um fórum e um caminho de escalonamento apropriados.
+      - Declara claramente quando a decisão se tornou definitiva.
+      - Executa o plano escolhido com a mesma qualidade que teria se a ideia fosse sua.
+      - Quantifica o resultado e reconhece com honestidade o que deu certo ou errado.
+    reference: |
+      **Situação:** Produto queria definir usuários ativos semanais como usuários com qualquer evento, incluindo atualizações em segundo plano. Eu discordei porque nosso cliente móvel gerava eventos de atualização mesmo quando a pessoa nunca abria o aplicativo. Essa definição faria um experimento de retenção prestes a começar parecer bem-sucedido.
+
+      **Tarefa:** Eu era responsável pelo pipeline da métrica e precisava deixar claro o risco de medição antes do lançamento do experimento, sem bloquear o prazo de Produto.
+
+      **Ação:** Comparei os tipos de evento por plataforma e mostrei que atualizações em segundo plano representavam 17% dos eventos e tinham uma distribuição muito diferente por sistema operacional. Escrevi uma proposta curta de métrica com duas alternativas: uma definição por abertura do aplicativo e uma definição mais estrita por sessão. Pedi a Analytics e Produto que revisassem um dashboard comparativo lado a lado e depois levei a decisão ainda não resolvida ao responsável pelo experimento, com uma recomendação. Produto escolheu abertura do aplicativo para a métrica principal e manteve atividade com qualquer evento como diagnóstico secundário. Assim que essa decisão foi registrada, implementei ambas as métricas, adicionei uma verificação de cobertura por plataforma e dei suporte ao experimento exatamente como acordado. Não reabri a discussão em cada revisão.
+
+      **Resultado:** O experimento foi lançado no prazo. A métrica principal mostrou um aumento de 2,3%, enquanto a métrica diagnóstica de todos os eventos mostrou 6,8%, o que ajudou a equipe a evitar exagerar o impacto. A proposta de métrica virou o modelo para 12 experimentos posteriores, e nenhuma revisão posterior encontrou uma lacuna de definição específica de plataforma.
+
+      **O que aprendi:** Discordar só é útil quando melhora a decisão. Eu envolveria o responsável pelo experimento uma reunião antes, e aprendi que se comprometer significa tornar a definição escolhida mensurável e confiável mesmo quando ela não é minha primeira opção.
+  beh.deliver-results-deadline:
+    title: Conte sobre a entrega de um resultado com prazo apertado
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que você precisou entregar um resultado de engenharia de dados com um prazo excepcionalmente apertado.
+
+      **Possíveis perguntas de aprofundamento:**
+      - O que você deixou deliberadamente fora da primeira versão?
+      - Como preservou a correção enquanto avançava rapidamente?
+      - O que fez depois do prazo para resolver os atalhos tomados?
+
+      **O que buscamos:** Buscamos execução focada, controle transparente de escopo e um resultado que as partes interessadas pudessem usar com segurança.
+    rubric:
+      - Define um resultado mínimo viável mensurável.
+      - Prioriza explicitamente e identifica o que foi adiado.
+      - Preserva a correção com testes, reconciliação ou rollout em etapas.
+      - Comunica riscos e mudanças de escopo cedo.
+      - Coordena dependências com responsáveis e pontos de acompanhamento concretos.
+      - Quantifica a entrega em relação ao prazo e a qualidade do resultado.
+      - Resolve os atalhos intencionais ou explica por que permaneceram.
+    reference: |
+      **Situação:** Vendas precisava de uma extração diária de segmentos de clientes para uma campanha de renovação que começaria na segunda-feira. A solicitação chegou na quarta-feira à tarde, mas o modelo de clientes existente era atualizado semanalmente e não tinha um contrato estável de exportação. Um redesenho completo levaria um mês.
+
+      **Tarefa:** Eu era responsável por uma primeira versão segura até sexta-feira às 17:00, cobrindo os principais 80% das contas, com linhagem suficiente para Vendas confiar na lista.
+
+      **Ação:** Reduzi o escopo para contas ativas nos EUA, Reino Unido e Brasil e adiei o histórico de movimentação entre segmentos e a configuração self-service. Construí um modelo SQL incremental a partir das tabelas existentes de clientes e pedidos, materializei um CSV versionado no armazenamento de objetos e adicionei verificações de contagem de linhas, taxa de nulos e chaves duplicadas. Reconciliei uma amostra de 200 contas com o CRM e pedi a Vendas que indicasse cinco usuários para testes de aceitação. Documentei os países excluídos e a definição de "ativo" na nota de entrega. Na sexta-feira, publiquei o arquivo às 15:40 e depois monitorei a primeira execução da campanha. Na semana seguinte, adicionei os países restantes e substituí a entrega por CSV por uma tabela governada.
+
+      **Resultado:** A primeira extração chegou 20 horas antes da campanha e cobriu 83% das contas-alvo, com uma taxa de correspondência de 99,8% com o CRM. Vendas a usou para 14.200 contatos e não relatou reclamações de contas duplicadas. O pipeline ampliado cobriu 100% das regiões duas semanas depois, com tempo de execução diário de 42 minutos e alertas automatizados de qualidade.
+
+      **O que aprendi:** É mais fácil cumprir um prazo quando "pronto" está explícito. Eu pediria a definição de negócio e o responsável pela fonte no recebimento da demanda, antes de estimar o trabalho técnico.
+  beh.earn-trust-mistake:
+    title: Conte sobre um erro que você cometeu
+    prompt: |
+      **Pergunta:** Conte sobre um erro que você cometeu em um sistema de dados e como lidou com ele.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Quando você percebeu o erro e a quem contou primeiro?
+      - Qual foi o impacto real em comparação com o impacto que você temia?
+      - O que mudou no sistema ou no seu comportamento depois disso?
+
+      **O que buscamos:** Buscamos franqueza, contenção rápida, avaliação precisa do impacto e confiança conquistada ao levar as ações até o fim.
+    rubric:
+      - Assume um erro relevante sem culpar requisitos pouco claros ou um colega.
+      - Comunica o erro prontamente às pessoas que podem tomar decisões.
+      - Quantifica o impacto real e o distingue da incerteza.
+      - Protege os consumidores com rollback, correção ou identificação explícita.
+      - Explica a causa raiz no nível do processo ou do sistema.
+      - Adiciona um mecanismo concreto de prevenção.
+      - Mostra como a confiança foi reconstruída com acompanhamento transparente.
+    reference: |
+      **Situação:** Uma vez, alterei uma agregação Spark de tempo do evento para tempo de ingestão ao otimizar um job diário de engajamento. A revisão de código se concentrou em uma redução de custo de 35%, e eu não percebi que eventos móveis atrasados poderiam cruzar o limite da meia-noite. O dashboard da manhã seguinte subestimou os usuários ativos diários do Brasil.
+
+      **Tarefa:** Eu precisava determinar o impacto real, corrigir os dados publicados e avisar Analytics antes que os usassem em um relatório executivo.
+
+      **Ação:** Interrompi a atualização downstream e publiquei uma explicação direta no canal de Analytics antes de tentar minimizar o problema. Comparei a nova saída com a versão anterior por país e hora e depois fiz replay dos eventos brutos usando tempo do evento. A janela afetada cobria 11 horas e 2,6% dos eventos; o DAU estava subestimado em 4,1% no Brasil e 0,7% globalmente. Republiquei as partições corrigidas, marquei o dashboard como corrigido e enviei as contagens de antes e depois a todos os consumidores conhecidos. Reverti a otimização até termos uma estratégia adequada de watermark. Depois, adicionei um teste com eventos atrasados, um comentário no modelo sobre tempo do evento versus tempo de ingestão e um alerta de qualidade de dados para mudanças incomuns de DAU por país.
+
+      **Resultado:** A correção foi concluída 2 horas e 18 minutos após a detecção, antes do envio do relatório executivo. Nenhuma decisão externa usou o número errado. Mais tarde, o job por tempo do evento recuperou 28% de economia de custo depois que introduzimos um limite de atraso, e o teste de eventos atrasados detectou uma regressão semelhante em staging.
+
+      **O que aprendi:** A confiança vem de tornar as más notícias precisas e acionáveis. Eu incluiria fixtures de condições de limite no primeiro PR de otimização, e não depois do incidente.
+  beh.invent-and-simplify:
+    title: Conte sobre um pipeline complexo que você simplificou
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que você simplificou um pipeline de dados complexo sem perder funcionalidades importantes.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Que complexidade você removeu e por que ela havia se acumulado?
+      - Como provou que o projeto simplificado era equivalente ou mais seguro?
+      - O que escolheu não simplificar?
+
+      **O que buscamos:** Buscamos invenção prática, redução de carga cognitiva e melhoria mensurável na facilidade de operação.
+    rubric:
+      - Identifica complexidade acidental e seu custo mensurável.
+      - Preserva uma capacidade de negócio ou de dados claramente identificada.
+      - Explica um projeto mais simples em termos que um engenheiro de uma área próxima conseguiria operar.
+      - Usa compatibilidade, backfill ou migração em etapas de forma criteriosa.
+      - Valida paridade e casos de borda antes de desativar os caminhos antigos.
+      - Quantifica a melhoria operacional ou de eficiência dos desenvolvedores.
+      - Reconhece uma capacidade ou flexibilidade que intencionalmente permaneceu complexa.
+    reference: |
+      **Situação:** Nosso pipeline de perfis de clientes tinha sete DAGs do Airflow, três buckets intermediários e dois serviços Python personalizados para o que, na prática, era um snapshot diário de perfis. As falhas eram difíceis de localizar, e cada novo atributo exigia alterações em quatro repositórios. O pipeline tinha 19 tarefas agendadas e levava, em média, 2,4 horas.
+
+      **Tarefa:** Pediram que eu reduzisse a carga operacional preservando o histórico da tabela de perfis e o schema da API. Propus simplificar o fluxo de dados em vez de substituir a API de consulta.
+
+      **Ação:** Mapeei a linhagem e descobri que quatro DAGs eram transformações sequenciais sobre a mesma exportação horária. Consolidei-as em um único job Spark incremental com saídas explícitas bronze, silver e snapshot e movi os mapeamentos de campos para um contrato YAML versionado. Mantive o adaptador da API porque sua latência e o formato de resposta retrocompatível importavam. Fiz backfill de um mês em paralelo, comparei contagens de linhas e taxas de nulos por campo e conferi uma amostra de perfis com a saída antiga. Executei o novo job em shadow mode por duas semanas, com alertas de paridade por chave e atualização. Só depois de validar a paridade removi os buckets intermediários e desativei as DAGs redundantes.
+
+      **Resultado:** As tarefas agendadas caíram de 19 para 7, a mediana do tempo de execução caiu de 2,4 horas para 51 minutos e os incidentes semanais de plantão caíram de 5 para 1. Adicionar um novo atributo de perfil passou de quatro pull requests para uma mudança de contrato e uma atualização de job. A API permaneceu retrocompatível, e o backfill encontrou 0,03% de diferenças históricas, todas rastreadas até um bug documentado de normalização de nulos que corrigimos antes da virada.
+
+      **O que aprendi:** Simplificação precisa de um limite preservado, não de uma reescrita de tudo. Eu criaria o mapa de linhagem antes de o pipeline original chegar a sete DAGs.
+  beh.frugality-cloud-cost:
+    title: Conte sobre uma vez em que você reduziu o custo da infraestrutura de dados
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que você reduziu custos de nuvem ou Spark mantendo a qualidade de dados e o nível de serviço exigidos.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Como você distinguiu economia real de transferência de custo para outro lugar?
+      - Quais limites de qualidade ou latência você preservou?
+      - Como tornou a economia duradoura?
+
+      **O que buscamos:** Buscamos capacidade de encontrar soluções com os recursos disponíveis, atribuição de custos e trade-offs de engenharia fundamentados nos requisitos do negócio.
+    rubric:
+      - Quantifica o custo de referência e identifica seu principal fator.
+      - Conecta a otimização ao comportamento da carga de trabalho, e não a um ajuste aleatório de configuração.
+      - Preserva requisitos explícitos de atualização, correção e confiabilidade.
+      - Mede o custo total e verifica se o trabalho não foi transferido para outro lugar.
+      - Valida resultados com dados representativos e um plano de rollback.
+      - Quantifica economia, tempo de execução e qualquer mudança de qualidade ou SLA.
+      - Adiciona um controle duradouro de orçamento, dashboard ou revisão.
+    reference: |
+      **Situação:** Um job Spark diário gerava uma tabela de features de 90 dias para modelos de fraude. Ele varria 18 TB a cada execução, custava cerca de $9,600 por mês e levava 74 minutos. Apenas 2% dos registros da fonte mudavam após a carga inicial, mas o job reconstruía todas as features de todas as contas.
+
+      **Tarefa:** Eu era responsável por reduzir o custo de processamento sem descumprir o SLA de atualização do modelo das 07:00 nem alterar os valores das features. A meta era economizar pelo menos 25%, medidos na fatura mensal completa, e não apenas no tempo dos executores.
+
+      **Ação:** Analisei o perfil das partições de entrada e descobri que a fonte tinha valores confiáveis de `updated_at`. Alterei o job para processar as contas modificadas em uma janela retrospectiva de sete dias, fazer merge dos resultados em uma tabela de features particionada e executar uma reconciliação completa semanal. Compactei arquivos pequenos e ajustei as partições de shuffle com base nos tamanhos observados das tarefas. Antes do rollout, executei os pipelines antigo e novo por 14 dias, comparei os valores das features de 100% das contas afetadas e acompanhei os custos de armazenamento, driver e consultas downstream. Adicionei um alerta de atualização e de contagem de linhas alteradas, além de um dashboard de custo mensal sob responsabilidade da nossa equipe.
+
+      **Resultado:** O custo mensal de processamento caiu de $9,600 para $5,850, uma redução de 39%, e o tempo de execução caiu para 22 minutos. O modelo downstream não apresentou nenhuma divergência de features na comparação de 14 dias, e o atraso de atualização melhorou de 74 para 28 minutos. O armazenamento aumentou 6% por causa da tabela de merge, mas o custo total da plataforma ainda caiu 34% após contabilizar armazenamento e execuções de reconciliação. A otimização economizou aproximadamente $45,000 por ano e permaneceu estável por seis meses.
+
+      **O que aprendi:** Frugalidade é medição disciplinada, não escolher a configuração mais barata. Eu instrumentaria as taxas de linhas alteradas antes do primeiro projeto para que o processamento incremental pudesse ter sido considerado mais cedo.
+  beh.conflict-teammate-stakeholder:
+    title: Conte sobre um conflito com um colega ou uma parte interessada
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que você teve um conflito com um colega ou uma parte interessada por causa de uma decisão de engenharia de dados.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Que necessidade da outra pessoa você subestimou inicialmente?
+      - Como impediu que a discordância se tornasse pessoal?
+      - O que mudou na relação de trabalho depois disso?
+
+      **O que buscamos:** Buscamos comunicação direta e respeitosa e uma resolução que melhore o trabalho, em vez de apenas encerrar a discussão.
+    rubric:
+      - Descreve o conflito como uma diferença de objetivos, suposições ou dados, e não de caráter.
+      - Demonstra curiosidade sobre as restrições da outra pessoa.
+      - Usa uma conversa direta e evidências concretas.
+      - Assume a responsabilidade pela própria comunicação ou contribuição.
+      - Chega a uma decisão explícita, acordo ou escalonamento.
+      - Quantifica o resultado de entrega ou qualidade.
+      - Explica como a relação ou o processo de trabalho melhorou depois disso.
+    reference: |
+      **Situação:** Um gerente de produto pediu à minha equipe que adicionasse 14 campos de eventos ao fluxo de analytics antes de um lançamento. Questionei o pedido porque nossa revisão de schema mostrou que seis campos não tinham responsável definido e aumentariam o tamanho do payload de todos os eventos móveis. O PM interpretou a resistência como falta de parceria, e nossa reunião de planejamento ficou tensa.
+
+      **Tarefa:** Eu precisava proteger a confiabilidade do fluxo e, ao mesmo tempo, ajudar Produto a obter as medições de lançamento de que realmente precisava. Também precisava reparar a relação de trabalho, em vez de deixar a discordância continuar por comentários e tickets.
+
+      **Ação:** Pedi uma conversa individual curta e comecei reformulando as perguntas do lançamento nos termos do PM. Mapeamos cada campo para uma decisão e descobrimos que cinco eram necessários para o lançamento, três podiam ser derivados downstream e seis eram exploratórios. Trouxe uma estimativa de tamanho de payload e propus um contrato em etapas: entregar os cinco campos obrigatórios, publicar uma tabela derivada para os três e executar um experimento para os campos exploratórios. Concordei em assumir a responsabilidade por uma data de revisão após o lançamento, enquanto o PM forneceu definições dos campos e um analista para validação. Resumi a decisão e os responsáveis no documento do projeto para que a equipe não precisasse rediscutir o assunto.
+
+      **Resultado:** O lançamento ocorreu no prazo, com aumento de 4% no payload em vez dos 17% projetados. As métricas necessárias estavam disponíveis no primeiro dia, e a latência p95 de processamento do fluxo aumentou apenas 3%. Adicionamos os três campos derivados restantes na sprint seguinte, e o PM depois usou o mesmo exercício de mapeamento de campos em outros dois lançamentos.
+
+      **O que aprendi:** Meu primeiro "não" se concentrou no custo de implementação antes de reconhecer o objetivo do lançamento. Agora começo as discordâncias esclarecendo a decisão que a parte interessada precisa tomar e depois discuto o menor data contract confiável.
+  beh.impactful-project:
+    title: Qual foi seu projeto de dados de maior impacto
+    prompt: |
+      **Pergunta:** Qual foi o projeto de engenharia de dados de maior impacto em que você trabalhou e como mediu esse impacto?
+
+      **Possíveis perguntas de aprofundamento:**
+      - Por que esse projeto teve mais impacto do que seus outros trabalhos?
+      - Qual parte foi especificamente sua contribuição?
+      - Qual era a linha de base e como você descartou outras causas?
+
+      **O que buscamos:** Buscamos responsabilidade por resultados relevantes, medição rigorosa e uma distinção clara entre atividade e impacto.
+    rubric:
+      - Explica por que o problema importava para o negócio ou para o cliente.
+      - Estabelece uma linha de base plausível e uma métrica de sucesso.
+      - Separa a contribuição do candidato da contribuição da equipe.
+      - Conecta escolhas de projeto técnico ao resultado medido.
+      - Aborda atribuição, desenho de experimento ou grupos de comparação.
+      - Quantifica o impacto com unidades, período e direção da mudança.
+      - Menciona adoção ou durabilidade, e não apenas um lançamento pontual.
+    reference: |
+      **Situação:** Em uma empresa de transporte por aplicativo, os analistas de precificação esperavam até 36 horas por um relatório confiável de oferta por cidade porque o pipeline batch existente fazia join dos pings brutos dos motoristas diretamente com as corridas. O atraso levava Operações a ajustar incentivos usando informações desatualizadas. A linha de base era de 62% dos relatórios por cidade e hora chegando antes da reunião de planejamento da manhã.
+
+      **Tarefa:** Eu era responsável pelo redesenho da plataforma de dados para disponibilizar o relatório até as 06:00, preservando a definição histórica da métrica e dando a Operações uma forma de identificar dados incompletos.
+
+      **Ação:** Separei o pipeline em uma agregação incremental de localizações de motoristas, uma tabela fato de corridas e um modelo de consulta por cidade e hora. Adicionei um watermark e um caminho de correção de dados atrasados e escrevi um contrato de métrica com Operações que definia “oferta disponível” e excluía pings com mais de 15 minutos. Trabalhei com um analista para executar os relatórios antigo e novo por quatro semanas, comparando valores por cidade e hora e registrando o horário de chegada. Lancei o modelo atrás de uma feature flag, treinei 18 usuários de Operações e adicionei um indicador de atualização em vez de ocultar partições atrasadas.
+
+      **Resultado:** A disponibilidade dos relatórios no prazo subiu de 62% para 98,7%, a mediana do tempo até a disponibilidade melhorou de 36 horas para 28 minutos e Operações reduziu o trabalho manual em planilhas em 22 horas por semana. Em uma comparação de seis semanas, as cidades que usavam o novo relatório ajustaram incentivos após a reunião da manhã com frequência 11% menor; a equipe estimou uma economia trimestral de $310,000 pela redução de incentivos emergenciais. O modelo atendia 27 cidades e permaneceu como fonte de planejamento após o piloto.
+
+      **O que aprendi:** O impacto veio tanto do contrato e da adoção operacional quanto do pipeline. Eu definiria o período de comparação antes da implementação para tornar a atribuição ainda mais forte.
+  beh.learn-new-technology-fast:
+    title: Conte sobre uma vez em que você aprendeu algo novo rapidamente
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que você precisou aprender rapidamente uma nova tecnologia ou conceito para entregar um resultado de engenharia de dados.
+
+      **Possíveis perguntas de aprofundamento:**
+      - Como decidiu o que aprender a fundo e o que adiar?
+      - Como validou que seu entendimento estava correto?
+      - Como compartilhou o aprendizado com o restante da equipe?
+
+      **O que buscamos:** Buscamos aprendizado rápido e estruturado que produza execução segura e gere benefícios além de uma única tarefa.
+    rubric:
+      - Explica por que o aprendizado era necessário para um resultado concreto.
+      - Define um escopo focado de aprendizado em vez de afirmar domínio de tudo.
+      - Usa documentação primária, um pequeno experimento ou feedback de um especialista.
+      - Valida suposições antes do uso em produção.
+      - Pede revisão ou trabalha em dupla com alguém de forma apropriada.
+      - Quantifica a entrega e o resultado técnico.
+      - Converte o aprendizado individual em documentação, ferramentas ou capacidade da equipe.
+    reference: |
+      **Situação:** Nossa equipe precisava mover uma tabela diária de eventos de 4 TB de um warehouse para um lakehouse em seis semanas porque o contrato do warehouse estava terminando. Eu usava SQL intensivamente, mas não tinha operado Delta Lake nem a organização de arquivos do Spark em produção.
+
+      **Tarefa:** Eu era responsável pela ingestão incremental e precisava de entendimento suficiente para projetar uma migração confiável, não apenas fazer uma demonstração funcionar. O data contract e o SLA de atualização das 06:00 não podiam mudar.
+
+      **Ação:** Dividi o aprendizado em quatro perguntas: semântica de transações, leituras incrementais, comportamento do tamanho dos arquivos e recuperação de escritas parciais. Li a documentação oficial do Delta, trabalhei em dupla com um engenheiro de plataforma em duas revisões de projeto e construí um pequeno benchmark com um dia de eventos anonimizados. Testei o comportamento do merge com batches duplicados, eventos atrasados e reinício de um job que havia falhado. O benchmark mostrou que particionar por data do evento e compactar arquivos pequenos semanalmente atendia à meta de leitura, enquanto particionar por usuário criava arquivos demais. Documentei as decisões, adicionei testes de idempotência e uma validação de checkpoint e depois executei o novo pipeline em shadow mode em comparação com o warehouse por duas semanas antes da virada.
+
+      **Resultado:** Entreguei a migração três dias antes do prazo. A nova tabela carregava em 41 minutos, contra 68 minutos da extração do warehouse, e a reconciliação por linha coincidiu em 99,997% dos registros; as diferenças restantes eram atualizações atrasadas documentadas, corrigidas na execução seguinte. O custo de armazenamento caiu 27%, e o runbook e o benchmark permitiram que três colegas assumissem o plantão com segurança até o mês seguinte.
+
+      **O que aprendi:** O aprendizado rápido funciona melhor quando cada pergunta vira um pequeno experimento com hipótese refutável. Eu envolveria os futuros engenheiros de plantão no primeiro benchmark para espalhar o conhecimento operacional mais cedo.

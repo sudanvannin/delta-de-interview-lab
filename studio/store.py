@@ -1,0 +1,268 @@
+"""Estado do aluno em SQLite (data/studio/onsite.db): tentativas, rascunhos, respostas, plano do dia."""
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from contextlib import closing
+from datetime import date, datetime, timedelta
+
+from studio.paths import STORE_DB
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS attempts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, exercise_id TEXT NOT NULL, track TEXT, passed INTEGER NOT NULL,
+    ms INTEGER, reason TEXT, ts TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS attempts_ex ON attempts (exercise_id);
+CREATE TABLE IF NOT EXISTS drafts (exercise_id TEXT PRIMARY KEY, code TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS solutions_seen (exercise_id TEXT PRIMARY KEY, ts TEXT);
+CREATE TABLE IF NOT EXISTS writeups (exercise_id TEXT PRIMARY KEY, content TEXT, rubric TEXT, self_score INTEGER,
+    done INTEGER DEFAULT 0, updated_at TEXT, done_at TEXT);
+CREATE TABLE IF NOT EXISTS quiz_answers (id INTEGER PRIMARY KEY AUTOINCREMENT, qid TEXT, deck TEXT,
+    correct INTEGER, ts TEXT);
+CREATE TABLE IF NOT EXISTS datacamp (course_id TEXT PRIMARY KEY, status TEXT, updated_at TEXT);
+CREATE TABLE IF NOT EXISTS plans (day TEXT PRIMARY KEY, items TEXT);
+CREATE TABLE IF NOT EXISTS plan_checks (day TEXT, item_key TEXT, ts TEXT, PRIMARY KEY (day, item_key));
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT);
+CREATE TABLE IF NOT EXISTS guide_reads (guide_id TEXT PRIMARY KEY, first_ts TEXT, last_ts TEXT, times INTEGER);
+CREATE TABLE IF NOT EXISTS mock_runs (id INTEGER PRIMARY KEY AUTOINCREMENT, mock_id TEXT, started_at TEXT,
+    finished_at TEXT, result TEXT);
+"""
+_lock = threading.Lock()
+
+
+def now() -> str:
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def today() -> str:
+    return date.today().isoformat()
+
+
+def _conn() -> sqlite3.Connection:
+    STORE_DB.parent.mkdir(parents=True, exist_ok=True)
+    c = sqlite3.connect(STORE_DB, timeout=10)
+    c.row_factory = sqlite3.Row
+    c.executescript(SCHEMA)
+    return c
+
+
+def _write(sql: str, params: tuple = ()) -> int:
+    with _lock, closing(_conn()) as c, c:
+        return c.execute(sql, params).lastrowid
+
+
+def _read(sql: str, params: tuple = ()) -> list[sqlite3.Row]:
+    with closing(_conn()) as c:
+        return c.execute(sql, params).fetchall()
+
+
+# ------------------------------------------------------------------ tentativas / status
+def record_attempt(exercise_id: str, track: str, passed: bool, ms: int | None, reason: str = "") -> None:
+    _write("INSERT INTO attempts (exercise_id, track, passed, ms, reason, ts) VALUES (?, ?, ?, ?, ?, ?)",
+           (exercise_id, track, int(passed), ms, (reason or "")[:1000], now()))
+
+
+def status() -> dict[str, dict]:
+    out: dict[str, dict] = {}
+    for r in _read("""SELECT exercise_id, MAX(passed) p, COUNT(*) n, MAX(ts) last,
+                             MIN(CASE WHEN passed = 1 THEN ts END) first_pass,
+                             MIN(CASE WHEN passed = 1 THEN ms END) best_ms
+                      FROM attempts GROUP BY exercise_id"""):
+        out[r["exercise_id"]] = {"passed": bool(r["p"]), "attempts": r["n"], "last_ts": r["last"],
+                                 "first_pass": r["first_pass"], "best_ms": r["best_ms"]}
+    for r in _read("SELECT exercise_id, done, updated_at, done_at FROM writeups"):
+        s = out.setdefault(r["exercise_id"], {"passed": False, "attempts": 0, "last_ts": None, "first_pass": None})
+        s["written"] = True
+        if r["done"]:
+            s["passed"] = True
+            s["first_pass"] = s["first_pass"] or r["done_at"]
+        s["last_ts"] = max(filter(None, [s["last_ts"], r["updated_at"]]), default=None)
+    for r in _read("SELECT exercise_id FROM solutions_seen"):
+        out.setdefault(r["exercise_id"], {"passed": False, "attempts": 0, "last_ts": None,
+                                          "first_pass": None})["solution_seen"] = True
+    return out
+
+
+def recent_attempts(limit: int = 30) -> list[dict]:
+    return [dict(r) for r in _read("SELECT exercise_id, track, passed, ms, reason, ts FROM attempts "
+                                   "ORDER BY id DESC LIMIT ?", (limit,))]
+
+
+def mark_solution_seen(exercise_id: str) -> None:
+    _write("INSERT OR IGNORE INTO solutions_seen VALUES (?, ?)", (exercise_id, now()))
+
+
+# ------------------------------------------------------------------ rascunhos e textos
+def get_draft(exercise_id: str) -> str | None:
+    rows = _read("SELECT code FROM drafts WHERE exercise_id = ?", (exercise_id,))
+    return rows[0]["code"] if rows else None
+
+
+def save_draft(exercise_id: str, code: str) -> None:
+    _write("INSERT INTO drafts VALUES (?, ?, ?) ON CONFLICT(exercise_id) DO UPDATE SET code = excluded.code, "
+           "updated_at = excluded.updated_at", (exercise_id, code, now()))
+
+
+def delete_draft(exercise_id: str) -> None:
+    _write("DELETE FROM drafts WHERE exercise_id = ?", (exercise_id,))
+
+
+def get_writeup(exercise_id: str) -> dict | None:
+    rows = _read("SELECT * FROM writeups WHERE exercise_id = ?", (exercise_id,))
+    if not rows:
+        return None
+    r = dict(rows[0])
+    r["rubric"] = json.loads(r["rubric"] or "[]")
+    return r
+
+
+def save_writeup(exercise_id: str, content: str, rubric: list[int], self_score: int | None, done: bool) -> None:
+    prev = get_writeup(exercise_id)
+    done_at = (prev or {}).get("done_at") or (now() if done else None)
+    _write("""INSERT INTO writeups (exercise_id, content, rubric, self_score, done, updated_at, done_at)
+              VALUES (?, ?, ?, ?, ?, ?, ?)
+              ON CONFLICT(exercise_id) DO UPDATE SET content = excluded.content, rubric = excluded.rubric,
+                self_score = excluded.self_score, done = excluded.done, updated_at = excluded.updated_at,
+                done_at = excluded.done_at""",
+           (exercise_id, content, json.dumps(rubric), self_score, int(done), now(), done_at if done else None))
+
+
+# ------------------------------------------------------------------ quiz
+def record_answer(qid: str, deck: str, correct: bool) -> None:
+    _write("INSERT INTO quiz_answers (qid, deck, correct, ts) VALUES (?, ?, ?, ?)", (qid, deck, int(correct), now()))
+
+
+def quiz_stats() -> dict:
+    decks = {r["deck"]: {"answered": r["n"], "correct": r["c"], "distinct": r["d"]} for r in _read(
+        "SELECT deck, COUNT(*) n, SUM(correct) c, COUNT(DISTINCT qid) d FROM quiz_answers GROUP BY deck")}
+    last = {r["qid"]: bool(r["correct"]) for r in _read(
+        "SELECT qid, correct FROM quiz_answers WHERE id IN (SELECT MAX(id) FROM quiz_answers GROUP BY qid)")}
+    today_n = _read("SELECT COUNT(*) n FROM quiz_answers WHERE substr(ts, 1, 10) = ?", (today(),))[0]["n"]
+    return {"decks": decks, "last": last, "today": today_n}
+
+
+# ------------------------------------------------------------------ datacamp, plano, settings, simulados
+def datacamp_status() -> dict[str, str]:
+    return {r["course_id"]: r["status"] for r in _read("SELECT course_id, status FROM datacamp")}
+
+
+def set_datacamp(course_id: str, status: str) -> None:
+    _write("INSERT INTO datacamp VALUES (?, ?, ?) ON CONFLICT(course_id) DO UPDATE SET status = excluded.status, "
+           "updated_at = excluded.updated_at", (course_id, status, now()))
+
+
+def get_plan(day: str) -> list[dict] | None:
+    rows = _read("SELECT items FROM plans WHERE day = ?", (day,))
+    return json.loads(rows[0]["items"]) if rows else None
+
+
+def save_plan(day: str, items: list[dict]) -> None:
+    _write("INSERT OR REPLACE INTO plans VALUES (?, ?)", (day, json.dumps(items)))
+
+
+def plan_checks(day: str) -> set[str]:
+    return {r["item_key"] for r in _read("SELECT item_key FROM plan_checks WHERE day = ?", (day,))}
+
+
+def toggle_check(day: str, key: str, value: bool) -> None:
+    if value:
+        _write("INSERT OR IGNORE INTO plan_checks VALUES (?, ?, ?)", (day, key, now()))
+    else:
+        _write("DELETE FROM plan_checks WHERE day = ? AND item_key = ?", (day, key))
+
+
+def get_setting(key: str, default: str | None = None) -> str | None:
+    rows = _read("SELECT value FROM settings WHERE key = ?", (key,))
+    return rows[0]["value"] if rows else default
+
+
+def set_setting(key: str, value: str) -> None:
+    _write("INSERT OR REPLACE INTO settings VALUES (?, ?)", (key, value))
+
+
+def start_mock(mock_id: str) -> int:
+    return _write("INSERT INTO mock_runs (mock_id, started_at) VALUES (?, ?)", (mock_id, now()))
+
+
+def finish_mock(run_id: int, result: dict) -> None:
+    _write("UPDATE mock_runs SET finished_at = ?, result = ? WHERE id = ?", (now(), json.dumps(result), run_id))
+
+
+def mock_run(run_id: int) -> dict | None:
+    rows = _read("SELECT * FROM mock_runs WHERE id = ?", (run_id,))
+    if not rows:
+        return None
+    r = dict(rows[0])
+    r["result"] = json.loads(r["result"]) if r["result"] else None
+    return r
+
+
+def mock_runs() -> list[dict]:
+    out = []
+    for r in _read("SELECT * FROM mock_runs ORDER BY id DESC LIMIT 50"):
+        d = dict(r)
+        d["result"] = json.loads(d["result"]) if d["result"] else None
+        out.append(d)
+    return out
+
+
+def passed_since(exercise_ids: list[str], since: str) -> dict[str, bool]:
+    out = {e: False for e in exercise_ids}
+    for r in _read(f"SELECT DISTINCT exercise_id FROM attempts WHERE passed = 1 AND ts >= ? AND exercise_id IN "
+                   f"({','.join('?' * len(exercise_ids))})", (since, *exercise_ids)):
+        out[r["exercise_id"]] = True
+    for r in _read(f"SELECT exercise_id FROM writeups WHERE updated_at >= ? AND length(content) > 200 AND "
+                   f"exercise_id IN ({','.join('?' * len(exercise_ids))})", (since, *exercise_ids)):
+        out[r["exercise_id"]] = True
+    return out
+
+
+# ------------------------------------------------------------------ atividade
+def activity(extra_days: list[str] | None = None) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for sql in ("SELECT substr(ts, 1, 10) d, COUNT(*) n FROM attempts GROUP BY 1",
+                "SELECT substr(ts, 1, 10) d, COUNT(*) n FROM quiz_answers GROUP BY 1",
+                "SELECT substr(updated_at, 1, 10) d, COUNT(*) n FROM writeups GROUP BY 1",
+                "SELECT day d, COUNT(*) n FROM plan_checks GROUP BY 1"):
+        for r in _read(sql):
+            counts[r["d"]] = counts.get(r["d"], 0) + r["n"]
+    for d in extra_days or []:
+        counts[d] = counts.get(d, 0) + 1
+    return counts
+
+
+def streak(days: set[str]) -> int:
+    d, n = date.today(), 0
+    if d.isoformat() not in days:
+        d -= timedelta(days=1)
+    while d.isoformat() in days:
+        n += 1
+        d -= timedelta(days=1)
+    return n
+
+
+# ------------------------------------------------------------------ estudo
+def mark_guide_read(guide_id: str) -> None:
+    t = now()
+    _write("""INSERT INTO guide_reads (guide_id, first_ts, last_ts, times) VALUES (?, ?, ?, 1)
+              ON CONFLICT(guide_id) DO UPDATE SET last_ts = excluded.last_ts, times = times + 1""", (guide_id, t, t))
+
+
+def guide_reads() -> dict[str, dict]:
+    return {r["guide_id"]: dict(r) for r in _read("SELECT * FROM guide_reads")}
+
+
+def recent_failures(days: int = 3) -> list[str]:
+    """Exercicios com tentativa reprovada nos ultimos dias e ainda sem aprovacao, do mais recente ao mais antigo."""
+    since = (date.today() - timedelta(days=days)).isoformat()
+    rows = _read("""SELECT exercise_id, MAX(ts) last FROM attempts WHERE ts >= ? GROUP BY exercise_id
+                    HAVING MAX(passed) = 0 ORDER BY last DESC""", (since,))
+    return [r["exercise_id"] for r in rows]
+
+
+def recent_wrong_decks(days: int = 3) -> list[str]:
+    since = (date.today() - timedelta(days=days)).isoformat()
+    rows = _read("""SELECT deck, COUNT(*) n FROM quiz_answers WHERE correct = 0 AND ts >= ?
+                    GROUP BY deck ORDER BY n DESC""", (since,))
+    return [r["deck"] for r in rows]

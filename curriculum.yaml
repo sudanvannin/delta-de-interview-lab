@@ -1,0 +1,168 @@
+# Trilha do Spark Lab. As "references" aparecem no fim de cada notebook e na pagina do modulo.
+# Links do Spark fixados na versao instalada (4.0.4); Databricks e Delta apontam para a doc atual.
+modules:
+  - id: m00
+    title: Setup e SparkSession
+    notebook: notebooks/00_setup.ipynb
+    summary: Conhecer a SparkSession, o modo local[*], a Spark UI e os datasets do laboratorio.
+    topics: [SparkSession, local mode, Spark UI, datasets]
+    exercises:
+      - {id: m00.ex1, title: Contar linhas do customers.csv, level: 1}
+    references:
+      - {source: Spark, title: "Cluster Mode Overview (driver, executors, cluster manager)", url: "https://spark.apache.org/docs/4.0.4/cluster-overview.html"}
+      - {source: Spark, title: "Getting Started: SparkSession", url: "https://spark.apache.org/docs/4.0.4/sql-getting-started.html"}
+      - {source: Spark, title: "Web UI (Jobs, Stages, Storage, SQL)", url: "https://spark.apache.org/docs/4.0.4/web-ui.html"}
+      - {source: Spark, title: "Configuration (todas as configs)", url: "https://spark.apache.org/docs/4.0.4/configuration.html"}
+      - {source: Spark, title: "PySpark Quickstart: DataFrame", url: "https://spark.apache.org/docs/4.0.4/api/python/getting_started/quickstart_df.html"}
+      - {source: Databricks, title: "Apache Spark no Databricks", url: "https://docs.databricks.com/aws/en/spark/"}
+      - {source: Databricks, title: "Tutorial: carregar e transformar dados com DataFrames", url: "https://docs.databricks.com/aws/en/getting-started/dataframes"}
+
+  - id: m01
+    title: Fundamentos
+    notebook: notebooks/01_fundamentos.ipynb
+    summary: RDD vs DataFrame, transformacoes e acoes, lazy evaluation, schemas e formatos de arquivo.
+    topics: [RDD, DataFrame, lazy evaluation, schema, CSV/JSON/Parquet]
+    exercises:
+      - {id: m01.ex1, title: Soma dos quadrados com RDD, level: 1}
+      - {id: m01.ex2, title: Filtrar produtos caros, level: 1}
+      - {id: m01.ex3, title: Estados distintos, level: 1}
+      - {id: m01.ex4, title: Pedidos cancelados com data, level: 2}
+      - {id: m01.ex5, title: Parquet particionado por estado, level: 2}
+    references:
+      - {source: Spark, title: "RDD Programming Guide (transformacoes, acoes, shuffle)", url: "https://spark.apache.org/docs/4.0.4/rdd-programming-guide.html"}
+      - {source: Spark, title: "Spark SQL, DataFrames and Datasets Guide", url: "https://spark.apache.org/docs/4.0.4/sql-programming-guide.html"}
+      - {source: Spark, title: "Generic Load/Save Functions (modos de escrita, partitionBy)", url: "https://spark.apache.org/docs/4.0.4/sql-data-sources-load-save-functions.html"}
+      - {source: Spark, title: "CSV Files (opcoes de leitura)", url: "https://spark.apache.org/docs/4.0.4/sql-data-sources-csv.html"}
+      - {source: Spark, title: "JSON Files", url: "https://spark.apache.org/docs/4.0.4/sql-data-sources-json.html"}
+      - {source: Spark, title: "Parquet Files", url: "https://spark.apache.org/docs/4.0.4/sql-data-sources-parquet.html"}
+      - {source: Spark, title: "Data Types", url: "https://spark.apache.org/docs/4.0.4/sql-ref-datatypes.html"}
+      - {source: Spark, title: "ANSI Compliance (ligado por padrao no Spark 4)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-ansi-compliance.html"}
+      - {source: Databricks, title: "PySpark basics", url: "https://docs.databricks.com/aws/en/pyspark/basics"}
+
+  - id: m02
+    title: DataFrame API x Spark SQL
+    notebook: notebooks/02_dataframe_sql.ipynb
+    summary: As mesmas perguntas nas duas APIs - agregacoes, temp views, funcoes built-in vs UDF.
+    topics: [groupBy/agg, temp views, spark.sql, when/otherwise, UDF vs built-in]
+    exercises:
+      - {id: m02.ex1, title: Receita por categoria (DataFrame API), level: 2}
+      - {id: m02.ex2, title: Pedidos por canal e status (SQL), level: 1}
+      - {id: m02.ex3, title: Receita mensal ordenada (SQL), level: 2}
+      - {id: m02.ex4, title: E-mails faltando por estado, level: 1}
+      - {id: m02.ex5, title: Faixa de preco sem UDF, level: 2}
+    references:
+      - {source: Spark, title: "SELECT (referencia SQL)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-qry-select.html"}
+      - {source: Spark, title: "GROUP BY", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-qry-select-groupby.html"}
+      - {source: Spark, title: "Common Table Expressions (WITH)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-qry-select-cte.html"}
+      - {source: Spark, title: "CREATE VIEW / temp views", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-ddl-create-view.html"}
+      - {source: Spark, title: "Built-in Functions (SQL)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-functions.html"}
+      - {source: Spark, title: "pyspark.sql.functions (API Python)", url: "https://spark.apache.org/docs/4.0.4/api/python/reference/pyspark.sql/functions.html"}
+      - {source: Spark, title: "Python UDFs e UDTFs", url: "https://spark.apache.org/docs/4.0.4/api/python/user_guide/udfandudtf.html"}
+      - {source: Spark, title: "Arrow e Pandas UDFs", url: "https://spark.apache.org/docs/4.0.4/api/python/tutorial/sql/arrow_pandas.html"}
+      - {source: Databricks, title: "User-defined functions (UDFs)", url: "https://docs.databricks.com/aws/en/udf/"}
+      - {source: Databricks, title: "pandas UDFs", url: "https://docs.databricks.com/aws/en/udf/pandas"}
+
+  - id: m03
+    title: Joins e Window Functions
+    notebook: notebooks/03_joins_window.ipynb
+    summary: Tipos de join (inclusive semi/anti), ranking, lag/lead, running totals e deduplicacao.
+    topics: [inner/left/anti/semi join, row_number, rank, lag, running total, dedup]
+    exercises:
+      - {id: m03.ex1, title: Clientes que nunca compraram, level: 1}
+      - {id: m03.ex2, title: Top 3 produtos por categoria, level: 2}
+      - {id: m03.ex3, title: Dias desde o pedido anterior, level: 2}
+      - {id: m03.ex4, title: Receita acumulada em janeiro, level: 3}
+      - {id: m03.ex5, title: Ultimo evento de cada sessao, level: 2}
+    references:
+      - {source: Spark, title: "JOIN (tipos e sintaxe)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-qry-select-join.html"}
+      - {source: Spark, title: "Window Functions (SQL)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-qry-select-window.html"}
+      - {source: Spark, title: "pyspark.sql.Window (API Python)", url: "https://spark.apache.org/docs/4.0.4/api/python/reference/pyspark.sql/api/pyspark.sql.Window.html"}
+      - {source: Databricks, title: "JOIN (SQL reference)", url: "https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-syntax-qry-select-join"}
+      - {source: Databricks, title: "Window functions (SQL reference)", url: "https://docs.databricks.com/aws/en/sql/language-manual/sql-ref-window-functions"}
+
+  - id: m04
+    title: Performance e Tuning
+    notebook: notebooks/04_performance.ipynb
+    summary: Planos de execucao, particoes, shuffle, skew e salting, broadcast, cache, AQE e partition pruning.
+    topics: [explain, partitions, shuffle, broadcast join, skew, salting, cache, AQE, pruning, Spark UI]
+    exercises:
+      - {id: m04.ex1, title: Repartition por chave, level: 1}
+      - {id: m04.ex2, title: Forcar broadcast join, level: 2}
+      - {id: m04.ex3, title: Salting em agregacao com skew, level: 3}
+      - {id: m04.ex4, title: Cache materializado, level: 1}
+      - {id: m04.ex5, title: Partition pruning, level: 2}
+    references:
+      - {source: Spark, title: "Performance Tuning (AQE, broadcast, particoes)", url: "https://spark.apache.org/docs/4.0.4/sql-performance-tuning.html"}
+      - {source: Spark, title: "EXPLAIN", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-qry-explain.html"}
+      - {source: Spark, title: "Hints (BROADCAST, MERGE, REPARTITION...)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-qry-select-hints.html"}
+      - {source: Spark, title: "RDD Persistence (cache e storage levels)", url: "https://spark.apache.org/docs/4.0.4/rdd-programming-guide.html#rdd-persistence"}
+      - {source: Spark, title: "Tuning Spark (memoria e serializacao)", url: "https://spark.apache.org/docs/4.0.4/tuning.html"}
+      - {source: Spark, title: "Web UI", url: "https://spark.apache.org/docs/4.0.4/web-ui.html"}
+      - {source: Databricks, title: "Adaptive query execution", url: "https://docs.databricks.com/aws/en/optimizations/aqe"}
+      - {source: Databricks, title: "Diagnosticar problemas com a Spark UI (skew, spill, shuffle)", url: "https://docs.databricks.com/aws/en/optimizations/spark-ui-guide/"}
+      - {source: Databricks, title: "Otimizacoes e recomendacoes de performance", url: "https://docs.databricks.com/aws/en/optimizations/"}
+
+  - id: m05
+    title: Lakehouse com Delta Lake
+    notebook: notebooks/05_lakehouse.ipynb
+    summary: Tabelas Delta, MERGE/upsert, time travel, schema evolution, OPTIMIZE/VACUUM e SCD tipo 2.
+    topics: [Delta Lake, ACID, MERGE, time travel, schema evolution, OPTIMIZE, Z-ORDER, VACUUM, SCD2]
+    exercises:
+      - {id: m05.ex1, title: Criar tabela Delta, level: 1}
+      - {id: m05.ex2, title: Upsert com MERGE, level: 2}
+      - {id: m05.ex3, title: Time travel, level: 1}
+      - {id: m05.ex4, title: Schema evolution, level: 2}
+      - {id: m05.ex5, title: Dimensao SCD tipo 2, level: 3}
+    references:
+      - {source: Delta, title: "Delta Lake - documentacao (open source, o que roda aqui)", url: "https://docs.delta.io/latest/index.html"}
+      - {source: Delta, title: "Table batch reads and writes (time travel, schema)", url: "https://docs.delta.io/latest/delta-batch.html"}
+      - {source: Delta, title: "Table deletes, updates, and merges (inclui SCD2)", url: "https://docs.delta.io/latest/delta-update.html"}
+      - {source: Delta, title: "Table utility commands (HISTORY, VACUUM, RESTORE, DETAIL)", url: "https://docs.delta.io/latest/delta-utility.html"}
+      - {source: Delta, title: "Optimizations (OPTIMIZE, Z-ORDER)", url: "https://docs.delta.io/latest/optimizations-oss.html"}
+      - {source: Databricks, title: "O que e Delta Lake", url: "https://docs.databricks.com/aws/en/delta/"}
+      - {source: Databricks, title: "Tutorial: Delta Lake", url: "https://docs.databricks.com/aws/en/delta/tutorial"}
+      - {source: Databricks, title: "Upsert com MERGE", url: "https://docs.databricks.com/aws/en/delta/merge"}
+      - {source: Databricks, title: "Historico e time travel", url: "https://docs.databricks.com/aws/en/delta/history"}
+      - {source: Databricks, title: "Schema evolution / update schema", url: "https://docs.databricks.com/aws/en/delta/update-schema"}
+      - {source: Databricks, title: "OPTIMIZE (compactacao)", url: "https://docs.databricks.com/aws/en/delta/optimize"}
+      - {source: Databricks, title: "VACUUM", url: "https://docs.databricks.com/aws/en/delta/vacuum"}
+      - {source: Databricks, title: "Data skipping e Z-order", url: "https://docs.databricks.com/aws/en/delta/data-skipping"}
+      - {source: Databricks, title: "Liquid clustering (sucessor do Z-order no Databricks)", url: "https://docs.databricks.com/aws/en/delta/clustering"}
+
+  - id: m06
+    title: Structured Streaming
+    notebook: notebooks/06_streaming.ipynb
+    summary: Fontes e sinks, output modes, janelas, watermark, checkpoints e foreachBatch com MERGE.
+    topics: [readStream, output modes, triggers, window, watermark, checkpoint, foreachBatch]
+    exercises:
+      - {id: m06.ex1, title: Contagem por tipo (memory sink), level: 1}
+      - {id: m06.ex2, title: Janelas com watermark para Delta, level: 3}
+      - {id: m06.ex3, title: Ultimo evento por cliente com foreachBatch, level: 3}
+    references:
+      - {source: Spark, title: "Structured Streaming Programming Guide", url: "https://spark.apache.org/docs/4.0.4/streaming/index.html"}
+      - {source: Spark, title: "APIs de streaming (fontes, sinks, janelas, watermark, foreachBatch)", url: "https://spark.apache.org/docs/4.0.4/streaming/apis-on-dataframes-and-datasets.html"}
+      - {source: Spark, title: "Integracao com Kafka", url: "https://spark.apache.org/docs/4.0.4/structured-streaming-kafka-integration.html"}
+      - {source: Delta, title: "Delta como fonte e sink de streaming", url: "https://docs.delta.io/latest/delta-streaming.html"}
+      - {source: Databricks, title: "Conceitos de Structured Streaming", url: "https://docs.databricks.com/aws/en/structured-streaming/concepts"}
+      - {source: Databricks, title: "Triggers", url: "https://docs.databricks.com/aws/en/structured-streaming/triggers"}
+      - {source: Databricks, title: "Output modes", url: "https://docs.databricks.com/aws/en/structured-streaming/output-mode"}
+      - {source: Databricks, title: "Watermarks", url: "https://docs.databricks.com/aws/en/structured-streaming/watermarks"}
+      - {source: Databricks, title: "foreachBatch", url: "https://docs.databricks.com/aws/en/structured-streaming/foreach"}
+      - {source: Databricks, title: "Delta Lake com streaming", url: "https://docs.databricks.com/aws/en/structured-streaming/delta-lake"}
+
+  - id: m07
+    title: Projeto Final - Medallion
+    notebook: notebooks/07_projeto_final.ipynb
+    summary: Pipeline bronze -> silver -> gold em Delta sobre o e-commerce.
+    topics: [medallion, bronze, silver, gold, auditoria]
+    exercises:
+      - {id: m07.ex1, title: Camada bronze com auditoria, level: 2}
+      - {id: m07.ex2, title: Camada silver enriquecida, level: 2}
+      - {id: m07.ex3, title: Camada gold - receita mensal por categoria, level: 2}
+    references:
+      - {source: Databricks, title: "Arquitetura medallion", url: "https://docs.databricks.com/aws/en/lakehouse/medallion"}
+      - {source: Databricks, title: "Coluna de metadados de arquivo (_metadata)", url: "https://docs.databricks.com/aws/en/ingestion/file-metadata-column"}
+      - {source: Databricks, title: "Auto Loader (ingestao incremental)", url: "https://docs.databricks.com/aws/en/ingestion/cloud-object-storage/auto-loader/"}
+      - {source: Databricks, title: "Expectations (qualidade de dados em pipelines)", url: "https://docs.databricks.com/aws/en/dlt/expectations"}
+      - {source: Delta, title: "Table deletes, updates, and merges", url: "https://docs.delta.io/latest/delta-update.html"}
+      - {source: Spark, title: "Submitting Applications (spark-submit)", url: "https://spark.apache.org/docs/4.0.4/submitting-applications.html"}

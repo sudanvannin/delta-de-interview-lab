@@ -1,0 +1,527 @@
+# Trilha Spark (PySpark 4, Spark local com Delta). Variaveis prontas no editor: spark, F, W (Window), T,
+# WORK (pasta temporaria) e cada tabela como DataFrame (orders, trips, ...) e temp view.
+# O aluno atribui o DataFrame final a `result`.
+track: spark
+exercises:
+  - id: spark.revenue-by-category
+    title: Revenue by category (DataFrame API)
+    level: easy
+    companies: [Amazon, Databricks]
+    tags: [groupBy, agg, join, countDistinct]
+    minutes: 10
+    tables: [orders, order_items, products]
+    prompt: |
+      Using the **DataFrame API** (no `spark.sql`), compute for each product category the number of
+      distinct `delivered` orders placed in **2026** and their revenue. Only valid items
+      (`quantity > 0` and `unit_price > 0`); revenue = `quantity * unit_price`.
+
+      **Output (`result`):** `category`, `orders`, `revenue` (rounded to 2).
+    starter: |
+      # DataFrames prontos: orders, order_items, products | F = pyspark.sql.functions
+      result = orders.limit(5)
+    solution: |
+      delivered = orders.filter((F.col("status") == "delivered") & (F.col("order_ts") >= "2026-01-01"))
+      items = order_items.filter((F.col("quantity") > 0) & (F.col("unit_price") > 0))
+      result = (
+          items.join(delivered, "order_id")
+          .join(products, "product_id")
+          .groupBy("category")
+          .agg(
+              F.countDistinct("order_id").alias("orders"),
+              F.round(F.sum(F.col("quantity") * F.col("unit_price")), 2).alias("revenue"),
+          )
+          .orderBy(F.desc("revenue"))
+      )
+    hints:
+      - "Filtre antes de juntar: menos linhas no shuffle."
+      - "F.countDistinct('order_id') conta pedidos depois do fan-out do join com itens."
+    explain: |
+      O basico que todo DE precisa escrever de olhos fechados. Fale em voz alta onde acontecem os shuffles
+      (joins e groupBy) e por que filtrar cedo ajuda (predicate pushdown no Parquet).
+
+  - id: spark.top-drivers
+    title: Top 3 drivers per city (Window)
+    level: medium
+    companies: [Uber]
+    tags: [Window, row_number, top-N]
+    minutes: 12
+    tables: [trips]
+    prompt: |
+      For **completed** trips requested in **June 2026**, find the top 3 drivers per city by number of
+      completed trips. Break ties by the smallest `driver_id` (exactly 3 per city).
+
+      **Output (`result`):** `city`, `driver_id`, `trips`, `rank` (1..3).
+    starter: |
+      result = trips.groupBy("city", "driver_id").count()
+    solution: |
+      june = trips.filter(
+          (F.col("status") == "completed")
+          & (F.col("requested_at") >= "2026-06-01")
+          & (F.col("requested_at") < "2026-07-01")
+      )
+      per_driver = june.groupBy("city", "driver_id").agg(F.count("*").alias("trips"))
+      w = W.partitionBy("city").orderBy(F.desc("trips"), F.asc("driver_id"))
+      result = (
+          per_driver.withColumn("rank", F.row_number().over(w))
+          .filter(F.col("rank") <= 3)
+      )
+    hints:
+      - "W.partitionBy('city').orderBy(F.desc('trips'), 'driver_id') e F.row_number().over(w)."
+    explain: |
+      Window em Spark faz shuffle por `partitionBy`: se uma cidade concentra os dados (NYC aqui), uma task
+      fica maior. Mencione isso e a diferenca row_number x rank x dense_rank.
+
+  - id: spark.sessionize
+    title: Sessionize clickstream (lag + running sum)
+    level: medium
+    companies: [Meta, Netflix]
+    tags: [Window, lag, sessionization]
+    minutes: 20
+    tables: [events]
+    prompt: |
+      For users with `user_id <= 100` and events between **2026-06-01 and 2026-06-03** (inclusive), split
+      the activity into sessions: a new session starts at the user's first event or after a gap of
+      **more than 30 minutes** since their previous event.
+
+      **Output (`result`):** `user_id`, `session_no` (1, 2, ... per user in time order), `session_start`,
+      `session_end`, `events`.
+    starter: |
+      w = W.partitionBy("user_id").orderBy("event_ts")
+      result = events.withColumn("prev_ts", F.lag("event_ts").over(w))
+    solution: |
+      e = events.filter(
+          (F.col("user_id") <= 100)
+          & (F.col("event_ts") >= "2026-06-01")
+          & (F.col("event_ts") < "2026-06-04")
+      )
+      w = W.partitionBy("user_id").orderBy("event_ts")
+      gap = F.col("event_ts").cast("long") - F.lag("event_ts").over(w).cast("long")
+      flagged = e.withColumn("is_new", F.when(gap.isNull() | (gap > 1800), 1).otherwise(0))
+      numbered = flagged.withColumn(
+          "session_no", F.sum("is_new").over(w.rowsBetween(W.unboundedPreceding, W.currentRow))
+      )
+      result = numbered.groupBy("user_id", "session_no").agg(
+          F.min("event_ts").alias("session_start"),
+          F.max("event_ts").alias("session_end"),
+          F.count("*").alias("events"),
+      )
+    hints:
+      - "timestamp.cast('long') da segundos desde a epoch; a diferenca com o lag e o gap."
+      - "A soma acumulada da flag 'nova sessao' (rowsBetween(unboundedPreceding, currentRow)) e o numero da sessao."
+    explain: |
+      Mesmo algoritmo do SQL. Em streaming voce usaria `session_window` com watermark. Follow-up: usuarios
+      com milhoes de eventos (bots) estouram uma particao da window; filtre/amostre antes.
+
+  - id: spark.dedupe-payments
+    title: Deduplicate an at-least-once feed
+    level: medium
+    companies: [Amazon, Uber]
+    tags: [dedupe, Window, row_number]
+    minutes: 12
+    tables: [raw_payments]
+    prompt: |
+      `raw_payments` receives every payment several times (status updates and exact duplicates).
+      Keep only the **latest version** of each payment (largest `ingested_at`).
+
+      **Output (`result`):** `payment_id`, `order_id`, `amount`, `status`. One row per `payment_id`.
+    starter: |
+      result = raw_payments.dropDuplicates(["payment_id"])
+    solution: |
+      w = W.partitionBy("payment_id").orderBy(F.desc("ingested_at"))
+      result = (
+          raw_payments.withColumn("rn", F.row_number().over(w))
+          .filter("rn = 1")
+          .select("payment_id", "order_id", "amount", "status")
+      )
+    hints:
+      - "dropDuplicates escolhe uma linha qualquer: nao garante a mais recente."
+      - "row_number sobre partitionBy(payment_id).orderBy(desc(ingested_at)) e fique com rn = 1."
+    explain: |
+      `dropDuplicates` nao e deterministico quanto a qual linha sobra. Para "a mais recente" use window ou
+      `max_by(struct, ingested_at)`. Em Delta, isso vira um MERGE com a condicao de versao.
+
+  - id: spark.broadcast-join
+    title: Force a broadcast join
+    level: medium
+    companies: [Databricks, Netflix]
+    tags: [broadcast, join strategies, explain]
+    minutes: 12
+    tables: [trips, drivers]
+    conf: {spark.sql.autoBroadcastJoinThreshold: -1}
+    check:
+      plan_contains: [BroadcastHashJoin]
+    prompt: |
+      Automatic broadcast is **disabled** in this exercise (`autoBroadcastJoinThreshold = -1`), so Spark
+      falls back to a sort-merge join with a shuffle on both sides. `drivers` is tiny.
+
+      For completed trips requested in June 2026, compute per `vehicle_type` the number of trips and the
+      average fare, making Spark **broadcast** `drivers`.
+
+      **Output (`result`):** `vehicle_type`, `completed_trips`, `avg_fare` (rounded to 2).
+      The check also inspects the physical plan (`BroadcastHashJoin`). Use **Executar** and the *Plano* tab.
+    starter: |
+      june = trips.filter((F.col("status") == "completed") & (F.col("requested_at") >= "2026-06-01")
+                          & (F.col("requested_at") < "2026-07-01"))
+      result = (
+          june.join(drivers.select("driver_id", "vehicle_type"), "driver_id")
+          .groupBy("vehicle_type")
+          .agg(F.count("*").alias("completed_trips"), F.round(F.avg("fare"), 2).alias("avg_fare"))
+      )
+    solution: |
+      june = trips.filter((F.col("status") == "completed") & (F.col("requested_at") >= "2026-06-01")
+                          & (F.col("requested_at") < "2026-07-01"))
+      result = (
+          june.join(F.broadcast(drivers.select("driver_id", "vehicle_type")), "driver_id")
+          .groupBy("vehicle_type")
+          .agg(F.count("*").alias("completed_trips"), F.round(F.avg("fare"), 2).alias("avg_fare"))
+      )
+    hints:
+      - "F.broadcast(df) e um hint: manda a tabela pequena inteira para cada executor."
+      - "Em SQL: SELECT /*+ BROADCAST(d) */ ..."
+    explain: |
+      Broadcast hash join elimina o shuffle do lado grande. Riscos: broadcast de tabela grande estoura a
+      memoria do driver/executores. Saiba citar o threshold (10MB padrao) e que o AQE pode converter
+      sort-merge em broadcast em tempo de execucao quando as estatisticas reais sao pequenas.
+
+  - id: spark.avoid-udf
+    title: Replace a Python UDF with built-ins
+    level: medium
+    companies: [Databricks, Meta]
+    tags: [UDF, performance, built-in functions]
+    minutes: 12
+    tables: [trips]
+    check:
+      plan_excludes: [BatchEvalPython, ArrowEvalPython]
+    prompt: |
+      The starter code works but uses **Python UDFs**, which serialize every row to a Python worker.
+      Rewrite it with built-in functions only. For completed trips requested between 2026-06-01 and
+      2026-06-07 (inclusive):
+
+      - `city_code`: first 3 letters of the city with spaces removed, upper case (`New York` -> `NEW`, `Sao Paulo` -> `SAO`)
+      - `fare_bucket`: `low` if fare < 15, `mid` if fare < 40, otherwise `high`
+
+      **Output (`result`):** `trip_id`, `city_code`, `fare_bucket`.
+      The check rejects plans with `BatchEvalPython` / `ArrowEvalPython`.
+    starter: |
+      @F.udf("string")
+      def city_code(city):
+          return city.replace(" ", "")[:3].upper()
+
+      @F.udf("string")
+      def fare_bucket(fare):
+          return "low" if fare < 15 else ("mid" if fare < 40 else "high")
+
+      week = trips.filter((F.col("status") == "completed") & (F.col("requested_at") >= "2026-06-01")
+                          & (F.col("requested_at") < "2026-06-08"))
+      result = week.select("trip_id", city_code("city").alias("city_code"), fare_bucket("fare").alias("fare_bucket"))
+    solution: |
+      week = trips.filter((F.col("status") == "completed") & (F.col("requested_at") >= "2026-06-01")
+                          & (F.col("requested_at") < "2026-06-08"))
+      result = week.select(
+          "trip_id",
+          F.upper(F.substring(F.regexp_replace("city", " ", ""), 1, 3)).alias("city_code"),
+          F.when(F.col("fare") < 15, "low").when(F.col("fare") < 40, "mid").otherwise("high").alias("fare_bucket"),
+      )
+    hints:
+      - "F.regexp_replace + F.substring(col, 1, 3) + F.upper."
+      - "F.when(...).when(...).otherwise(...) substitui o if/else."
+    explain: |
+      UDF Python e caixa-preta para o Catalyst (sem pushdown, sem codegen) e paga serializacao JVM <-> Python.
+      Ordem de preferencia: funcao built-in > pandas UDF (Arrow, vetorizada) > UDF Python linha a linha.
+
+  - id: spark.pivot-vehicles
+    title: Pivot trips by vehicle type
+    level: medium
+    companies: [Uber]
+    tags: [pivot, join, na.fill]
+    minutes: 12
+    tables: [trips, drivers]
+    prompt: |
+      Count **completed** trips requested in Q2 2026 (April to June) per city and vehicle type, with one
+      column per vehicle type in this exact order: `UberX`, `Comfort`, `XL`, `Black`. Missing combinations are 0.
+      The trip's city is `trips.city`; the vehicle type comes from `drivers`.
+
+      **Output (`result`):** `city`, `UberX`, `Comfort`, `XL`, `Black`.
+    starter: |
+      result = trips.groupBy("city").count()
+    solution: |
+      q2 = trips.filter((F.col("status") == "completed") & (F.col("requested_at") >= "2026-04-01")
+                        & (F.col("requested_at") < "2026-07-01"))
+      result = (
+          q2.join(drivers.select("driver_id", "vehicle_type"), "driver_id")
+          .groupBy("city")
+          .pivot("vehicle_type", ["UberX", "Comfort", "XL", "Black"])
+          .count()
+          .na.fill(0)
+      )
+    hints:
+      - "drivers tambem tem coluna city: selecione so driver_id e vehicle_type antes do join para evitar ambiguidade."
+      - "Passe a lista de valores para pivot(): evita um job extra para descobrir os valores e fixa a ordem das colunas."
+    explain: |
+      `pivot` sem lista de valores dispara um job para coletar os distintos. Com a lista, e um passo so e
+      a ordem das colunas fica deterministica.
+
+  - id: spark.amenity-arrays
+    title: Arrays and collections
+    level: medium
+    companies: [Airbnb]
+    tags: [collect_set, array functions]
+    minutes: 12
+    tables: [listings, listing_amenities]
+    prompt: |
+      For listings in **Lisbon**, build one row per listing with its amenities.
+
+      **Output (`result`):** `listing_id`, `n_amenities`, `amenities` (the amenity names sorted
+      alphabetically and joined with `,`), `has_pool` (boolean).
+    starter: |
+      result = listing_amenities.groupBy("listing_id").count()
+    solution: |
+      lisbon = listings.filter(F.col("city") == "Lisbon").select("listing_id")
+      grouped = listing_amenities.join(lisbon, "listing_id").groupBy("listing_id").agg(
+          F.array_sort(F.collect_set("amenity")).alias("arr")
+      )
+      result = grouped.select(
+          "listing_id",
+          F.size("arr").alias("n_amenities"),
+          F.array_join("arr", ",").alias("amenities"),
+          F.array_contains("arr", "pool").alias("has_pool"),
+      )
+    hints:
+      - "collect_set agrupa em array; array_sort, array_join, size e array_contains fazem o resto."
+    explain: |
+      Funcoes de array evitam explode + groupBy de novo. O inverso (array -> linhas) e `explode`.
+      Cuidado: collect_list/collect_set trazem tudo de um grupo para uma linha; grupos enormes estouram memoria.
+
+  - id: spark.rolling-7d
+    title: 7-day rolling revenue (rangeBetween)
+    level: hard
+    companies: [Amazon, Netflix]
+    tags: [Window, rangeBetween, time series]
+    minutes: 20
+    tables: [orders, order_items, products]
+    prompt: |
+      Daily revenue per category from `delivered` and `shipped` orders (valid items only:
+      `quantity > 0 AND unit_price > 0`). For every day of **June 2026** on which a category has revenue,
+      also compute the revenue of the **7 calendar days ending on that day** (the day and the 6 before,
+      including days in May). Days without revenue are missing from the series, so the window must be
+      based on dates, not rows.
+
+      **Output (`result`):** `category`, `day` (DATE), `revenue`, `revenue_7d` (both rounded to 2).
+    starter: |
+      result = orders.withColumn("day", F.to_date("order_ts"))
+    solution: |
+      valid = order_items.filter((F.col("quantity") > 0) & (F.col("unit_price") > 0))
+      o = orders.filter(F.col("status").isin("delivered", "shipped") & (F.col("order_ts") >= "2026-05-20"))
+      daily = (
+          valid.join(o, "order_id").join(products, "product_id")
+          .withColumn("day", F.to_date("order_ts"))
+          .groupBy("category", "day")
+          .agg(F.sum(F.col("quantity") * F.col("unit_price")).alias("revenue"))
+          .withColumn("day_num", F.datediff("day", F.lit("2000-01-01")))
+      )
+      w = W.partitionBy("category").orderBy("day_num").rangeBetween(-6, 0)
+      result = (
+          daily.withColumn("revenue_7d", F.sum("revenue").over(w))
+          .filter((F.col("day") >= "2026-06-01") & (F.col("day") <= "2026-06-30"))
+          .select("category", "day", F.round("revenue", 2).alias("revenue"),
+                  F.round("revenue_7d", 2).alias("revenue_7d"))
+      )
+    hints:
+      - "rowsBetween(-6, 0) conta linhas; com dias faltando ele pega mais de 7 dias. Use rangeBetween sobre um numero de dia."
+      - "F.datediff('day', F.lit('2000-01-01')) transforma a data num inteiro ordenavel."
+      - "Calcule a window antes de filtrar junho."
+    explain: |
+      ROWS x RANGE e pergunta frequente. rangeBetween exige ordenar por um tipo numerico (ou intervalo em SQL:
+      `RANGE BETWEEN INTERVAL 6 DAYS PRECEDING AND CURRENT ROW`).
+
+  - id: spark.parse-json
+    title: Parse and explode nested JSON
+    level: medium
+    companies: [Airbnb, Uber]
+    tags: [from_json, explode, semi-structured, corrupt records]
+    minutes: 15
+    tables: []
+    setup: |
+      import json, random
+      _rnd = random.Random(7)
+      _lines = []
+      for i in range(1, 301):
+          rec = {
+              "event_id": i,
+              "user": {"id": _rnd.randint(1, 50), "country": _rnd.choice(["BR", "US", "IN"])},
+              "device": {"os": _rnd.choice(["ios", "android", "web"]), "version": f"{_rnd.randint(10, 17)}.{_rnd.randint(0, 9)}"},
+              "items": [{"sku": f"SKU-{_rnd.randint(1, 20)}", "qty": _rnd.randint(1, 3), "price": round(_rnd.uniform(5, 80), 2)}
+                        for _ in range(_rnd.randint(0, 3))],
+          }
+          line = json.dumps(rec)
+          _lines.append(line[: len(line) // 2] if i % 37 == 0 else line)
+      raw_json = spark.createDataFrame([(l,) for l in _lines], "value STRING")
+    prompt: |
+      `raw_json` (already defined) has one JSON document per row in the column `value`, shaped like:
+
+      ```json
+      {"event_id": 1, "user": {"id": 7, "country": "BR"},
+       "device": {"os": "ios", "version": "14.2"},
+       "items": [{"sku": "SKU-3", "qty": 2, "price": 19.9}]}
+      ```
+
+      Some rows are **truncated/corrupt** and must be dropped. Produce one row per item
+      (events with no items produce no rows).
+
+      **Output (`result`):** `event_id`, `user_id`, `os`, `sku`, `qty`, `line_total` (qty * price, rounded to 2).
+    starter: |
+      raw_json.show(3, truncate=False)
+      result = raw_json
+    solution: |
+      schema = ("event_id INT, user STRUCT<id: INT, country: STRING>, device STRUCT<os: STRING, version: STRING>, "
+                "items ARRAY<STRUCT<sku: STRING, qty: INT, price: DOUBLE>>")
+      parsed = raw_json.select(F.from_json("value", schema).alias("e")).filter(F.col("e.event_id").isNotNull())
+      exploded = parsed.select(
+          F.col("e.event_id").alias("event_id"),
+          F.col("e.user.id").alias("user_id"),
+          F.col("e.device.os").alias("os"),
+          F.explode("e.items").alias("item"),
+      )
+      result = exploded.select(
+          "event_id", "user_id", "os",
+          F.col("item.sku").alias("sku"),
+          F.col("item.qty").alias("qty"),
+          F.round(F.col("item.qty") * F.col("item.price"), 2).alias("line_total"),
+      )
+    hints:
+      - "F.from_json(col, schema_ddl) com um schema DDL em string; registro corrompido vira NULL."
+      - "F.explode ignora arrays vazios/nulos (explode_outer manteria a linha)."
+    explain: |
+      Sempre passe o schema para JSON em producao (inferencia le os dados duas vezes e muda com o tempo).
+      Registros corrompidos: modo PERMISSIVE + coluna _corrupt_record ou quarentena. explode x explode_outer.
+
+  - id: spark.partitioned-write
+    title: Write a partitioned dataset
+    level: medium
+    companies: [Databricks, Amazon]
+    tags: [partitionBy, write modes, Parquet]
+    minutes: 12
+    tables: [bookings, listings]
+    check:
+      mode: assert
+      assert: |
+        import os
+        path = WORK + "/bookings_by_city"
+        assert os.path.isdir(path), "Nao encontrei a pasta WORK + '/bookings_by_city'."
+        dirs = sorted(d for d in os.listdir(path) if d.startswith("city="))
+        assert len(dirs) == 6, f"Esperava 6 particoes city=..., achei {len(dirs)}: {dirs}"
+        back = spark.read.parquet(path)
+        expected = bookings.filter("status = 'confirmed' AND checkin >= '2026-01-01'").count()
+        got = back.count()
+        assert got == expected, f"Esperava {expected} linhas, li {got}."
+        assert "city" in back.columns, "A coluna de particao city deveria voltar na leitura."
+        assert back.filter("status <> 'confirmed'").count() == 0, "Ha reservas nao confirmadas no resultado."
+        files = [f for d in dirs for f in os.listdir(os.path.join(path, d)) if f.endswith(".parquet")]
+        assert len(files) <= 12, f"{len(files)} arquivos para 6 particoes: evite arquivos pequenos (repartition por city)."
+    prompt: |
+      Write all **confirmed** bookings with `checkin` in 2026, enriched with the listing's `city`, as
+      Parquet **partitioned by `city`** into the folder `WORK + "/bookings_by_city"` (overwrite mode).
+
+      Avoid the small-files problem: at most 2 files per partition.
+      There is no `result` here: the check reads the folder back.
+    starter: |
+      df = bookings.filter("status = 'confirmed'")
+      df.write.mode("overwrite").parquet(WORK + "/bookings_by_city")
+    solution: |
+      df = (
+          bookings.filter((F.col("status") == "confirmed") & (F.col("checkin") >= "2026-01-01"))
+          .join(listings.select("listing_id", "city"), "listing_id")
+      )
+      (df.repartition("city")
+         .write.mode("overwrite")
+         .partitionBy("city")
+         .parquet(WORK + "/bookings_by_city"))
+    hints:
+      - "df.write.partitionBy('city') cria pastas city=<valor>."
+      - "Sem repartition('city'), cada task escreve um arquivo em cada particao que ela tocar: muitos arquivos pequenos."
+    explain: |
+      partitionBy define o layout em disco (partition pruning na leitura); repartition define as tasks que
+      escrevem. Escolha colunas de particao com cardinalidade baixa (data, pais), nunca ids.
+
+  - id: spark.sql-median
+    title: Spark SQL over temp views
+    level: easy
+    companies: [Databricks, Netflix]
+    tags: [spark.sql, temp views, median]
+    minutes: 8
+    tables: [trips]
+    prompt: |
+      Every table is also registered as a temp view. Using **`spark.sql`**, compute for completed trips
+      requested in June 2026, per city: number of trips and the median fare.
+
+      **Output (`result`):** `city`, `trips`, `median_fare` (rounded to 2).
+    starter: |
+      result = spark.sql("SELECT city, COUNT(*) FROM trips GROUP BY city")
+    solution: |
+      result = spark.sql("""
+          SELECT city,
+                 COUNT(*) AS trips,
+                 ROUND(median(fare), 2) AS median_fare
+          FROM trips
+          WHERE status = 'completed'
+            AND requested_at >= '2026-06-01' AND requested_at < '2026-07-01'
+          GROUP BY city
+      """)
+    hints:
+      - "median(x) existe no Spark 3.4+; percentile_approx(x, 0.5) e a versao aproximada e barata."
+    explain: |
+      DataFrame API e Spark SQL geram o mesmo plano (Catalyst). Use o que ficar mais legivel.
+
+  - id: spark.delta-merge
+    title: Upsert into Delta with MERGE
+    level: hard
+    companies: [Databricks, Airbnb]
+    tags: [Delta Lake, MERGE, upsert, lakehouse]
+    minutes: 20
+    tables: [drivers]
+    setup: |
+      from delta.tables import DeltaTable
+      (drivers.filter("driver_id <= 200").select("driver_id", "city", "vehicle_type", "rating")
+          .write.format("delta").mode("overwrite").save(WORK + "/dim_driver"))
+      driver_updates = (
+          drivers.filter("driver_id > 180")
+          .select("driver_id", "city",
+                  F.when(F.col("driver_id") % 5 == 0, "Black").otherwise(F.col("vehicle_type")).alias("vehicle_type"),
+                  F.round(F.col("rating") - 0.1, 2).alias("rating"),
+                  (F.col("driver_id") % 17 == 0).alias("is_deleted"))
+      )
+    check:
+      mode: state
+      state: 'spark.read.format("delta").load(WORK + "/dim_driver").orderBy("driver_id")'
+    prompt: |
+      A Delta table with drivers 1..200 exists at `WORK + "/dim_driver"` (columns `driver_id`, `city`,
+      `vehicle_type`, `rating`). The DataFrame `driver_updates` (already defined) has drivers 181..250 with
+      new values and an `is_deleted` flag.
+
+      Apply it with a single Delta **MERGE** on `driver_id`:
+      - matched and `is_deleted` -> delete
+      - matched otherwise -> update `city`, `vehicle_type`, `rating`
+      - not matched and not deleted -> insert (`driver_id`, `city`, `vehicle_type`, `rating`)
+
+      The check reads the Delta table after your code. `DeltaTable` is already imported.
+    starter: |
+      target = DeltaTable.forPath(spark, WORK + "/dim_driver")
+      target.toDF().show(5)
+    solution: |
+      target = DeltaTable.forPath(spark, WORK + "/dim_driver")
+      (target.alias("t")
+          .merge(driver_updates.alias("s"), "t.driver_id = s.driver_id")
+          .whenMatchedDelete(condition="s.is_deleted")
+          .whenMatchedUpdate(set={"city": "s.city", "vehicle_type": "s.vehicle_type", "rating": "s.rating"})
+          .whenNotMatchedInsert(condition="NOT s.is_deleted", values={
+              "driver_id": "s.driver_id", "city": "s.city",
+              "vehicle_type": "s.vehicle_type", "rating": "s.rating"})
+          .execute())
+    hints:
+      - "DeltaTable.forPath(spark, path).alias('t').merge(src.alias('s'), 't.driver_id = s.driver_id')."
+      - "A ordem das clausulas importa: o whenMatchedDelete com condicao vem antes do whenMatchedUpdate."
+      - "Em SQL: MERGE INTO delta.`path` t USING updates s ON ... WHEN MATCHED AND s.is_deleted THEN DELETE ..."
+    explain: |
+      MERGE e o coracao de upserts/CDC/SCD em lakehouse. Pontos de entrevista: a origem nao pode ter chave
+      duplicada (erro de multiplos matches), MERGE reescreve arquivos inteiros (custo: particione/cluster pela
+      chave) e deletion vectors reduzem esse custo.

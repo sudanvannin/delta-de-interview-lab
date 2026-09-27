@@ -1,0 +1,961 @@
+# Trilha SQL. Dialeto: DuckDB (muito proximo de PostgreSQL). A correcao compara seu resultado com o da
+# solucao de referencia: nomes de coluna nao importam, quantidade/ordem das colunas sim; ordem das linhas
+# so importa quando check.ordered = true; numeros com tolerancia de 0.01.
+track: sql
+exercises:
+  - id: sql.monthly-revenue
+    title: Monthly revenue
+    level: easy
+    companies: [Amazon]
+    tags: [GROUP BY, date_trunc, fan-out]
+    minutes: 10
+    tables: [orders, order_items]
+    prompt: |
+      Finance wants a monthly revenue report for **2025**.
+
+      Consider only orders with status `delivered` or `shipped`, and only valid line items
+      (`quantity > 0` and `unit_price > 0`). Revenue of a line item is `quantity * unit_price`.
+
+      **Output:** `month` (first day of the month, DATE), `orders` (number of distinct orders),
+      `revenue` (rounded to 2 decimals). One row per month, ordered by month.
+    starter: |
+      -- orders(order_id, customer_id, order_ts, status, channel)
+      -- order_items(order_id, product_id, quantity, unit_price)
+      SELECT *
+      FROM orders
+      LIMIT 10;
+    solution: |
+      SELECT date_trunc('month', o.order_ts)::DATE AS month,
+             COUNT(DISTINCT o.order_id)            AS orders,
+             ROUND(SUM(oi.quantity * oi.unit_price), 2) AS revenue
+      FROM orders o
+      JOIN order_items oi ON oi.order_id = o.order_id
+      WHERE o.status IN ('delivered', 'shipped')
+        AND o.order_ts >= '2025-01-01' AND o.order_ts < '2026-01-01'
+        AND oi.quantity > 0 AND oi.unit_price > 0
+      GROUP BY 1
+      ORDER BY 1;
+    hints:
+      - "`date_trunc('month', ts)` devolve o primeiro instante do mes; faca cast para DATE."
+      - "Depois do JOIN com order_items cada pedido vira N linhas: use COUNT(DISTINCT order_id)."
+      - "Filtre datas com intervalo semiaberto (>= inicio AND < fim) em vez de YEAR(ts) = 2025: assim o otimizador consegue usar particoes/indices."
+    explain: |
+      O ponto de atencao e o **fan-out**: o join 1:N multiplica os pedidos, entao `COUNT(*)` contaria itens, nao pedidos.
+      Follow-ups comuns: "e se quisermos meses sem vendas aparecendo com zero?" (gere um calendario e faca LEFT JOIN),
+      "como isso escala com bilhoes de linhas?" (particionar por data, pre-agregar por dia).
+
+  - id: sql.dup-emails
+    title: Duplicate e-mails
+    level: easy
+    companies: [Amazon, Google]
+    tags: [data quality, GROUP BY, HAVING, string functions]
+    minutes: 8
+    tables: [customers]
+    prompt: |
+      Marketing suspects the same e-mail was used to create more than one account.
+      Two e-mails are the same if they match after trimming spaces and lower-casing.
+
+      **Output:** `email` (normalized), `accounts` (number of customers using it). Only e-mails used by
+      more than one customer. Ignore customers without e-mail. Order by `accounts` desc, then `email`.
+    starter: |
+      SELECT email, COUNT(*)
+      FROM customers
+      GROUP BY email;
+    solution: |
+      SELECT lower(trim(email)) AS email,
+             COUNT(*)           AS accounts
+      FROM customers
+      WHERE email IS NOT NULL
+      GROUP BY 1
+      HAVING COUNT(*) > 1
+      ORDER BY accounts DESC, email;
+    hints:
+      - "Normalize com lower(trim(email)) e agrupe pela expressao normalizada."
+      - "Filtro sobre agregado vai no HAVING, nao no WHERE."
+    explain: |
+      Deduplicacao comeca pela **chave normalizada**. Em producao voce guardaria a regra de normalizacao em um
+      unico lugar (macro dbt / UDF) para todos os pipelines usarem a mesma.
+
+  - id: sql.customers-no-orders
+    title: Customers who never ordered
+    level: easy
+    companies: [Amazon, Google]
+    tags: [anti-join, LEFT JOIN, NOT EXISTS]
+    minutes: 6
+    tables: [customers, orders]
+    prompt: |
+      List customers that have **never placed an order** (of any status).
+
+      **Output:** `customer_id`, `name`, `country`. Order by `customer_id`.
+    starter: |
+      SELECT c.customer_id, c.name, c.country
+      FROM customers c;
+    solution: |
+      SELECT c.customer_id, c.name, c.country
+      FROM customers c
+      WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)
+      ORDER BY c.customer_id;
+    hints:
+      - "Anti-join: LEFT JOIN ... WHERE o.order_id IS NULL, ou NOT EXISTS."
+      - "Cuidado com NOT IN quando a subconsulta pode ter NULL: o resultado vira vazio."
+    explain: |
+      `NOT EXISTS` e `LEFT JOIN ... IS NULL` sao equivalentes aqui e viram um anti-join no plano.
+      `NOT IN (subquery)` e armadilha classica: se a subconsulta devolver um NULL, nenhuma linha passa.
+
+  - id: sql.acceptance-rate
+    title: Friend request acceptance rate
+    level: easy
+    companies: [Meta]
+    tags: [conditional aggregation, COUNT, division]
+    minutes: 8
+    tables: [friend_requests]
+    prompt: |
+      For friend requests **sent** between 2026-06-01 and 2026-06-07 (inclusive), compute the daily
+      acceptance rate. A request is accepted when `accepted_at` is not null (no matter when it was accepted).
+
+      **Output:** `sent_date`, `requests`, `accepted`, `acceptance_rate` (accepted / requests, rounded to 2).
+      Order by `sent_date`.
+    starter: |
+      SELECT *
+      FROM friend_requests
+      LIMIT 20;
+    solution: |
+      SELECT sent_at::DATE           AS sent_date,
+             COUNT(*)                AS requests,
+             COUNT(accepted_at)      AS accepted,
+             ROUND(COUNT(accepted_at) * 1.0 / COUNT(*), 2) AS acceptance_rate
+      FROM friend_requests
+      WHERE sent_at >= '2026-06-01' AND sent_at < '2026-06-08'
+      GROUP BY 1
+      ORDER BY 1;
+    hints:
+      - "COUNT(coluna) ignora NULL: COUNT(accepted_at) ja conta os aceitos."
+      - "Em PostgreSQL, inteiro / inteiro trunca. Multiplique por 1.0 para nao depender do dialeto."
+    explain: |
+      Pergunta classica do phone screen da Meta. Diga em voz alta a definicao de "aceito" e o recorte de datas
+      antes de escrever: o entrevistador avalia se voce esclarece ambiguidades (aceito ate quando? e duplicatas?).
+
+  - id: sql.ctr-by-ad
+    title: Click-through rate by ad
+    level: easy
+    companies: [Meta, Google]
+    tags: [FILTER, conditional aggregation, HAVING]
+    minutes: 10
+    tables: [ads, ad_events]
+    prompt: |
+      Compute the CTR of each ad in June 2026. CTR = clicks / impressions.
+      Only ads with **at least 100 impressions**.
+
+      **Output:** `ad_id`, `advertiser`, `impressions`, `clicks`, `ctr_pct` (100 * clicks / impressions,
+      rounded to 2). Order by `ctr_pct` desc.
+    starter: |
+      SELECT ad_id, event_type, COUNT(*)
+      FROM ad_events
+      GROUP BY 1, 2;
+    solution: |
+      SELECT a.ad_id,
+             a.advertiser,
+             SUM(CASE WHEN e.event_type = 'impression' THEN 1 ELSE 0 END) AS impressions,
+             SUM(CASE WHEN e.event_type = 'click' THEN 1 ELSE 0 END)      AS clicks,
+             ROUND(100.0 * SUM(CASE WHEN e.event_type = 'click' THEN 1 ELSE 0 END)
+                   / SUM(CASE WHEN e.event_type = 'impression' THEN 1 ELSE 0 END), 2) AS ctr_pct
+      FROM ads a
+      JOIN ad_events e ON e.ad_id = a.ad_id
+      WHERE e.event_ts >= '2026-06-01' AND e.event_ts < '2026-07-01'
+      GROUP BY a.ad_id, a.advertiser
+      HAVING SUM(CASE WHEN e.event_type = 'impression' THEN 1 ELSE 0 END) >= 100
+      ORDER BY ctr_pct DESC;
+    hints:
+      - "Agregacao condicional: SUM(CASE WHEN event_type = 'click' THEN 1 ELSE 0 END). No DuckDB/Postgres tambem existe COUNT(*) FILTER (WHERE ...)."
+      - "O limite de 100 impressoes e um filtro sobre agregado: HAVING."
+    explain: |
+      Agregacao condicional e o "pivot manual" mais cobrado em entrevista. Follow-up: "como calcular CTR em tempo real
+      para 1 bilhao de eventos/dia?" (agregacao em janela no streaming + dedupe de cliques).
+
+  - id: sql.second-salary
+    title: Second highest salary per department
+    level: medium
+    companies: [Google, Amazon]
+    tags: [DENSE_RANK, LEFT JOIN, NULL handling]
+    minutes: 12
+    tables: [employees, departments]
+    prompt: |
+      For **every department**, return the second highest **distinct** salary.
+      Departments with fewer than two distinct salaries must still appear, with NULL.
+
+      **Output:** `dept_name`, `second_highest_salary`. Order by `dept_name`.
+    starter: |
+      SELECT d.dept_name, MAX(e.salary)
+      FROM departments d
+      JOIN employees e ON e.dept_id = d.dept_id
+      GROUP BY d.dept_name;
+    solution: |
+      WITH ranked AS (
+          SELECT dept_id, salary,
+                 DENSE_RANK() OVER (PARTITION BY dept_id ORDER BY salary DESC) AS rnk
+          FROM employees
+          WHERE dept_id IS NOT NULL
+      )
+      SELECT d.dept_name, MAX(r.salary) AS second_highest_salary
+      FROM departments d
+      LEFT JOIN ranked r ON r.dept_id = d.dept_id AND r.rnk = 2
+      GROUP BY d.dept_name
+      ORDER BY d.dept_name;
+    hints:
+      - "Salario distinto -> DENSE_RANK (ROW_NUMBER e RANK erram quando ha empate)."
+      - "Para manter departamentos sem 2o salario, parta de departments e faca LEFT JOIN com a condicao rnk = 2 dentro do ON."
+    explain: |
+      Tres armadilhas: empate (use DENSE_RANK), departamento sem segundo salario (LEFT JOIN com o filtro no ON, nao
+      no WHERE, senao vira INNER JOIN) e o CEO sem departamento. Saiba explicar a diferenca ROW_NUMBER x RANK x DENSE_RANK.
+
+  - id: sql.top3-products
+    title: Top 3 products per category
+    level: medium
+    companies: [Amazon]
+    tags: [window functions, DENSE_RANK, top-N per group]
+    minutes: 12
+    tables: [orders, order_items, products]
+    prompt: |
+      For each category, find the top 3 products by **2025 revenue** from `delivered` orders
+      (valid items only: `quantity > 0 AND unit_price > 0`). If products tie, they share the rank.
+
+      **Output:** `category`, `product_name`, `revenue` (rounded to 2), `rnk` (1..3, dense).
+      Order by `category`, `rnk`.
+    starter: |
+      SELECT p.category, p.name, SUM(oi.quantity * oi.unit_price) AS revenue
+      FROM order_items oi
+      JOIN products p ON p.product_id = oi.product_id
+      GROUP BY 1, 2;
+    solution: |
+      WITH revenue AS (
+          SELECT p.category, p.name AS product_name, SUM(oi.quantity * oi.unit_price) AS revenue
+          FROM order_items oi
+          JOIN orders o   ON o.order_id = oi.order_id
+          JOIN products p ON p.product_id = oi.product_id
+          WHERE o.status = 'delivered'
+            AND o.order_ts >= '2025-01-01' AND o.order_ts < '2026-01-01'
+            AND oi.quantity > 0 AND oi.unit_price > 0
+          GROUP BY 1, 2
+      ), ranked AS (
+          SELECT *, DENSE_RANK() OVER (PARTITION BY category ORDER BY revenue DESC) AS rnk
+          FROM revenue
+      )
+      SELECT category, product_name, ROUND(revenue, 2) AS revenue, rnk
+      FROM ranked
+      WHERE rnk <= 3
+      ORDER BY category, rnk;
+    hints:
+      - "Agregue primeiro (CTE), ranqueie depois: window function roda depois do GROUP BY."
+      - "Nao da para filtrar pelo alias da window no WHERE do mesmo SELECT; use uma CTE/subquery (ou QUALIFY no DuckDB/Snowflake/Databricks)."
+    explain: |
+      Padrao "top-N por grupo". Mencione o `QUALIFY` (DuckDB, Snowflake, Databricks, BigQuery) como atalho e que em
+      Spark isso vira `Window.partitionBy(...).orderBy(...)` + `row_number/dense_rank`.
+
+  - id: sql.dau-rolling
+    title: DAU with 7-day rolling average
+    level: medium
+    companies: [Meta]
+    tags: [window frame, ROWS BETWEEN, metrics]
+    minutes: 15
+    tables: [events]
+    prompt: |
+      Compute **daily active users** (distinct users with any event) for each day of **June 2026** and
+      the 7-day rolling average of DAU (the day itself plus the 6 previous days).
+      The rolling window for June 1st must use the last days of May.
+
+      **Output:** `day`, `dau`, `dau_7d_avg` (rounded to 2). Order by `day`.
+    starter: |
+      SELECT event_ts::DATE AS day, COUNT(*) AS events
+      FROM events
+      GROUP BY 1
+      ORDER BY 1;
+    solution: |
+      WITH daily AS (
+          SELECT event_ts::DATE AS day, COUNT(DISTINCT user_id) AS dau
+          FROM events
+          GROUP BY 1
+      ), rolled AS (
+          SELECT day, dau,
+                 AVG(dau) OVER (ORDER BY day ROWS BETWEEN 6 PRECEDING AND CURRENT ROW) AS dau_7d_avg
+          FROM daily
+      )
+      SELECT day, dau, ROUND(dau_7d_avg, 2) AS dau_7d_avg
+      FROM rolled
+      WHERE day BETWEEN '2026-06-01' AND '2026-06-30'
+      ORDER BY day;
+    hints:
+      - "Calcule o DAU de todos os dias primeiro e so filtre junho DEPOIS da window; se filtrar antes, 1o de junho perde o historico."
+      - "Frame: ROWS BETWEEN 6 PRECEDING AND CURRENT ROW."
+      - "ROWS conta linhas; se faltar um dia na serie, a janela 'anda' mais de 7 dias. Com RANGE e intervalo de datas isso nao acontece."
+    explain: |
+      A pegadinha e a **ordem de execucao**: WHERE roda antes da window. Por isso a janela e calculada numa CTE e o
+      recorte de junho vem depois. Follow-up: dias sem usuarios (gere um calendario) e ROWS x RANGE.
+
+  - id: sql.cancel-rate-city
+    title: Cancellation rate by city
+    level: medium
+    companies: [Uber]
+    tags: [conditional aggregation, AVG with NULLs]
+    minutes: 10
+    tables: [trips]
+    prompt: |
+      For trips **requested in Q2 2026** (April to June), compute per city:
+      total requested trips, the cancellation percentage (cancelled by rider **or** driver) and the
+      average fare of completed trips.
+
+      **Output:** `city`, `trips`, `cancel_pct` (rounded to 2), `avg_completed_fare` (rounded to 2).
+      Order by `cancel_pct` desc.
+    starter: |
+      SELECT city, status, COUNT(*)
+      FROM trips
+      GROUP BY 1, 2
+      ORDER BY 1, 2;
+    solution: |
+      SELECT city,
+             COUNT(*) AS trips,
+             ROUND(100.0 * SUM(CASE WHEN status IN ('cancelled_by_rider', 'cancelled_by_driver') THEN 1 ELSE 0 END)
+                   / COUNT(*), 2) AS cancel_pct,
+             ROUND(AVG(CASE WHEN status = 'completed' THEN fare END), 2) AS avg_completed_fare
+      FROM trips
+      WHERE requested_at >= '2026-04-01' AND requested_at < '2026-07-01'
+      GROUP BY city
+      ORDER BY cancel_pct DESC;
+    hints:
+      - "AVG ignora NULL: AVG(CASE WHEN status = 'completed' THEN fare END) calcula a media so das concluidas."
+      - "no_driver nao e cancelamento, mas entra no total de trips."
+    explain: |
+      `AVG(CASE ... THEN x END)` sem ELSE e o jeito idiomatico de media condicional. Se voce colocar `ELSE 0`, puxa a
+      media para baixo. Diga ao entrevistador como trata `no_driver` antes de escrever.
+
+  - id: sql.fare-percentiles
+    title: Median and p90 fare by city
+    level: medium
+    companies: [Uber, Netflix]
+    tags: [percentile_cont, ordered-set aggregates]
+    minutes: 8
+    tables: [trips]
+    prompt: |
+      For **completed** trips requested in June 2026, compute per city the median fare and the 90th
+      percentile fare (continuous/interpolated percentile).
+
+      **Output:** `city`, `median_fare`, `p90_fare` (both rounded to 2). Order by `city`.
+    starter: |
+      SELECT city, AVG(fare)
+      FROM trips
+      GROUP BY city;
+    solution: |
+      SELECT city,
+             ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY fare), 2) AS median_fare,
+             ROUND(percentile_cont(0.9) WITHIN GROUP (ORDER BY fare), 2) AS p90_fare
+      FROM trips
+      WHERE status = 'completed'
+        AND requested_at >= '2026-06-01' AND requested_at < '2026-07-01'
+      GROUP BY city
+      ORDER BY city;
+    hints:
+      - "percentile_cont(p) WITHIN GROUP (ORDER BY coluna) interpola; percentile_disc devolve um valor existente."
+      - "No DuckDB tambem existem median(x) e quantile_cont(x, 0.9)."
+    explain: |
+      Media e sensivel a outliers (corridas de aeroporto, surge); mediana e p90 contam uma historia melhor.
+      Em Spark: `percentile_approx` (aproximado, escala) x `percentile`/`median` (exato, mais caro).
+
+  - id: sql.crossed-1000
+    title: When did each customer cross $1,000?
+    level: medium
+    companies: [Amazon]
+    tags: [running total, window frame, first row per group]
+    minutes: 15
+    tables: [orders, order_items]
+    prompt: |
+      Order value = sum of `quantity * unit_price` of its valid items (`quantity > 0 AND unit_price > 0`).
+      Consider only `delivered` orders, in chronological order (`order_ts`, then `order_id`).
+
+      For each customer whose **lifetime spend reaches at least 1000**, return the date of the order
+      that made the cumulative spend cross 1000 and how many delivered orders it took.
+
+      **Output:** `customer_id`, `crossed_on` (DATE), `orders_to_cross`. Order by `customer_id`.
+    starter: |
+      SELECT o.customer_id, o.order_id, o.order_ts
+      FROM orders o
+      WHERE o.status = 'delivered'
+      ORDER BY 1, 3;
+    solution: |
+      WITH order_value AS (
+          SELECT o.customer_id, o.order_id, o.order_ts, SUM(oi.quantity * oi.unit_price) AS value
+          FROM orders o
+          JOIN order_items oi ON oi.order_id = o.order_id
+          WHERE o.status = 'delivered' AND oi.quantity > 0 AND oi.unit_price > 0
+          GROUP BY 1, 2, 3
+      ), running AS (
+          SELECT *,
+                 SUM(value) OVER (PARTITION BY customer_id ORDER BY order_ts, order_id
+                                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS cum_value,
+                 ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_ts, order_id) AS n
+          FROM order_value
+      ), crossed AS (
+          SELECT *, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_ts, order_id) AS k
+          FROM running
+          WHERE cum_value >= 1000
+      )
+      SELECT customer_id, order_ts::DATE AS crossed_on, n AS orders_to_cross
+      FROM crossed
+      WHERE k = 1
+      ORDER BY customer_id;
+    hints:
+      - "Agregue por pedido primeiro; o total acumulado e SUM(...) OVER (PARTITION BY customer ORDER BY order_ts, order_id)."
+      - "Filtre cum_value >= 1000 e pegue a primeira linha de cada cliente (ROW_NUMBER = 1)."
+      - "A contagem de pedidos tem que ser calculada ANTES do filtro."
+    explain: |
+      Total acumulado + "primeira linha que satisfaz a condicao". Sempre desempate o ORDER BY da window
+      (order_ts, order_id), senao o resultado fica nao deterministico. Com QUALIFY: `QUALIFY ROW_NUMBER() ... = 1`.
+
+  - id: sql.yoy-bookings
+    title: Year-over-year bookings
+    level: medium
+    companies: [Airbnb]
+    tags: [conditional aggregation, YoY, pivot]
+    minutes: 10
+    tables: [bookings]
+    prompt: |
+      Compare the number of bookings (any status) by **check-in month** between the first half of 2025
+      and the first half of 2026.
+
+      **Output:** `month_num` (1..6), `bookings_2025`, `bookings_2026`, `yoy_pct`
+      (100 * (2026 - 2025) / 2025, rounded to 2). Order by `month_num`.
+    starter: |
+      SELECT date_trunc('month', checkin) AS m, COUNT(*)
+      FROM bookings
+      GROUP BY 1
+      ORDER BY 1;
+    solution: |
+      WITH m AS (
+          SELECT month(checkin) AS month_num,
+                 SUM(CASE WHEN year(checkin) = 2025 THEN 1 ELSE 0 END) AS bookings_2025,
+                 SUM(CASE WHEN year(checkin) = 2026 THEN 1 ELSE 0 END) AS bookings_2026
+          FROM bookings
+          WHERE month(checkin) BETWEEN 1 AND 6
+          GROUP BY 1
+      )
+      SELECT month_num, bookings_2025, bookings_2026,
+             ROUND(100.0 * (bookings_2026 - bookings_2025) / bookings_2025, 2) AS yoy_pct
+      FROM m
+      ORDER BY month_num;
+    hints:
+      - "Uma linha por mes, uma coluna por ano: agregacao condicional por year(checkin)."
+      - "Alternativa: agregue por mes e use LAG(count, 12) OVER (ORDER BY mes)."
+    explain: |
+      Duas abordagens validas: pivot com CASE ou LAG de 12 meses. Com LAG, meses faltando quebram o calculo
+      silenciosamente; mencione isso.
+
+  - id: sql.top-host-ratings
+    title: Best rated hosts
+    level: medium
+    companies: [Airbnb]
+    tags: [multi-join, HAVING, grain]
+    minutes: 10
+    tables: [hosts, listings, bookings, reviews]
+    prompt: |
+      Find hosts with **at least 20 reviews** across all their listings and an **average rating >= 4.5**.
+
+      **Output:** `host_id`, `host_name`, `is_superhost`, `reviews`, `avg_rating` (rounded to 2).
+      Order by `avg_rating` desc, `host_id`.
+    starter: |
+      SELECT *
+      FROM reviews
+      LIMIT 10;
+    solution: |
+      SELECT h.host_id, h.name AS host_name, h.is_superhost,
+             COUNT(*) AS reviews,
+             ROUND(AVG(r.rating), 2) AS avg_rating
+      FROM reviews r
+      JOIN bookings b ON b.booking_id = r.booking_id
+      JOIN listings l ON l.listing_id = b.listing_id
+      JOIN hosts h    ON h.host_id = l.host_id
+      GROUP BY h.host_id, h.name, h.is_superhost
+      HAVING COUNT(*) >= 20 AND AVG(r.rating) >= 4.5
+      ORDER BY avg_rating DESC, h.host_id;
+    hints:
+      - "O caminho e reviews -> bookings -> listings -> hosts."
+      - "Filtre pelo AVG nao arredondado no HAVING."
+    explain: |
+      Diga o **grao** de cada tabela antes de juntar: review (1 por booking) -> booking -> listing -> host. Como todos
+      os joins sobem de N para 1, nao ha fan-out.
+
+  - id: sql.genre-top-title
+    title: Top title per genre and its share
+    level: medium
+    companies: [Netflix]
+    tags: [window over aggregate, share of total]
+    minutes: 15
+    tables: [views, titles]
+    prompt: |
+      Using all views, find for each genre the title with the most total minutes watched and the share of
+      the genre's minutes it represents. Break ties by the smallest `title_id`.
+
+      **Output:** `genre`, `title`, `minutes`, `share_pct` (100 * title minutes / genre minutes, rounded to 2).
+      Order by `genre`.
+    starter: |
+      SELECT t.genre, t.title, SUM(v.minutes_watched) AS minutes
+      FROM views v
+      JOIN titles t ON t.title_id = v.title_id
+      GROUP BY 1, 2;
+    solution: |
+      WITH per_title AS (
+          SELECT t.genre, t.title_id, t.title, SUM(v.minutes_watched) AS minutes
+          FROM views v
+          JOIN titles t ON t.title_id = v.title_id
+          GROUP BY 1, 2, 3
+      ), ranked AS (
+          SELECT *,
+                 SUM(minutes) OVER (PARTITION BY genre) AS genre_minutes,
+                 ROW_NUMBER() OVER (PARTITION BY genre ORDER BY minutes DESC, title_id) AS rn
+          FROM per_title
+      )
+      SELECT genre, title, minutes, ROUND(100.0 * minutes / genre_minutes, 2) AS share_pct
+      FROM ranked
+      WHERE rn = 1
+      ORDER BY genre;
+    hints:
+      - "SUM(minutes) OVER (PARTITION BY genre) da o total do genero sem colapsar as linhas."
+      - "Window sobre agregado: agregue por titulo numa CTE e aplique as windows por cima."
+    explain: |
+      "Parcela do total" com window evita um segundo GROUP BY + join. Em Spark, a mesma ideia: `F.sum('m').over(Window.partitionBy('genre'))`.
+
+  - id: sql.movie-completion
+    title: Movie completion rate by genre
+    level: medium
+    companies: [Netflix]
+    tags: [conditional aggregation, ratios]
+    minutes: 10
+    tables: [views, titles]
+    prompt: |
+      A view of a **movie** is *completed* when `minutes_watched >= 0.9 * runtime_min`.
+      Compute per genre (movies only) the number of views and the completion percentage.
+
+      **Output:** `genre`, `views`, `completion_pct` (rounded to 2). Order by `completion_pct` desc.
+    starter: |
+      SELECT t.genre, COUNT(*)
+      FROM views v
+      JOIN titles t ON t.title_id = v.title_id
+      GROUP BY 1;
+    solution: |
+      SELECT t.genre,
+             COUNT(*) AS views,
+             ROUND(100.0 * SUM(CASE WHEN v.minutes_watched >= 0.9 * t.runtime_min THEN 1 ELSE 0 END) / COUNT(*), 2)
+                 AS completion_pct
+      FROM views v
+      JOIN titles t ON t.title_id = v.title_id
+      WHERE t.kind = 'movie'
+      GROUP BY t.genre
+      ORDER BY completion_pct DESC;
+    hints:
+      - "O filtro kind = 'movie' vai no WHERE; a condicao de completar vai dentro do CASE."
+    explain: |
+      Metrica de produto simples; o que diferencia e discutir a definicao (90%? creditos finais?) e vies
+      (filmes longos completam menos).
+
+  - id: sql.cross-platform
+    title: Mobile-only cross-platform users
+    level: medium
+    companies: [Meta]
+    tags: [HAVING, set logic]
+    minutes: 8
+    tables: [events]
+    prompt: |
+      Find users who, in **June 2026**, used **both** `ios` and `android` but **never** `web`.
+
+      **Output:** `user_id`. Order by `user_id`.
+    starter: |
+      SELECT user_id, platform, COUNT(*)
+      FROM events
+      GROUP BY 1, 2;
+    solution: |
+      SELECT user_id
+      FROM events
+      WHERE event_ts >= '2026-06-01' AND event_ts < '2026-07-01'
+      GROUP BY user_id
+      HAVING SUM(CASE WHEN platform = 'ios' THEN 1 ELSE 0 END) > 0
+         AND SUM(CASE WHEN platform = 'android' THEN 1 ELSE 0 END) > 0
+         AND SUM(CASE WHEN platform = 'web' THEN 1 ELSE 0 END) = 0
+      ORDER BY user_id;
+    hints:
+      - "Agrupe por usuario e teste cada plataforma com um SUM(CASE ...) no HAVING."
+      - "Alternativa: INTERSECT / EXCEPT entre conjuntos de usuarios."
+    explain: |
+      Tres jeitos: HAVING com agregacao condicional (1 passada nos dados), INTERSECT/EXCEPT, ou EXISTS/NOT EXISTS.
+      O HAVING le a tabela uma vez so, o que importa quando a tabela tem bilhoes de linhas.
+
+  - id: sql.new-user-retention
+    title: D1 and D7 retention of new users
+    level: hard
+    companies: [Meta]
+    tags: [retention, cohorts, LEFT JOIN, date arithmetic]
+    minutes: 20
+    tables: [users, events]
+    prompt: |
+      Cohorts are users by `signup_date`, for signups between **2026-06-01 and 2026-06-20**.
+      A user is *D1 retained* if they have any event on `signup_date + 1 day`, and *D7 retained* if they have
+      any event on `signup_date + 7 days`.
+
+      **Output:** `signup_date`, `new_users`, `d1_pct`, `d7_pct` (percentages rounded to 2).
+      Order by `signup_date`.
+    starter: |
+      SELECT signup_date, COUNT(*) AS new_users
+      FROM users
+      WHERE signup_date BETWEEN '2026-06-01' AND '2026-06-20'
+      GROUP BY 1
+      ORDER BY 1;
+    solution: |
+      WITH cohort AS (
+          SELECT user_id, signup_date
+          FROM users
+          WHERE signup_date BETWEEN '2026-06-01' AND '2026-06-20'
+      ), activity AS (
+          SELECT DISTINCT user_id, event_ts::DATE AS day
+          FROM events
+      )
+      SELECT c.signup_date,
+             COUNT(*) AS new_users,
+             ROUND(100.0 * COUNT(a1.user_id) / COUNT(*), 2) AS d1_pct,
+             ROUND(100.0 * COUNT(a7.user_id) / COUNT(*), 2) AS d7_pct
+      FROM cohort c
+      LEFT JOIN activity a1 ON a1.user_id = c.user_id AND a1.day = c.signup_date + INTERVAL 1 DAY
+      LEFT JOIN activity a7 ON a7.user_id = c.user_id AND a7.day = c.signup_date + INTERVAL 7 DAY
+      GROUP BY c.signup_date
+      ORDER BY c.signup_date;
+    hints:
+      - "Reduza events para (user_id, dia) distintos ANTES do join, senao cada evento multiplica o usuario."
+      - "Dois LEFT JOINs com a atividade, um para +1 dia e outro para +7; COUNT(a1.user_id) conta so quem casou."
+    explain: |
+      O erro mais comum e juntar com a tabela de eventos crua: o usuario com 30 eventos no D1 conta 30 vezes.
+      Deduplique para (user, dia) antes. Follow-up: retencao "D7 ou depois" (unbounded) e como materializar isso
+      diariamente de forma incremental.
+
+  - id: sql.cohort-matrix
+    title: Monthly cohort retention matrix
+    level: hard
+    companies: [Amazon, Airbnb]
+    tags: [cohorts, date_diff, pivot]
+    minutes: 20
+    tables: [orders]
+    prompt: |
+      A customer's cohort is the month of their **first non-cancelled order**. For cohorts from 2025
+      (January to December), compute the percentage of the cohort that placed a non-cancelled order
+      1, 2 and 3 months after the cohort month.
+
+      **Output:** `cohort_month` (DATE, first day), `cohort_size`, `m1_pct`, `m2_pct`, `m3_pct`
+      (rounded to 2). Order by `cohort_month`.
+    starter: |
+      SELECT customer_id, MIN(order_ts) AS first_order
+      FROM orders
+      WHERE status <> 'cancelled'
+      GROUP BY 1;
+    solution: |
+      WITH o AS (
+          SELECT DISTINCT customer_id, date_trunc('month', order_ts)::DATE AS m
+          FROM orders
+          WHERE status <> 'cancelled'
+      ), first_month AS (
+          SELECT customer_id, MIN(m) AS cohort_month
+          FROM o
+          GROUP BY 1
+      ), activity AS (
+          SELECT f.customer_id, f.cohort_month, date_diff('month', f.cohort_month, o.m) AS k
+          FROM first_month f
+          JOIN o ON o.customer_id = f.customer_id
+      )
+      SELECT cohort_month,
+             COUNT(DISTINCT customer_id) AS cohort_size,
+             ROUND(100.0 * COUNT(DISTINCT CASE WHEN k = 1 THEN customer_id END) / COUNT(DISTINCT customer_id), 2) AS m1_pct,
+             ROUND(100.0 * COUNT(DISTINCT CASE WHEN k = 2 THEN customer_id END) / COUNT(DISTINCT customer_id), 2) AS m2_pct,
+             ROUND(100.0 * COUNT(DISTINCT CASE WHEN k = 3 THEN customer_id END) / COUNT(DISTINCT customer_id), 2) AS m3_pct
+      FROM activity
+      WHERE cohort_month < '2026-01-01'
+      GROUP BY cohort_month
+      ORDER BY cohort_month;
+    hints:
+      - "Passo 1: (cliente, mes) distintos. Passo 2: mes do primeiro pedido. Passo 3: offset em meses de cada atividade."
+      - "date_diff('month', inicio, fim) conta viradas de mes. Em Postgres: (extract(year from age(...))*12 + extract(month from age(...)))."
+      - "COUNT(DISTINCT CASE WHEN k = 1 THEN customer_id END) conta quem voltou no mes 1."
+    explain: |
+      A matriz de coorte e a pergunta de analytics mais "senior" do SQL. Explique os passos antes de codar.
+      Follow-up: materializar como tabela incremental (so a coorte do mes corrente muda) e diferencas entre
+      retencao "no mes k" x "ate o mes k".
+
+  - id: sql.sessionize
+    title: Sessionize clickstream
+    level: hard
+    companies: [Meta, Netflix]
+    tags: [LAG, gaps and islands, running sum]
+    minutes: 20
+    tables: [events]
+    prompt: |
+      Using events from **2026-06-01 to 2026-06-07** (inclusive), split each user's activity into sessions:
+      a new session starts at the user's first event or when more than **30 minutes** passed since their
+      previous event. Session duration = last event - first event of the session, in minutes.
+
+      **Output:** `user_id`, `sessions`, `avg_session_minutes` (rounded to 2), only for users with
+      **at least 3 sessions**. Order by `user_id`.
+    starter: |
+      SELECT user_id, event_ts,
+             LAG(event_ts) OVER (PARTITION BY user_id ORDER BY event_ts) AS prev_ts
+      FROM events
+      WHERE event_ts >= '2026-06-01' AND event_ts < '2026-06-08';
+    solution: |
+      WITH e AS (
+          SELECT user_id, event_ts,
+                 LAG(event_ts) OVER (PARTITION BY user_id ORDER BY event_ts) AS prev_ts
+          FROM events
+          WHERE event_ts >= '2026-06-01' AND event_ts < '2026-06-08'
+      ), flagged AS (
+          SELECT *,
+                 CASE WHEN prev_ts IS NULL OR event_ts - prev_ts > INTERVAL '30 minutes' THEN 1 ELSE 0 END AS is_new
+          FROM e
+      ), numbered AS (
+          SELECT *, SUM(is_new) OVER (PARTITION BY user_id ORDER BY event_ts
+                                      ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS session_no
+          FROM flagged
+      ), sessions AS (
+          SELECT user_id, session_no,
+                 date_diff('second', MIN(event_ts), MAX(event_ts)) / 60.0 AS minutes
+          FROM numbered
+          GROUP BY 1, 2
+      )
+      SELECT user_id, COUNT(*) AS sessions, ROUND(AVG(minutes), 2) AS avg_session_minutes
+      FROM sessions
+      GROUP BY user_id
+      HAVING COUNT(*) >= 3
+      ORDER BY user_id;
+    hints:
+      - "Marque 1 quando o evento abre sessao (gap > 30 min ou primeiro evento) e 0 caso contrario."
+      - "A soma acumulada dessa flag e o numero da sessao."
+      - "date_diff('second', a, b) / 60.0 da minutos com fracao."
+    explain: |
+      Sessionizacao = LAG + flag + soma acumulada. E o mesmo padrao de "gaps and islands" e aparece em SQL, Spark e
+      Python. Follow-up: fazer isso em streaming (session windows com watermark) e sessoes que cruzam a meia-noite.
+
+  - id: sql.consecutive-days
+    title: Customers with 3+ consecutive order days
+    level: hard
+    companies: [Amazon]
+    tags: [gaps and islands, ROW_NUMBER, date arithmetic]
+    minutes: 20
+    tables: [orders]
+    prompt: |
+      Find customers who placed non-cancelled orders on **at least 3 consecutive calendar days**.
+      Report each customer's **longest** streak (if two streaks tie, the earliest one).
+
+      **Output:** `customer_id`, `streak_start` (DATE), `streak_days`. Order by `customer_id`.
+    starter: |
+      SELECT DISTINCT customer_id, order_ts::DATE AS d
+      FROM orders
+      WHERE status <> 'cancelled'
+      ORDER BY 1, 2;
+    solution: |
+      WITH days AS (
+          SELECT DISTINCT customer_id, order_ts::DATE AS d
+          FROM orders
+          WHERE status <> 'cancelled'
+      ), grouped AS (
+          SELECT customer_id, d,
+                 d - CAST(ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY d) AS INTEGER) AS grp
+          FROM days
+      ), streaks AS (
+          SELECT customer_id, MIN(d) AS streak_start, COUNT(*) AS streak_days
+          FROM grouped
+          GROUP BY customer_id, grp
+      ), best AS (
+          SELECT *, ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY streak_days DESC, streak_start) AS rn
+          FROM streaks
+          WHERE streak_days >= 3
+      )
+      SELECT customer_id, streak_start, streak_days
+      FROM best
+      WHERE rn = 1
+      ORDER BY customer_id;
+    hints:
+      - "Deduplique para (cliente, dia) primeiro: dois pedidos no mesmo dia nao podem contar dois dias."
+      - "Truque: data - ROW_NUMBER() e constante dentro de uma sequencia de dias consecutivos."
+    explain: |
+      Gaps and islands classico. O truque `data - row_number` transforma cada ilha num grupo. Sem o DISTINCT,
+      dois pedidos no mesmo dia quebram a sequencia.
+
+  - id: sql.org-headcount
+    title: Total headcount under each manager
+    level: hard
+    companies: [Google, Amazon]
+    tags: [recursive CTE, hierarchy]
+    minutes: 20
+    tables: [employees]
+    prompt: |
+      For every employee who manages at least one person, return how many direct reports they have and the
+      **total** number of people below them in the hierarchy (direct and indirect).
+
+      **Output:** `emp_id`, `name`, `direct_reports`, `total_reports`. Order by `total_reports` desc, `emp_id`.
+    starter: |
+      SELECT manager_id, COUNT(*) AS direct_reports
+      FROM employees
+      WHERE manager_id IS NOT NULL
+      GROUP BY 1;
+    solution: |
+      WITH RECURSIVE chain AS (
+          SELECT manager_id AS boss, emp_id
+          FROM employees
+          WHERE manager_id IS NOT NULL
+          UNION ALL
+          SELECT e.manager_id, c.emp_id
+          FROM chain c
+          JOIN employees e ON e.emp_id = c.boss
+          WHERE e.manager_id IS NOT NULL
+      ), direct AS (
+          SELECT manager_id, COUNT(*) AS direct_reports
+          FROM employees
+          GROUP BY 1
+      )
+      SELECT m.emp_id, m.name, d.direct_reports, COUNT(*) AS total_reports
+      FROM chain c
+      JOIN employees m ON m.emp_id = c.boss
+      JOIN direct d    ON d.manager_id = m.emp_id
+      GROUP BY m.emp_id, m.name, d.direct_reports
+      ORDER BY total_reports DESC, m.emp_id;
+    hints:
+      - "CTE recursiva que gera pares (chefe, subordinado) para todos os niveis: comece com (manager_id, emp_id) e suba um nivel por iteracao."
+      - "Depois e so contar pares por chefe."
+    explain: |
+      Recursao em SQL: parte ancora + parte recursiva com UNION ALL. Diga como evitar loop infinito se houver ciclo
+      (limite de profundidade ou caminho visitado). Em Spark nao ha CTE recursiva classica: faz-se em loop (ou GraphFrames).
+
+  - id: sql.max-concurrent-trips
+    title: Peak concurrent trips
+    level: hard
+    companies: [Uber]
+    tags: [event sweep, running sum, intervals]
+    minutes: 20
+    tables: [trips]
+    prompt: |
+      Consider **completed** trips whose `pickup_at` is in **June 2026**. Each trip is in progress from
+      `pickup_at` (inclusive) to `dropoff_at` (exclusive): a trip ending at the same instant another starts
+      does not overlap it.
+
+      **Output:** `city`, `max_concurrent` (the maximum number of trips in progress at the same time) and
+      `first_peak_at` (the first instant that maximum was reached). Order by `city`.
+    starter: |
+      SELECT city, pickup_at, dropoff_at
+      FROM trips
+      WHERE status = 'completed' AND pickup_at >= '2026-06-01' AND pickup_at < '2026-07-01'
+      ORDER BY city, pickup_at;
+    solution: |
+      WITH june AS (
+          SELECT city, pickup_at, dropoff_at
+          FROM trips
+          WHERE status = 'completed' AND pickup_at >= '2026-06-01' AND pickup_at < '2026-07-01'
+      ), ev AS (
+          SELECT city, pickup_at AS ts, 1 AS delta FROM june
+          UNION ALL
+          SELECT city, dropoff_at AS ts, -1 AS delta FROM june
+      ), running AS (
+          SELECT city, ts,
+                 SUM(delta) OVER (PARTITION BY city ORDER BY ts, delta
+                                  ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS live
+          FROM ev
+      ), ranked AS (
+          SELECT *, ROW_NUMBER() OVER (PARTITION BY city ORDER BY live DESC, ts) AS rn
+          FROM running
+      )
+      SELECT city, live AS max_concurrent, ts AS first_peak_at
+      FROM ranked
+      WHERE rn = 1
+      ORDER BY city;
+    hints:
+      - "Transforme cada corrida em dois eventos: +1 no inicio e -1 no fim."
+      - "A soma acumulada ordenada por tempo e o numero de corridas ativas. Ordene por (ts, delta) para o -1 vir antes do +1 no mesmo instante."
+    explain: |
+      "Sweep line": problema de intervalos que aparece como "salas de reuniao", "sessoes simultaneas", "pico de
+      conexoes". O desempate (ts, delta) implementa a regra do intervalo semiaberto.
+
+  - id: sql.occupancy
+    title: June occupancy rate by city
+    level: hard
+    companies: [Airbnb]
+    tags: [interval overlap, GREATEST/LEAST, denominators]
+    minutes: 20
+    tables: [listings, bookings]
+    prompt: |
+      Occupancy of June 2026 per city. Only listings created **before 2026-06-01** count as available
+      (every day of June: 30 nights each). A **confirmed** booking occupies the nights from `checkin`
+      (inclusive) to `checkout` (exclusive); only the nights falling inside June count.
+
+      **Output:** `city`, `listings`, `booked_nights`, `occupancy_pct` (100 * booked_nights / (listings * 30),
+      rounded to 2). Order by `city`.
+    starter: |
+      SELECT listing_id, checkin, checkout, status
+      FROM bookings
+      WHERE checkin < '2026-07-01' AND checkout > '2026-06-01';
+    solution: |
+      WITH available AS (
+          SELECT listing_id, city
+          FROM listings
+          WHERE created_at < DATE '2026-06-01'
+      ), nights AS (
+          SELECT listing_id,
+                 SUM(date_diff('day', GREATEST(checkin, DATE '2026-06-01'), LEAST(checkout, DATE '2026-07-01'))) AS n
+          FROM bookings
+          WHERE status = 'confirmed' AND checkin < DATE '2026-07-01' AND checkout > DATE '2026-06-01'
+          GROUP BY listing_id
+      )
+      SELECT a.city,
+             COUNT(*) AS listings,
+             COALESCE(SUM(n.n), 0) AS booked_nights,
+             ROUND(100.0 * COALESCE(SUM(n.n), 0) / (COUNT(*) * 30), 2) AS occupancy_pct
+      FROM available a
+      LEFT JOIN nights n ON n.listing_id = a.listing_id
+      GROUP BY a.city
+      ORDER BY a.city;
+    hints:
+      - "Sobreposicao de intervalos: comeca antes do fim do periodo E termina depois do inicio."
+      - "Noites dentro do mes = diferenca entre GREATEST(checkin, 1/jun) e LEAST(checkout, 1/jul)."
+      - "Agregue as noites por listing antes de juntar com listings, senao COUNT(*) conta reservas em vez de anuncios."
+    explain: |
+      Tres armadilhas: reservas que cruzam a borda do mes, o denominador (so anuncios disponiveis, inclusive os sem
+      reserva, dai o LEFT JOIN) e o fan-out ao contar anuncios depois do join com reservas.
+
+  - id: sql.mutual-friends
+    title: People you may know
+    level: hard
+    companies: [Meta]
+    tags: [graph, self-join, UNION ALL, top-N]
+    minutes: 20
+    tables: [friend_requests]
+    prompt: |
+      Friendship = an **accepted** friend request (in either direction). Recommend to **user 7** the
+      5 people who are not already their friends (and are not user 7) with the **most mutual friends**.
+      Break ties by the smallest user id.
+
+      **Output:** `candidate_id`, `mutual_friends`, in that ranking order (the order is checked).
+    starter: |
+      SELECT requester_id, addressee_id
+      FROM friend_requests
+      WHERE accepted_at IS NOT NULL AND (requester_id = 7 OR addressee_id = 7);
+    solution: |
+      WITH f AS (
+          SELECT requester_id AS a, addressee_id AS b FROM friend_requests WHERE accepted_at IS NOT NULL
+          UNION ALL
+          SELECT addressee_id AS a, requester_id AS b FROM friend_requests WHERE accepted_at IS NOT NULL
+      ), mine AS (
+          SELECT b AS friend FROM f WHERE a = 7
+      )
+      SELECT f.b AS candidate_id, COUNT(*) AS mutual_friends
+      FROM mine m
+      JOIN f ON f.a = m.friend
+      WHERE f.b <> 7
+        AND f.b NOT IN (SELECT friend FROM mine)
+      GROUP BY f.b
+      ORDER BY mutual_friends DESC, candidate_id
+      LIMIT 5;
+    check: {ordered: true}
+    hints:
+      - "Torne o grafo nao direcionado: UNION ALL das duas direcoes."
+      - "Amigos dos meus amigos, menos eu, menos quem ja e meu amigo; conte quantos caminhos chegam em cada candidato."
+    explain: |
+      Grafo em SQL: simetrize as arestas e faca self-join de 2 saltos. Discuta escala: para todos os usuarios isso
+      explode (grau^2); em producao se usa amostragem, limites de grau ou jobs de grafo dedicados.

@@ -1,0 +1,339 @@
+"""Tests for the delta content, runners, and HTTP API."""
+from __future__ import annotations
+
+import os
+import tempfile
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+# studio.paths reads this value while the studio modules are imported.
+_TEST_DIR = Path(tempfile.mkdtemp(prefix="onsite-tests-"))
+os.environ["ONSITE_STORE_DB"] = str(_TEST_DIR / "onsite.db")
+
+from studio import content, server  # noqa: E402
+from studio.runners import py_runner, sql_runner  # noqa: E402
+from studio.runners.common import compare  # noqa: E402
+from studio.validate_content import check_exercise  # noqa: E402
+
+
+CATALOG = content.load()
+ENGINE_EXERCISE_IDS = tuple(sorted(
+    ex_id for ex_id, ex in CATALOG.exercises.items() if ex["engine"] in {"sql", "python"}
+))
+
+
+def test_catalog_integrity() -> None:
+    catalog = content.load()
+
+    assert catalog.errors == []
+    assert all(catalog.by_track(track["id"]) for track in content.TRACKS)
+
+    for deck in catalog.theory:
+        for question in deck.get("questions") or []:
+            assert len(question["options"]) == 4
+            assert isinstance(question["answer"], int)
+            assert 0 <= question["answer"] < len(question["options"])
+
+    exercise_ids = set(catalog.exercises)
+    for mock in catalog.mocks:
+        assert all(item in exercise_ids for item in mock.get("items") or [])
+
+
+@pytest.mark.parametrize("exercise_id", ENGINE_EXERCISE_IDS)
+def test_reference_passes_and_starter_fails(exercise_id: str) -> None:
+    exercise = CATALOG.exercises[exercise_id]
+
+    assert check_exercise(exercise, spark=False, verbose=False) == []
+
+
+def test_sql_syntax_error_is_helpful() -> None:
+    result = sql_runner.run("SELEC 1")
+
+    assert result["ok"] is False
+    assert "Erro de sintaxe" in result["error"]
+    assert "SELEC" in result["error"]
+
+
+def test_sql_run_returns_the_last_select() -> None:
+    result = sql_runner.run(
+        """
+        CREATE TEMP TABLE numbers (n INTEGER);
+        INSERT INTO numbers VALUES (2), (1);
+        SELECT n FROM numbers ORDER BY n;
+        """
+    )
+
+    assert result["ok"] is True
+    assert result["result"]["columns"] == ["n"]
+    assert result["result"]["rows"] == [[1], [2]]
+
+
+def test_sql_state_check_detects_non_idempotent_insert() -> None:
+    setup = "CREATE TABLE target (id INTEGER, value INTEGER);"
+    solution = "DELETE FROM target; INSERT INTO target VALUES (1, 1);"
+    non_idempotent = "INSERT INTO target VALUES (1, 1);"
+    config = {
+        "mode": "state",
+        "runs": 2,
+        "queries": ["SELECT id, value FROM target ORDER BY id"],
+    }
+
+    result = sql_runner.check(
+        non_idempotent,
+        solution,
+        setup=setup,
+        cfg=config,
+        cache_key="test-non-idempotent-insert",
+    )
+
+    assert result["passed"] is False
+    assert "linha" in result["reason"]
+    assert "idempotencia" in result["reason"]
+
+
+def test_compare_tolerates_small_float_and_column_name_differences() -> None:
+    result = compare(
+        ["actual_name"],
+        [(12.004,)],
+        ["expected_name"],
+        [(12.0,)],
+        ordered=True,
+    )
+
+    assert result["passed"] is True
+    assert result["warnings"]
+
+
+def test_compare_rejects_different_row_counts() -> None:
+    result = compare(
+        ["value"],
+        [(1,), (2,)],
+        ["value"],
+        [(1,)],
+        ordered=True,
+    )
+
+    assert result["passed"] is False
+    assert "linha" in result["reason"]
+
+
+def test_python_infinite_loop_times_out() -> None:
+    result = py_runner.run("while True:\n    pass", timeout=2)
+
+    assert result["ok"] is False
+    assert "Tempo esgotado" in result["error"]
+
+
+def test_python_failure_message_includes_expected_value() -> None:
+    result = py_runner.check(
+        "def answer():\n    return 1\n",
+        [{"name": "wrong answer", "code": "eq(answer(), 2)"}],
+    )
+
+    assert result["passed"] is False
+    assert "esperado" in result["tests"][0]["message"]
+
+
+class SparkStub:
+    def __init__(self) -> None:
+        self.started = 0
+        self.stopped = 0
+
+    def start(self) -> None:
+        self.started += 1
+
+    def stop(self) -> None:
+        self.stopped += 1
+
+    def status(self) -> dict:
+        return {"running": False}
+
+    def request(self, *_args, **_kwargs) -> dict:
+        return {"ok": False, "passed": False, "error": "stub", "reason": "stub"}
+
+
+@pytest.fixture
+def api_client(monkeypatch: pytest.MonkeyPatch):
+    spark_stub = SparkStub()
+    monkeypatch.setattr(server, "spark", spark_stub)
+    with TestClient(server.app) as client:
+        yield client
+
+
+def test_api_bootstrap_exposes_tracks_exercises_and_schema(api_client: TestClient) -> None:
+    response = api_client.get("/api/bootstrap")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert {track["id"] for track in payload["tracks"]} == set(content.TRACK_IDS)
+    assert payload["exercises"]
+    assert "orders" in payload["schema"]
+    assert payload["schema"]["orders"]["columns"]
+    assert payload["content_errors"] == []
+
+
+def test_api_gets_a_sql_exercise(api_client: TestClient) -> None:
+    response = api_client.get("/api/exercise/sql.monthly-revenue")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["id"] == "sql.monthly-revenue"
+    assert payload["engine"] == "sql"
+    assert payload["prompt_html"]
+    assert {table["name"] for table in payload["tables"]} == {"orders", "order_items"}
+
+
+def test_api_runs_sql(api_client: TestClient) -> None:
+    response = api_client.post(
+        "/api/run",
+        json={"id": "sql.monthly-revenue", "code": "SELECT 1 AS value"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["result"]["rows"] == [[1]]
+
+
+def test_api_check_updates_today_and_progress(api_client: TestClient) -> None:
+    exercise = CATALOG.exercises["sql.monthly-revenue"]
+    planned = api_client.get("/api/today")
+    assert planned.status_code == 200
+
+    checked = api_client.post(
+        "/api/check",
+        json={"id": exercise["id"], "code": exercise["solution"]},
+    )
+    assert checked.status_code == 200
+    assert checked.json()["passed"] is True
+
+    today = api_client.get("/api/today")
+    assert today.status_code == 200
+    matching_items = [item for item in today.json()["items"] if item["ref"] == exercise["id"]]
+    if matching_items:
+        assert all(item["done"] for item in matching_items)
+
+    progress = api_client.get("/api/progress")
+    assert progress.status_code == 200
+    sql_progress = next(track for track in progress.json()["tracks"] if track["id"] == "sql")
+    assert sql_progress["done"] >= 1
+    assert any(item["exercise_id"] == exercise["id"] for item in progress.json()["recent"])
+
+
+def test_api_quiz_flow(api_client: TestClient) -> None:
+    mixed = api_client.get("/api/quiz/mix?n=3")
+
+    assert mixed.status_code == 200
+    questions = mixed.json()["questions"]
+    assert len(questions) == 3
+    question = questions[0]
+    answered = api_client.post(
+        "/api/quiz/answer",
+        json={"qid": question["id"], "choice": question["answer"]},
+    )
+
+    assert answered.status_code == 200
+    assert answered.json()["correct"] is True
+
+
+def test_api_writeup_and_datacamp(api_client: TestClient) -> None:
+    design_id = "design.ad-click-aggregation"
+    content_text = (
+        "Sources include impression and click events. I would partition by event date, deduplicate by "
+        "event id, and publish hourly aggregates with a replayable watermark. The serving table keeps "
+        "advertiser, ad, impressions, clicks, and CTR with a data-quality alert for missing partitions."
+    )
+    saved = api_client.put(
+        f"/api/writeup/{design_id}",
+        json={"content": content_text, "rubric": [1, 2], "self_score": 4, "done": True},
+    )
+
+    assert saved.status_code == 200
+    assert saved.json()["content"] == content_text
+    assert saved.json()["done"] == 1
+
+    fetched = api_client.get(f"/api/writeup/{design_id}")
+    assert fetched.status_code == 200
+    assert fetched.json()["rubric"] == [1, 2]
+    assert fetched.json()["self_score"] == 4
+
+    course_id = "dc-assoc-de-sql"
+    updated = api_client.put(f"/api/datacamp/{course_id}", json={"status": "doing"})
+    assert updated.status_code == 200
+    assert updated.json() == {"ok": True}
+    datacamp = api_client.get("/api/datacamp")
+    assert datacamp.status_code == 200
+    assert datacamp.json()["status"][course_id] == "doing"
+
+
+def test_api_mock_start_and_finish(api_client: TestClient) -> None:
+    started = api_client.post("/api/mocks/meta-screen/start")
+
+    assert started.status_code == 200
+    run = started.json()["run"]
+    assert run["mock_id"] == "meta-screen"
+    run_id = run["id"]
+
+    finished = api_client.post(f"/api/mocks/run/{run_id}/finish")
+
+    assert finished.status_code == 200
+    payload = finished.json()
+    assert payload["id"] == run_id
+    assert payload["finished_at"]
+    assert payload["result"]["total"] == 6
+
+
+def test_api_table_sparklab_and_index(api_client: TestClient) -> None:
+    table = api_client.get("/api/table/orders?limit=5")
+    assert table.status_code == 200
+    assert len(table.json()["rows"]) == 5
+    assert table.json()["row_count"] >= 5
+
+    sparklab = api_client.get("/api/sparklab")
+    assert sparklab.status_code == 200
+    assert sparklab.json()["modules"]
+
+    index = api_client.get("/")
+    assert index.status_code == 200
+    assert "text/html" in index.headers["content-type"]
+    assert "<html" in index.text.lower()
+
+
+def test_study_content_is_complete_and_linked() -> None:
+    catalog = content.load()
+    assert not catalog.errors
+    tracks = {g["track"] for g in catalog.guides.values()}
+    assert tracks == set(content.GUIDE_TRACKS)
+    assert len(catalog.library) >= 50
+    assert all(it["url"].startswith("https://") for it in catalog.library.values())
+    for g in catalog.guides.values():
+        assert all(e in catalog.exercises for e in g["exercises"])
+    # todo exercicio de SQL tem pelo menos um guia ligado
+    for ex in catalog.by_track("sql"):
+        assert catalog.guides_for_exercise(ex["id"]), ex["id"]
+
+
+def test_api_study_flow(api_client: TestClient) -> None:
+    index = api_client.get("/api/guides")
+    assert index.status_code == 200
+    data = index.json()
+    assert data["total"] >= 40 and data["library"] >= 50
+    gid = data["tracks"][0]["guides"][0]["id"]
+
+    guide = api_client.get(f"/api/guide/{gid}").json()
+    assert guide["body_html"] and guide["title"]
+    assert guide["read"] is False
+    assert api_client.post(f"/api/guide/{gid}/read").status_code == 200
+    assert api_client.get(f"/api/guide/{gid}").json()["read"] is True
+    assert api_client.get("/api/guide/nao-existe").status_code == 404
+
+    lib = api_client.get("/api/library?track=sql").json()
+    assert lib["items"] and all("sql" in it["tracks"] for it in lib["items"])
+
+    ex = api_client.get("/api/exercise/sql.dau-rolling").json()
+    assert ex["study"]["guides"], "o exercicio deveria apontar guias"
+
+    today = api_client.get("/api/today").json()
+    assert any(it["kind"] == "guide" for it in today["items"])

@@ -1,0 +1,53 @@
+# Simulados cronometrados, montados a partir do formato relatado de cada empresa (Glassdoor, Blind,
+# guias de 2026). O tempo e o total do bloco; a pontuacao conta os itens aprovados durante o simulado.
+mocks:
+  - id: meta-screen
+    company: Meta
+    title: Meta DE tech screen
+    minutes: 50
+    description: |
+      O screen por video da Meta: 3 perguntas de SQL e 3 de Python, em sequencia, com foco em metricas de
+      produto. Fale seu raciocinio em voz alta (em ingles) enquanto resolve.
+    items: [sql.acceptance-rate, sql.dau-rolling, sql.cross-platform, py.dau, py.top-k-words, py.sessionize]
+
+  - id: amazon-loop
+    company: Amazon
+    title: Amazon DE loop (compacto)
+    minutes: 90
+    description: |
+      SQL de negocio, modelagem, ETL incremental e uma historia de Leadership Principle. Na Amazon quase toda
+      rodada tem 1-2 perguntas de LP: responda a comportamental em voz alta com STAR antes de escrever.
+    items: [sql.top3-products, sql.crossed-1000, model.fanout-trap, etl.scd2-customers, beh.ownership-pipeline-failure]
+
+  - id: airbnb-modeling
+    company: Airbnb
+    title: Airbnb modeling round
+    minutes: 75
+    description: |
+      A rodada assinatura da Airbnb: star schema do zero em 60 minutos, depois SQL sobre o modelo.
+    items: [model.airbnb-star-whiteboard, sql.occupancy]
+
+  - id: uber-spark
+    company: Uber
+    title: Uber streaming + Spark
+    minutes: 90
+    description: |
+      PySpark (a Uber cobra fluencia em DataFrame API), um problema de intervalos em SQL e o design de
+      metricas em tempo real.
+    items: [spark.top-drivers, spark.sessionize, sql.max-concurrent-trips, design.ride-metrics-streaming]
+
+  - id: netflix-design
+    company: Netflix
+    title: Netflix data platform
+    minutes: 80
+    description: |
+      Arquitetura de streaming de eventos, joins em escala e metricas de consumo.
+    items: [design.netflix-viewing-history, spark.broadcast-join, sql.genre-top-title]
+
+  - id: google-sql
+    company: Google
+    title: Google SQL deep dive
+    minutes: 45
+    description: |
+      Tres perguntas de SQL com empates, hierarquia recursiva e gaps-and-islands.
+    items: [sql.second-salary, sql.org-headcount, sql.consecutive-days]

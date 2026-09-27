@@ -1,0 +1,524 @@
+exercises:
+  model.star-bookings:
+    title: Criar um esquema estrela de reservas
+    prompt: |
+      Crie um pequeno esquema estrela para o domínio de hospedagens a partir de `listings`, `hosts` e `bookings`.
+
+      Crie estas tabelas:
+
+      - `dim_listing(listing_key, listing_id, city, room_type, host_id, is_superhost)`. `listing_key` deve ser uma chave substituta determinística: `ROW_NUMBER() OVER (ORDER BY listing_id)`.
+      - `dim_date(date_key, date, year, month, day_of_week, is_weekend)` para cada dia de 2025-01-01 a 2026-07-31, inclusive. `date_key` é o inteiro `yyyymmdd`; `day_of_week` segue o padrão ISO, de segunda-feira=1 a domingo=7; `is_weekend` é verdadeiro para sábado e domingo.
+      - `fct_bookings(booking_id, listing_key, guest_id, checkin_date_key, checkout_date_key, nights, total_amount, is_cancelled)`, com exatamente uma linha por reserva de origem. `nights` é a diferença entre as datas de checkout e checkin, e `is_cancelled` é verdadeiro apenas quando o status de origem é `cancelled`.
+
+      Use `CREATE OR REPLACE TABLE` para que seja seguro executar o script novamente. Não altere as views de origem.
+
+      **Saída:** o script deve criar as três tabelas. O avaliador inspecionará tanto suas linhas quanto uma consulta analítica que faz join da tabela fato com as duas dimensões.
+  model.fanout-trap:
+    title: Corrigir uma consulta de receita com fan-out
+    prompt: |
+      A consulta inicial é um relatório plausível, mas com um erro. Ela faz join das duas tabelas filhas diretamente com `orders`, de modo que um pedido
+      com três itens e duas linhas de pagamento se torna seis linhas após os joins.
+
+      Para os pedidos feitos em junho de 2026, retorne uma linha por cliente. Um item contribui para a receita apenas quando
+      `quantity > 0 AND unit_price > 0`. Payments significa o número de linhas de pagamento, independentemente do status do pagamento.
+
+      **Saída:** `customer_id`, `orders` (pedidos distintos), `items_revenue` (quantidade válida do item multiplicada pelo preço unitário,
+      arredondada para 2 casas decimais) e `payments` (contagem de linhas de pagamento). Ordene por `customer_id`.
+
+      Explique o fan-out na sua abordagem e corrija-o agregando cada tabela filha no grão de pedido antes do join.
+  model.bridge-amenities:
+    title: Modelar uma tabela ponte muitos-para-muitos de comodidades
+    prompt: |
+      Normalize o relacionamento muitos-para-muitos entre acomodações e comodidades.
+
+      Crie `dim_amenity(amenity_key, amenity)` com uma linha por comodidade distinta e
+      `amenity_key = ROW_NUMBER() OVER (ORDER BY amenity)`. Crie
+      `bridge_listing_amenity(listing_id, amenity_key)` com uma linha por par distinto de acomodação e comodidade.
+
+      Use `CREATE OR REPLACE TABLE` para que o script seja idempotente.
+
+      **Saída:** o script deve criar as duas tabelas. O avaliador também executará uma consulta usando a tabela ponte para contar,
+      por cidade, as acomodações que têm tanto `pool` quanto `hot_tub`.
+  model.accumulating-snapshot:
+    title: Criar um snapshot acumulativo de pedidos
+    prompt: |
+      Crie um snapshot acumulativo a partir de `order_status_events`, com uma linha por pedido que tenha um evento `paid`.
+      Pedidos sem evento `paid` devem ser excluídos.
+
+      **Saída:** `order_id`, `placed_at`, `paid_at`, `shipped_at`, `delivered_at`, `hours_to_ship` e
+      `days_to_deliver`. Use o timestamp do evento para cada marco do ciclo de vida. `hours_to_ship` é o tempo decorrido
+      do pagamento ao envio em horas, arredondado para 2 casas decimais, e NULL quando o pedido ainda não foi enviado. `days_to_deliver`
+      é o tempo decorrido do envio à entrega em dias, arredondado para 2 casas decimais, e NULL quando o pedido ainda não
+      foi entregue. Ordene por `order_id`.
+  model.periodic-snapshot:
+    title: Criar um snapshot diário de inventário
+    prompt: |
+      Crie um snapshot diário de inventário para cada dia de junho de 2026 e cada cidade em `listings`.
+
+      Uma acomodação está ativa em um dia quando `created_at <= day`. Uma acomodação está reservada para aquela noite quando tem uma
+      reserva `confirmed` com `checkin <= day AND day < checkout`. Conte cada acomodação no máximo uma vez por cidade e dia.
+
+      **Saída:** `day`, `city`, `live_listings`, `booked_listings` e `occupancy_pct`, em que
+      `occupancy_pct = 100 * booked_listings / live_listings`, arredondado para 2 casas decimais. Inclua linhas sem acomodações ativas, caso
+      ocorram, e retorne as linhas ordenadas por `day` e depois por `city`. Use um calendário gerado em vez de depender das linhas de reservas.
+  model.design-engagement:
+    title: Projetar um warehouse de engajamento social
+    prompt: |
+      Projete um modelo de dados analítico para um produto social semelhante aos da Meta, com publicações, reações, comentários e compartilhamentos.
+      O modelo deve dar suporte a usuários ativos diários, taxa de engajamento por tipo de publicação, métricas por criador e detalhamento
+      de uma métrica até os eventos que a compõem. Declare as premissas de tempo do evento e deduplicação, como os eventos atrasados são
+      tratados e como você evitaria que uma publicação com muitas reações inflasse as métricas do criador.
+
+      Na entrevista, descreva o modelo no nível do warehouse em vez de implementá-lo. Explicite o grão
+      de cada tabela fato e dimensão, as chaves, os requisitos de histórico e quais agregados são derivados ou canônicos.
+    rubric:
+      - Define DAU como usuários distintos com pelo menos um evento elegível em um dia de calendário e informa o fuso horário.
+      - Define a taxa de engajamento com precisão, incluindo o denominador e o tratamento de impressões ou visualizações.
+      - Usa uma tabela fato canônica de eventos de publicação com uma linha por reação, comentário ou compartilhamento deduplicado.
+      - Separa a criação da publicação dos eventos de engajamento e informa como exclusões ou moderação são representadas.
+      - Inclui dimensões de criador e publicação com atributos úteis, como tipo de publicação, criador e horário de criação.
+      - Escolhe uma estratégia explícita de SCD para atributos de usuários e criadores e explica quando o histórico importa.
+      - Usa chaves substitutas junto com identificadores estáveis da origem e declara regras de unicidade ou idempotência.
+      - Explica os agregados diários e por criador, sua estratégia de atualização ou de tratamento de dados atrasados e como detalhá-los até os fatos.
+      - Aborda fan-out, filtragem de bots ou autoengajamento, privacidade e o custo de métricas de usuários distintos.
+    reference: |
+      ## Perguntas de negócio
+
+      Eu começaria fechando as definições. DAU é a contagem distinta de usuários elegíveis com pelo menos um
+      evento deduplicado do produto no fuso horário dos relatórios. A taxa de engajamento por tipo de publicação é
+      `engaged posts / eligible posts`, em que uma publicação engajada tem pelo menos uma reação, comentário ou compartilhamento elegível
+      durante a janela de medição. Eu publicaria tanto a taxa por publicação quanto métricas de engajamento por usuário para que o
+      denominador nunca fosse ambíguo. As métricas de criador incluem publicações feitas, usuários únicos engajados, reações,
+      comentários, compartilhamentos e a mediana do tempo entre a criação da publicação e o primeiro engajamento.
+
+      ## Grão
+
+      A tabela fato canônica de eventos tem uma linha por ação deduplicada de um usuário em uma publicação: uma reação, comentário ou compartilhamento. Uma
+      tabela fato separada de eventos do aplicativo tem uma linha por evento deduplicado de usuário para DAU, incluindo aberturas e visualizações. Uma publicação corresponde a uma
+      linha em `dim_post`, e um usuário corresponde a uma linha por versão na dimensão de usuários com histórico. Eu não faria join direto entre as duas
+      tabelas fato; ambas são agregadas por meio de dimensões ou de agregados criados para uma finalidade específica.
+
+      ## Fatos
+
+      - `fct_post_engagement`: `engagement_event_key`, `event_id`, `event_ts`, `event_date_key`, `post_key`,
+        `actor_user_key`, `creator_user_key`, `event_type`, `reaction_type`, `comment_id`, `share_id`, `is_self_event`,
+        `source_received_at`, `is_deleted`.
+      - `fct_app_event`: `app_event_key`, `event_id`, `event_ts`, `event_date_key`, `user_key`, `event_name`,
+        `platform`, `session_id`, `source_received_at`, `is_bot`.
+      - `fct_post`: `post_key`, `post_id`, `creator_user_key`, `created_at`, `created_date_key`, `post_type`,
+        `visibility`, `is_deleted`. Esta é uma tabela fato transacional no grão de criação de publicação e fornece o denominador.
+
+      Os eventos chegam com um ID estável da origem. Eu deduplicaria pelo ID da origem, manteria o payload bruto para reprocessamento e
+      aplicaria tombstones para comentários, reações ou publicações excluídos, em vez de apagar silenciosamente o histórico.
+
+      ## Dimensões
+
+      - `dim_user`: `user_key`, `user_id`, `country`, `age_group`, `is_verified`, `effective_from`, `effective_to`,
+        `is_current`, `record_source`.
+      - `dim_post`: `post_key`, `post_id`, `creator_user_key`, `post_type`, `created_at`, `created_date_key`,
+        `visibility`, `language`, `is_deleted`.
+      - `dim_date`: `date_key`, `date`, `week`, `month`, `quarter`, `year`, `day_of_week`, `is_weekend`.
+      - Pequenas dimensões de valores controlados, como `dim_event_type` ou `dim_platform`, são opcionais; códigos estáveis podem permanecer
+        nas tabelas fato se realmente tiverem baixa cardinalidade.
+
+      ## Escolhas de SCD
+
+      Eu usaria SCD2 para atributos de usuário usados na segmentação histórica, como país, faixa etária e status
+      de verificação. A tabela fato armazena a chave da versão do usuário resolvida no tempo do evento. Para o estado mutável de moderação da publicação, eu
+      manteria o estado atual em `dim_post` e registraria exclusões ou mudanças de moderação em um fluxo de auditoria; se a visibilidade
+      histórica for um requisito dos relatórios, também versionaria `dim_post` como SCD2. A identidade do criador é o ID estável do
+      usuário, e não uma cópia do nome de exibição.
+
+      ## Chaves
+
+      As chaves do warehouse são chaves substitutas integer ou bigint geradas pelo próprio warehouse. `user_id`, `post_id` e os IDs dos eventos
+      de origem permanecem como identificadores naturais estáveis. Garanta unicidade em `fct_post_engagement.event_id` e no
+      par `(post_id, actor_user_id)` para tipos de reação em que as regras do produto permitem apenas uma reação atual. Use uma
+      chave de data para particionamento e mantenha os timestamps dos eventos para ordenação e análise de latência.
+
+      ## Agregados
+
+      - `agg_daily_dau`: `date_key`, `platform`, `country`, `dau` e, opcionalmente, `new_dau`; calcule os usuários distintos a partir
+        da tabela fato de eventos do aplicativo após aplicar os filtros de bots e contas de teste.
+      - `agg_daily_post_engagement`: `date_key`, `post_type`, `posts_created`, `posts_with_engagement`, `engaged_users`,
+        `reactions`, `comments`, `shares` e `engagement_rate`.
+      - `agg_creator_day`: `date_key`, `creator_user_key`, `posts_created`, `unique_engaged_users`, `reactions`,
+        `comments`, `shares` e `engaged_post_rate`.
+
+      Estas são tabelas derivadas que podem ser reconstruídas. Reprocesse a partir de um watermark com uma janela de atraso e então substitua as partições
+      de data afetadas. Mantenha as tabelas fato canônicas para que qualquer métrica possa ser auditada até os IDs dos eventos.
+
+      ## Trade-offs
+
+      Uma única tabela fato de eventos com muitas colunas é mais simples para exploração, mas separar as tabelas fato de eventos do aplicativo e das publicações deixa o grão e o controle
+      de acesso mais claros. O DAU exato é caro em escala, então eu ofereceria um agregado diário exato e sketches aproximados
+      para dashboards exploratórios, com o limite de erro documentado. A ingestão em streaming fornece contagens atualizadas, mas exige
+      idempotência e correção de eventos atrasados; um backfill em batch continua sendo a fonte da verdade. Eu excluiria autoengajamento,
+      tráfego de bots e conteúdo privado ou excluído conforme uma política de métricas versionada e restringiria os dados no nível de quem executou a ação
+      com controles de privacidade.
+  model.design-rides-marketplace:
+    title: Projetar um modelo de marketplace da Uber
+    prompt: |
+      Projete o modelo de dados analítico para um marketplace de transporte por aplicativo, como a Uber. Ele deve dar suporte a relatórios do ciclo de vida
+      das corridas, histórico de motoristas e veículos, preço dinâmico, cancelamentos por passageiros e motoristas, horas de oferta do marketplace,
+      análise do funil de despacho e dashboards operacionais por cidade e hora.
+
+      Aborde tempo do evento versus tempo de processamento, retentativas e eventos de ciclo de vida duplicados, corridas sem motorista, intervalos sobrepostos
+      de disponibilidade dos motoristas, ajustes de moeda e tarifa e como os atributos históricos dos motoristas são preservados.
+      Explique como o modelo dá suporte tanto a uma visão operacional quase em tempo real quanto a relatórios financeiros confiáveis.
+    rubric:
+      - Define o grão da corrida e distingue os estados de solicitação, despacho, aceite, embarque, desembarque, conclusão e cancelamento.
+      - Modela os eventos do ciclo de vida separadamente do estado atual da corrida e fornece uma regra de ordenação ou versionamento.
+      - Inclui dimensões de motorista, veículo, passageiro, cidade, zona, data e tipo de serviço com atributos relevantes.
+      - Usa SCD2 para atributos de motorista que afetam análises históricas, incluindo veículo, cidade e avaliação.
+      - Representa preços dinâmicos ou cotações em um grão declarado e preserva os valores cotados, cobrados e ajustados.
+      - Separa cancelamentos por passageiros, cancelamentos por motoristas, resultados sem motorista e motivos de falha operacional.
+      - Define as horas de oferta a partir de intervalos sem sobreposição de disponibilidade ou conexão dos motoristas e explica a correção dos intervalos.
+      - Usa IDs estáveis de eventos e corridas, chaves substitutas, ingestão idempotente e watermarks de tempo do evento.
+      - Fornece agregados por cidade e hora para solicitações, aceites, estimativas de chegada, conclusões, tempo de espera, utilização e ganhos.
+      - Discute conciliação com pagamentos, moeda, privacidade, dados atrasados e o trade-off entre latência e correção.
+    reference: |
+      ## Perguntas de negócio
+
+      Eu definiria as métricas principais antes de desenhar as tabelas: taxa de solicitação até aceite, taxa de aceite até conclusão,
+      taxas de cancelamento por passageiros e motoristas, precisão da estimativa de chegada para embarque, mediana do tempo de espera, utilização, valor bruto das corridas, ganhos
+      dos motoristas e margem de contribuição. Toda métrica precisa de uma população e de uma janela de tempo do evento. Uma corrida sem motorista
+      é um resultado válido de demanda, não uma corrida ausente.
+
+      ## Grão
+
+      A tabela fato central de corridas tem uma linha por solicitação de corrida de passageiro. Ela armazena o resultado atual do ciclo de vida e os identificadores
+      imutáveis da solicitação. Uma tabela fato separada de eventos do ciclo de vida tem uma linha por `(trip_id, lifecycle_event_id)` e captura
+      todas as transições de estado. Uma tabela fato de preços tem uma linha por cotação ou tentativa de recálculo de preço, e uma tabela fato de intervalos de oferta tem
+      uma linha por intervalo online de motorista após correção. Eu nunca inferiria horas de oferta a partir de corridas concluídas.
+
+      ## Fatos
+
+      - `fct_trip`: `trip_key`, `trip_id`, `rider_key`, `requested_driver_key`, `matched_driver_key`, `city_key`,
+        `service_type_key`, `request_ts`, `match_ts`, `pickup_ts`, `dropoff_ts`, `completed_ts`, `cancelled_ts`,
+        `status`, `cancel_reason_key`, `distance_km`, `duration_seconds`, `quoted_fare_local`, `charged_fare_local`,
+        `currency_key`, `surge_quote_key`, `source_updated_at`.
+      - `fct_trip_lifecycle_event`: `lifecycle_event_key`, `event_id`, `trip_key`, `event_type`, `event_ts`,
+        `received_at`, `driver_key`, `city_key`, `sequence_number`, `reason_key`, `raw_status`.
+      - `fct_pricing_quote`: `quote_key`, `quote_id`, `trip_key`, `quoted_at`, `city_key`, `service_type_key`,
+        `base_fare`, `surge_multiplier`, `estimated_fare`, `currency_key`, `is_final_quote`.
+      - `fct_driver_supply_interval`: `interval_key`, `driver_key`, `city_key`, `zone_key`, `online_start_ts`,
+        `online_end_ts`, `source_interval_id`, `overlap_repair_version`.
+      - `fct_payment`: `payment_key`, `trip_key`, `payment_id`, `charged_at`, `gross_amount`, `tax_amount`,
+        `refund_amount`, `currency_key`, `payment_status`, `settlement_date_key`.
+
+      Os eventos do ciclo de vida são append-only e deduplicados por ID de evento. O snapshot da corrida é reconstruído a partir do fluxo ordenado de
+      eventos usando uma máquina de estados. Transições inválidas são colocadas em quarentena em vez de serem aceitas silenciosamente.
+
+      ## Dimensões
+
+      - `dim_driver`: `driver_key`, `driver_id`, `vehicle_key`, `city_key`, `rating`, `driver_status`, `effective_from`,
+        `effective_to`, `is_current`.
+      - `dim_vehicle`: `vehicle_key`, `vehicle_id`, `vehicle_type`, `make`, `model`, `year`, `effective_from`,
+        `effective_to`, `is_current`.
+      - `dim_rider`: `rider_key`, `rider_id`, `signup_date_key`, `home_city_key`, `risk_segment`.
+      - `dim_city`: `city_key`, `city_id`, `city_name`, `country`, `timezone`, `effective_from`, `effective_to`,
+        `is_current`.
+      - `dim_zone`: `zone_key`, `zone_id`, `city_key`, `zone_name`, `geometry_version`.
+      - `dim_service_type`: `service_type_key`, `service_type`, `vehicle_class`, `commission_rule`.
+      - `dim_cancel_reason`, `dim_currency` e `dim_date` para códigos controlados de motivos, conversão monetária e relatórios
+        por calendário.
+
+      ## Escolhas de SCD
+
+      Motorista, veículo, cidade de atuação e avaliação são atributos SCD2 quando afetam análises históricas de oferta ou
+      qualidade. A corrida armazena a versão do motorista vigente no momento do aceite e a versão da cidade vigente no momento da solicitação. Uma
+      view atual de motoristas pode ser uma projeção Tipo 1 para operações, enquanto o warehouse mantém as versões completas. As avaliações
+      também podem ser modeladas como um fato que varia no tempo se cada observação de avaliação importar, em vez de apenas o valor em uma
+      versão do motorista.
+
+      ## Chaves
+
+      Use chaves substitutas do warehouse para as dimensões e IDs estáveis da origem para os identificadores de corrida, motorista, evento, cotação, pagamento e
+      intervalo. Garanta unicidade nos IDs dos eventos de origem e nos IDs das cotações. Armazene tanto timestamps UTC quanto o
+      fuso horário dos relatórios por meio de `dim_city`; derive a data e a hora locais somente após resolver a cidade. Valores monetários são armazenados como
+      decimais na moeda original e convertidos com uma dimensão de câmbio com vigência para relatórios financeiros.
+
+      ## Agregados
+
+      - `agg_city_hour_marketplace`: cidade, hora local, tipo de serviço, solicitações, corridas aceitas, corridas concluídas,
+        cancelamentos por passageiros, cancelamentos por motoristas, corridas sem motorista, taxa de aceite, taxa de conclusão, mediana da estimativa de chegada para embarque,
+        mediana da espera, horas de oferta online, horas de oferta ocupada, utilização e distribuição do preço dinâmico.
+      - `agg_driver_day`: versão do motorista, dia, horas online, horas ocupadas, corridas, cancelamentos, ganhos, distância
+        e observações de avaliação.
+      - `agg_finance_day`: corridas concluídas, valor bruto das corridas, comissões, reembolsos, impostos e caixa liquidado por moeda.
+
+      Calcule as horas de oferta a partir de intervalos normalizados e sem sobreposição por motorista e hora local. Limite ou sinalize sobreposições
+      impossíveis em vez de contá-las duas vezes. Reconstrua as partições recentes quando chegarem eventos atrasados e publique uma visão financeira
+      congelada somente após o encerramento da conciliação de pagamentos.
+
+      ## Trade-offs
+
+      A tabela fato de eventos preserva a auditabilidade e dá suporte a novas métricas, mas exige mais armazenamento e uma máquina
+      de estados. O snapshot da corrida torna os dashboards rápidos e fáceis de consumir. Uma camada de streaming pode expor métricas provisórias
+      por cidade e hora em segundos; uma camada de correção em batch trata eventos atrasados, reembolsos e reordenação de eventos.
+      Manter as tabelas fato de cotações e pagamentos separadas evita confundir uma previsão com uma cobrança. Os controles de privacidade devem limitar
+      os identificadores de passageiros e motoristas, e a retenção deve ser menor para dados de localização precisa do que para fatos financeiros
+      agregados.
+  model.airbnb-star-whiteboard:
+    title: Esquema estrela de reservas, buscas e avaliações do Airbnb
+    prompt: |
+      Esta é uma rodada típica do Airbnb: projete um esquema estrela do zero em 60 minutos para reservas, buscas e
+      avaliações e depois escreva três consultas analíticas sobre seu modelo.
+
+      O modelo deve dar suporte a conversão de buscas em reservas, ocupação e receita das acomodações, desempenho dos anfitriões, análise
+      de cancelamentos, resultados das avaliações e recortes por comodidade. Declare o grão de cada tabela fato, como uma busca se conecta a uma
+      reserva posterior sem inventar atribuição, como você trata atributos de acomodações e anfitriões que mudam lentamente e quais
+      métricas exigem um snapshot de calendário.
+
+      Nos dez minutos finais, forneça DDL ou definições precisas das tabelas e escreva três consultas: reservas confirmadas
+      e receita mensais por cidade, conversão de busca em reserva por mês e nota média das avaliações por tipo de quarto. Explicite
+      as premissas e a janela de atribuição.
+    rubric:
+      - Declara um grão preciso para reservas, buscas, avaliações, snapshot de acomodações e qualquer tabela ponte ou tabela fato de eventos.
+      - Separa reservas confirmadas, canceladas e tentativas de reserva e define qual status conta para receita e ocupação.
+      - Modela impressões ou sessões de busca com detalhe suficiente para calcular a conversão sem fazer join direto entre buscas e todas as reservas.
+      - Define uma chave e uma janela explícitas de atribuição, com um tratamento honesto das reservas sem atribuição.
+      - Inclui dimensões ou tabelas ponte de acomodação, anfitrião, hóspede, data, cidade, tipo de quarto e comodidade.
+      - Usa SCD2 ou uma estratégia equivalente com vigência para atributos de acomodações e anfitriões que afetam fatos históricos.
+      - Usa chaves substitutas, IDs estáveis da origem, restrições de unicidade e regras de carga idempotente.
+      - Explica a ocupação como uma métrica no nível de noite e identifica quando é necessário um snapshot periódico de inventário.
+      - Escreve três consultas corretas com filtros, joins, denominadores e arredondamento declarados.
+      - Discute avaliações atrasadas, correções de reservas, escala das buscas, privacidade e o trade-off entre flexibilidade e desempenho.
+    reference: |
+      ## Perguntas de negócio
+
+      O modelo deve responder sobre tendências de reservas confirmadas e receita, ocupação por acomodação e cidade, conversão no funil
+      de busca, taxas de cancelamento, qualidade dos anfitriões e resultados das avaliações. Defino uma reserva como confirmada somente depois que o
+      serviço de reservas emite um evento de confirmação. A receita é o valor final cobrado pela reserva, enquanto a ocupação corresponde às noites
+      confirmadas por acomodação. Uma busca converte quando uma reserva confirmada de uma acomodação é criada em até 30 dias após a sessão
+      de busca e a acomodação foi exibida naquela sessão. Reservas sem um token de busca confiável permanecem em um
+      grupo sem atribuição, em vez de serem forçadas a se associar a uma busca.
+
+      ## Grão
+
+      - `fct_booking` tem uma linha por reserva, com um resultado atual e um ID de reserva imutável.
+      - `fct_booking_status_event` tem uma linha por evento de status da reserva para auditoria e análise do ciclo de vida.
+      - `fct_search_session` tem uma linha por sessão de busca; `bridge_search_listing` tem uma linha por impressão de acomodação
+        naquela sessão, incluindo a posição e se houve clique.
+      - `fct_review` tem uma linha por avaliação de reserva.
+      - `fct_listing_night_snapshot` tem uma linha por acomodação por data e é criada apenas quando métricas diárias de inventário são
+        necessárias. Ela registra os estados de ativa, reservada, bloqueada e disponível.
+      - `bridge_listing_amenity` tem uma linha por par de acomodação e comodidade.
+
+      ## Fatos
+
+      - `fct_booking(booking_key, booking_id, listing_key, host_key, guest_key, booked_at, checkin_date_key,
+        checkout_date_key, nights, status_key, total_amount, currency_key, cancellation_reason_key, search_session_key)`
+      - `fct_booking_status_event(booking_event_key, event_id, booking_key, status_key, event_ts, received_at)`
+      - `fct_search_session(search_session_key, search_id, guest_key, searched_at, checkin_date_key, checkout_date_key,
+        guests, city_key, device_key, attribution_eligible_until)`
+      - `bridge_search_listing(search_session_key, listing_key, impression_position, shown_at, clicked_at, rank_model)
+      - `fct_review(review_key, review_id, booking_key, listing_key, host_key, guest_key, review_date_key, rating,
+        cleanliness_rating, communication_rating, is_published)`
+      - `fct_listing_night_snapshot(date_key, listing_key, city_key, is_live, is_booked, is_blocked, is_available)`
+
+      As tabelas fato de busca são append-only e deduplicadas por ID da busca e ID do evento de impressão. Uma reserva pode apontar para no máximo
+      uma sessão de busca atribuída. Uma tabela fato separada de eventos de status impede que um cancelamento atrasado ou uma correção
+      sobrescreva o histórico do ciclo de vida.
+
+      ## Dimensões
+
+      - `dim_listing(listing_key, listing_id, host_key, city_key, room_type_key, nightly_price, effective_from,
+        effective_to, is_current)`
+      - `dim_host(host_key, host_id, host_type, country, is_superhost, effective_from, effective_to, is_current)`
+      - `dim_guest(guest_key, guest_id, country, signup_date_key, effective_from, effective_to, is_current)`
+      - `dim_city(city_key, city_id, city_name, country, timezone)`
+      - `dim_room_type(room_type_key, room_type)`
+      - `dim_amenity(amenity_key, amenity)` mais `bridge_listing_amenity(listing_key, amenity_key)`
+      - `dim_date(date_key, date, year, month, week, day_of_week, is_weekend)`
+      - `dim_status`, `dim_cancellation_reason` e `dim_device` para valores controlados nos relatórios.
+
+      ## Escolhas de SCD
+
+      Cidade da acomodação, tipo de quarto, anfitrião responsável, preço da diária e status de superhost do anfitrião são atributos SCD2 quando o
+      negócio quer que as métricas históricas reflitam o que era verdadeiro no momento da reserva. A reserva armazena as chaves das versões da acomodação e do anfitrião
+      resolvidas no momento da reserva. Uma view operacional atual de acomodações pode expor apenas `is_current = true`.
+      Avaliações são fatos que chegam com atraso e devem usar o timestamp de publicação da avaliação para determinar sua disponibilidade nos relatórios, ao mesmo tempo que
+      mantêm as datas de hospedagem da reserva.
+
+      ## Chaves
+
+      Gere chaves substitutas inteiras para as dimensões e mantenha `listing_id`, `host_id`, `booking_id`, `search_id` e
+      `review_id` como identificadores estáveis da origem. Garanta uma avaliação canônica por ID de avaliação e uma reserva por ID
+      de reserva. As datas usam chaves inteiras `yyyymmdd`; os timestamps permanecem disponíveis para janelas de atribuição e análise de latência.
+      Chaves de moeda e taxa de câmbio mantêm os valores locais auditáveis.
+
+      ## Agregados
+
+      `agg_city_month_booking` armazena reservas confirmadas, noites reservadas, receita bruta, cancelamentos e valor médio
+      da diária por cidade e mês. `agg_search_month` armazena sessões de busca, impressões de acomodações, sessões com reservas
+      atribuídas e taxa de conversão por cidade, dispositivo e mês. `agg_host_month` armazena acomodações ativas, noites
+      reservadas, receita, contagem de avaliações, nota média e taxa de cancelamento. A ocupação vem do snapshot por noite ou de um
+      calendário gerado equivalente com join às reservas confirmadas; as linhas de reservas sozinhas não conseguem representar ausência de inventário ou
+      noites vazias.
+
+      ## Trade-offs
+
+      Manter impressões brutas de busca permite análises flexíveis do funil, mas gera um alto volume, então retenha os dados detalhados por um
+      horizonte controlado e publique agregados para relatórios de longo prazo. SCD2 preserva a verdade histórica, mas torna os joins do estado atual
+      mais complexos. A atribuição de busca é útil para análises de produto, mas não é uma medida causal com rigor suficiente para finanças;
+      publique a regra de atribuição e a população sem atribuição. Snapshots têm custo de armazenamento e recálculo, mas
+      tornam as definições de ocupação e disponibilidade estáveis e seu cálculo rápido.
+
+      ## DDL
+
+      ```sql
+      CREATE TABLE dim_date (
+          date_key INTEGER PRIMARY KEY,
+          date DATE NOT NULL,
+          year INTEGER NOT NULL,
+          month INTEGER NOT NULL,
+          week INTEGER NOT NULL,
+          day_of_week INTEGER NOT NULL,
+          is_weekend BOOLEAN NOT NULL
+      );
+
+      CREATE TABLE dim_city (
+          city_key BIGINT PRIMARY KEY,
+          city_id VARCHAR NOT NULL,
+          city_name VARCHAR NOT NULL,
+          country VARCHAR NOT NULL,
+          timezone VARCHAR NOT NULL
+      );
+
+      CREATE TABLE dim_listing (
+          listing_key BIGINT PRIMARY KEY,
+          listing_id BIGINT NOT NULL,
+          host_key BIGINT NOT NULL,
+          city_key BIGINT NOT NULL,
+          room_type_key BIGINT NOT NULL,
+          nightly_price DECIMAL(12, 2),
+          effective_from TIMESTAMP NOT NULL,
+          effective_to TIMESTAMP,
+          is_current BOOLEAN NOT NULL
+      );
+
+      CREATE TABLE dim_host (
+          host_key BIGINT PRIMARY KEY,
+          host_id BIGINT NOT NULL,
+          host_type VARCHAR,
+          country VARCHAR,
+          is_superhost BOOLEAN,
+          effective_from TIMESTAMP NOT NULL,
+          effective_to TIMESTAMP,
+          is_current BOOLEAN NOT NULL
+      );
+
+      CREATE TABLE fct_booking (
+          booking_key BIGINT PRIMARY KEY,
+          booking_id BIGINT NOT NULL,
+          listing_key BIGINT NOT NULL,
+          host_key BIGINT NOT NULL,
+          guest_key BIGINT NOT NULL,
+          booked_at TIMESTAMP NOT NULL,
+          checkin_date_key INTEGER NOT NULL,
+          checkout_date_key INTEGER NOT NULL,
+          nights INTEGER NOT NULL,
+          status_key BIGINT NOT NULL,
+          total_amount DECIMAL(14, 2),
+          currency_key BIGINT,
+          cancellation_reason_key BIGINT,
+          search_session_key BIGINT
+      );
+
+      CREATE TABLE fct_search_session (
+          search_session_key BIGINT PRIMARY KEY,
+          search_id VARCHAR NOT NULL,
+          guest_key BIGINT,
+          searched_at TIMESTAMP NOT NULL,
+          checkin_date_key INTEGER,
+          checkout_date_key INTEGER,
+          guests INTEGER,
+          city_key BIGINT,
+          device_key BIGINT,
+          attribution_eligible_until TIMESTAMP
+      );
+
+      CREATE TABLE bridge_search_listing (
+          search_session_key BIGINT NOT NULL,
+          listing_key BIGINT NOT NULL,
+          impression_position INTEGER,
+          shown_at TIMESTAMP NOT NULL,
+          clicked_at TIMESTAMP,
+          rank_model VARCHAR,
+          PRIMARY KEY (search_session_key, listing_key, shown_at)
+      );
+
+      CREATE TABLE fct_review (
+          review_key BIGINT PRIMARY KEY,
+          review_id BIGINT NOT NULL,
+          booking_key BIGINT NOT NULL,
+          listing_key BIGINT NOT NULL,
+          host_key BIGINT NOT NULL,
+          guest_key BIGINT NOT NULL,
+          review_date_key INTEGER NOT NULL,
+          rating DECIMAL(3, 2),
+          cleanliness_rating DECIMAL(3, 2),
+          communication_rating DECIMAL(3, 2),
+          is_published BOOLEAN NOT NULL
+      );
+      ```
+
+      ## Consulta 1
+
+      Reservas confirmadas e receita por cidade e mês de calendário:
+
+      ```sql
+      SELECT d.year,
+             d.month,
+             c.city_name AS city,
+             COUNT(*) AS confirmed_bookings,
+             ROUND(SUM(b.total_amount), 2) AS revenue
+      FROM fct_booking AS b
+      JOIN dim_listing AS l ON l.listing_key = b.listing_key
+      JOIN dim_city AS c ON c.city_key = l.city_key
+      JOIN dim_date AS d ON d.date_key = b.checkin_date_key
+      JOIN dim_status AS s ON s.status_key = b.status_key
+      WHERE s.status = 'confirmed'
+      GROUP BY d.year, d.month, c.city_name
+      ORDER BY d.year, d.month, c.city_name;
+      ```
+
+      ## Consulta 2
+
+      Conversão de busca em reserva por mês, usando uma janela de atribuição de 30 dias e contando sessões distintas:
+
+      ```sql
+      SELECT DATE_TRUNC('month', s.searched_at)::DATE AS month,
+             COUNT(DISTINCT s.search_session_key) AS searches,
+             COUNT(DISTINCT CASE WHEN b.booking_key IS NOT NULL THEN s.search_session_key END) AS converted_searches,
+             ROUND(
+                 100.0 * COUNT(DISTINCT CASE WHEN b.booking_key IS NOT NULL THEN s.search_session_key END)
+                 / NULLIF(COUNT(DISTINCT s.search_session_key), 0),
+                 2
+             ) AS conversion_pct
+      FROM fct_search_session AS s
+      LEFT JOIN fct_booking AS b
+        ON b.search_session_key = s.search_session_key
+       AND b.booked_at >= s.searched_at
+       AND b.booked_at < s.searched_at + INTERVAL '30 days'
+      GROUP BY 1
+      ORDER BY 1;
+      ```
+
+      ## Consulta 3
+
+      Nota média das avaliações publicadas por tipo de quarto, com cada linha de avaliação contada uma vez:
+
+      ```sql
+      SELECT rt.room_type,
+             COUNT(*) AS reviews,
+             ROUND(AVG(r.rating), 2) AS avg_rating
+      FROM fct_review AS r
+      JOIN dim_listing AS l ON l.listing_key = r.listing_key
+      JOIN dim_room_type AS rt ON rt.room_type_key = l.room_type_key
+      WHERE r.is_published
+      GROUP BY rt.room_type
+      ORDER BY rt.room_type;
+      ```

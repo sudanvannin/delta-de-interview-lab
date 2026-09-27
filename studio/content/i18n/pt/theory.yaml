@@ -1,0 +1,281 @@
+questions:
+  spark.q01:
+    q: |
+      Ao executar `df.collect()` em um DataFrame com 1 bilhão de linhas, qual afirmação é mais precisa?
+    options: ["O DataFrame é automaticamente enviado por broadcast para cada executor antes que qualquer linha seja retornada.", "O driver transmite cada linha diretamente para o próximo executor, então a memória do driver não é envolvida.", "Os executors processam partições, depois o driver materializa as linhas retornadas; o driver pode ficar sem memória.", "O Spark grava o resultado no disco dos executors e retorna apenas um caminho de arquivo para o driver."]
+  spark.q02:
+    q: |
+      Depois que `df.filter(...).select(...)` é definido, mas antes de uma action, o que o Spark normalmente faz?
+    options: ["Ele lê a entrada imediatamente e armazena as linhas selecionadas em cache na memória dos executors.", "Ele envia o DataFrame completo para o driver para validar o plano.", "Ele faz um shuffle para cada transformação, para que as actions posteriores possam reutilizá-lo.", "Ele registra um plano lógico e normalmente não inicia nenhuma task até que uma action seja chamada."]
+  spark.q03:
+    q: |
+      Qual operação cria uma dependência wide e normalmente exige um shuffle?
+    options: ["`map`", "`filter`", "`groupByKey`", "`mapPartitions`"]
+  spark.q04:
+    q: |
+      Suponha que não haja reutilização de stages nem AQE. Um pipeline tem duas fronteiras de shuffle. Quantos stages o Spark cria para esse job?
+    options: ["1", "2", "4", "3"]
+  spark.q05:
+    q: |
+      Com o AQE desabilitado e `spark.sql.shuffle.partitions=200`, qual é o número padrão de partições de reduce para um shuffle de `groupBy` em um DataFrame?
+    options: ["200, independentemente de quantas partições de entrada alimentaram o shuffle.", "O número de partições de entrada, porque `groupBy` preserva a quantidade de partições.", "Uma partição por executor, com base no tamanho atual do cluster.", "Ele é escolhido a partir do número de chaves distintas de agrupamento em runtime."]
+  spark.q06:
+    q: |
+      Uma consulta adaptativa tem 10.000 partições minúsculas após o shuffle. Qual comportamento do AQE pode reduzir o overhead antes do próximo stage?
+    options: ["Redistribuir cada linha de entrada para uma nova partição aleatória.", "Coalescer partições adjacentes pós-shuffle usando estatísticas de tamanho obtidas em runtime.", "Desabilitar o shuffle e recalcular a agregação no driver.", "Converter toda dependência wide em uma dependência de broadcast."]
+  spark.q07:
+    q: |
+      Suponha um equi-join, sem join hint, e `spark.sql.autoBroadcastJoinThreshold=10 MB`. A dimensão é estimada em 30 MB no momento do planejamento. Qual afirmação está correta?
+    options: ["O Spark precisa usar broadcast hash join porque a dimensão é o lado menor.", "O Spark precisa usar nested-loop join porque 30 MB está acima do limite de broadcast.", "Sem AQE, normalmente será planejado um sort-merge join; o AQE pode convertê-lo se o tamanho em runtime ficar abaixo do seu limite adaptativo.", "O Spark sempre espera cada linha antes de escolher um join, mesmo quando o AQE está desabilitado."]
+  spark.q08:
+    q: |
+      Uma join key tem um valor 100 vezes mais frequente que os demais, e o tratamento de skew join do AQE não está disponível. Qual correção manual é válida?
+    options: ["Aumentar somente o número de cores do driver; a frequência da chave não muda.", "Colocar ambas as entradas em cache e confiar que o cache dividirá a chave quente.", "Descartar as linhas da chave quente, porque elas dominam o shuffle.", "Adicionar um salt determinístico às linhas da chave quente no lado grande e replicar as linhas correspondentes do lado pequeno entre os valores de salt."]
+  spark.q09:
+    q: |
+      O que `df.persist(StorageLevel.MEMORY_AND_DISK)` significa depois que a primeira action o materializa?
+    options: ["O Spark mantém as partições na memória quando possível e faz spill das partições que faltam para o disco; ele evita recalcular as partições em cache.", "O Spark grava uma cópia globalmente ordenada no disco e remove as cópias da memória dos executors.", "O Spark armazena em cache somente o resultado da consulta no driver, não as partições dos executors.", "O Spark persiste o DataFrame permanentemente até que a aplicação seja excluída."]
+  spark.q10:
+    q: |
+      Qual afirmação descreve melhor a stack de execução do Spark SQL?
+    options: ["Catalyst é o cache de disco; Tungsten é o scheduler de consultas; whole-stage codegen é um tipo de join.", "Catalyst otimiza planos lógicos e físicos; Tungsten melhora a execução e o gerenciamento de memória; whole-stage codegen pode fundir operadores.", "Catalyst executa Python UDFs dentro de bytecode da JVM sem uma fronteira de serialização.", "Tungsten garante que toda consulta use armazenamento colunar e pule o planejamento físico."]
+  spark.q11:
+    q: |
+      Para um cálculo linha a linha que pode ser expresso com funções nativas do Spark SQL, qual opção normalmente oferece a melhor visibilidade para o otimizador e o melhor desempenho?
+    options: ["Uma Python UDF comum, porque código Python sempre é compilado em bytecode da JVM.", "Uma pandas UDF, porque o Arrow remove todo o overhead entre linguagens.", "Expressões nativas do Spark SQL, porque o Catalyst pode otimizá-las e evitar uma fronteira com um worker Python.", "Uma Python UDF seguida de `collect()`, porque a execução local é mais rápida que a execução distribuída."]
+  spark.q12:
+    q: |
+      Quantos shuffles completos normalmente são causados por `df.repartition(200).coalesce(10)` quando o AQE não é considerado?
+    options: ["Dois, porque as duas operações alteram a quantidade de partições.", "Zero, porque as duas operações apenas alteram metadados.", "Um, porque `coalesce` sempre faz uma redistribuição completa.", "Um, porque `repartition` faz shuffle e `coalesce` pode juntar partições de forma narrow."]
+  spark.q13:
+    q: |
+      Um job de streaming grava milhares de arquivos Parquet pequenos por hora em uma tabela de lake. Qual mudança aborda diretamente o problema de small files?
+    options: ["Agrupar ou compactar as escritas para atingir arquivos maiores e evitar um arquivo por partição de micro-batch.", "Chamar `collect()` antes de cada escrita para que o driver possa combinar todas as linhas.", "Adicionar mais colunas de partição para que cada task grave um arquivo menor.", "Desabilitar as estatísticas do Parquet para que os leitores tenham de ler menos footers de arquivos."]
+  spark.q14:
+    q: |
+      No Spark 4.0, qual é o comportamento padrão do modo ANSI do SQL para uma operação aritmética inválida, como divisão por zero?
+    options: ["O modo ANSI está desabilitado, então o Spark sempre retorna NULL e registra um warning.", "O modo ANSI está habilitado por padrão, então uma operação aritmética inválida normalmente gera um erro.", "O modo ANSI se aplica somente a Python UDFs, não a expressões do Spark SQL.", "O modo ANSI está habilitado somente para tabelas Delta e desabilitado para views temporárias."]
+  sql.q01:
+    q: |
+      Uma tabela é particionada por `order_date`. Qual consulta usa um predicado sargable e coloca o filtro na fase de execução lógica anterior ao agrupamento?
+    options: ["`WHERE order_date >= DATE '2026-01-01' AND order_date < DATE '2026-02-01'`; ela filtra as linhas antes do `GROUP BY` e pode habilitar partition pruning.", "`HAVING order_date >= DATE '2026-01-01'`; ela filtra as linhas antes do agrupamento e é a forma mais sargable.", "`WHERE DATE_TRUNC('day', order_date) = DATE '2026-01-01'`; aplicar uma função à coluna sempre melhora o pruning.", "`ORDER BY order_date`; ordenar é a fase lógica que faz pruning das partições antes da agregação."]
+  sql.q02:
+    q: |
+      Qual afirmação distingue corretamente `WHERE` e `HAVING`?
+    options: ["`WHERE` filtra grupos agregados; `HAVING` filtra linhas de base antes dos joins.", "`WHERE` filtra linhas antes do agrupamento; `HAVING` filtra grupos depois da agregação.", "Ambas são avaliadas depois das window functions e diferem apenas na sintaxe.", "`HAVING` é obrigatório sempre que uma consulta contém `GROUP BY`."]
+  sql.q03:
+    q: |
+      Linhas com valores 10, 10 e 20 são ordenadas por `score`. Para `SUM(x) OVER (ORDER BY score RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`, o que acontece com score 10?
+    options: ["Exatamente uma linha física é incluída para a primeira linha com score 10.", "Somente as linhas com score menor que 10 são incluídas.", "Todas as linhas peer com score 10 estão no frame de cada linha com score 10.", "`RANGE` sempre se comporta como `ROWS` quando a coluna de ordenação tem duplicatas."]
+  sql.q04:
+    q: |
+      Dados salários 100, 100 e 90 ordenados de forma decrescente dentro de um departamento, qual tripla `(ROW_NUMBER, RANK, DENSE_RANK)` corresponde às duas linhas com 100 e à linha com 90?
+    options: ["(1,2),(2,2),(3,3)", "(1,1),(2,2),(3,3)", "(1,1),(1,1),(2,2)", "(1,1),(2,1),(3,2)"]
+  sql.q05:
+    q: |
+      `SELECT ... WHERE customer_id NOT IN (SELECT customer_id FROM orders)` não retorna linhas, embora existam clientes sem correspondência. A subconsulta contém um NULL. Por quê?
+    options: ["A lógica de três valores do SQL faz comparações com NULL resultarem em UNKNOWN, então `NOT IN` não pode ser TRUE para nenhum candidato; use `NOT EXISTS`.", "`NOT IN` compara somente valores distintos, então remove todos os candidatos.", "O otimizador reescreve `NOT IN` como um `INNER JOIN`, então as linhas sem correspondência desaparecem.", "NULL é tratado como zero, então todo candidato é encontrado em `orders`."]
+  sql.q06:
+    q: |
+      Dadas três linhas com valores de `amount` 10, NULL e 20, quais são `COUNT(*)` e `COUNT(amount)`?
+    options: ["(2, 2)", "(3, 2)", "(3, 3)", "(2, 3)"]
+  sql.q07:
+    q: |
+      Você precisa de todos os clientes, inclusive os que não têm pedidos delivered. Qual posicionamento os preserva?
+    options: ["`LEFT JOIN orders o ... WHERE o.status = 'delivered'`", "`INNER JOIN orders o ... AND o.status = 'delivered'`", "`LEFT JOIN orders o ON ... AND o.status = 'delivered'`", "`CROSS JOIN orders o ... WHERE o.status = 'delivered'`"]
+  sql.q08:
+    q: |
+      Qual padrão de consulta é um anti-join null-safe para clientes sem um pedido correspondente?
+    options: ["`WHERE customer_id NOT IN (SELECT customer_id FROM orders)`", "`WHERE customer_id <> ALL (SELECT customer_id FROM orders)`", "`LEFT JOIN orders o ... WHERE o.customer_id IS NOT NULL`", "`WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)`"]
+  sql.q09:
+    q: |
+      Orders tem itens one-to-many e pagamentos one-to-many. Você faz join das três tabelas e depois `SUM(item_amount)` por cliente. Qual é a correção segura?
+    options: ["Pré-agregar itens e pagamentos no grão de pedido antes de fazer join com orders.", "Usar `DISTINCT` em todas as colunas selecionadas depois do join.", "Mover `SUM` para `HAVING` para que os itens duplicados sejam removidos.", "Fazer join de payments por `customer_id` em vez de `order_id` para reduzir a quantidade de linhas."]
+  sql.q10:
+    q: |
+      Qual cláusula foi criada para filtrar o resultado de uma window function sem envolver a consulta em uma subconsulta, nos dialetos que a suportam?
+    options: ["`WHERE`", "`QUALIFY`", "`HAVING`", "`ON`"]
+  sql.q11:
+    q: |
+      Em um dialeto no estilo PostgreSQL em que a divisão de inteiros trunca, qual expressão calcula com segurança uma média decimal quando a contagem pode ser zero?
+    options: ["`SUM(value) / COUNT(*)`", "`CAST(SUM(value) AS INTEGER) / COUNT(*)`", "`SUM(value) * 1.0 / NULLIF(COUNT(*), 0)`", "`SUM(value) % NULLIF(COUNT(*), 0)`"]
+  sql.q12:
+    q: |
+      Você combina duas extrações diárias e precisa preservar as linhas duplicadas para uma etapa posterior de deduplicação. Qual operador de conjuntos é correto?
+    options: ["`UNION`, porque sempre preserva todas as linhas de entrada.", "`INTERSECT`, porque concatena as entradas.", "`EXCEPT`, porque remove somente duplicatas exatas.", "`UNION ALL`, porque concatena sem eliminar duplicatas."]
+  modeling.q01:
+    q: |
+      Qual descrição contrasta corretamente os schemas star e snowflake para um data warehouse analítico?
+    options: ["Um star tem uma fato central com dimensões majoritariamente desnormalizadas; um snowflake normaliza as dimensões em tabelas relacionadas.", "Um star armazena somente uma tabela wide; um snowflake armazena somente logs de eventos.", "Um star exige que toda dimensão esteja em 3NF; um snowflake proíbe joins de dimensões.", "Um star serve para escritas OLTP; um snowflake é usado somente para tópicos Kafka."]
+  modeling.q02:
+    q: |
+      Antes de escolher as medidas de `fact_order_line`, o que o modelador precisa declarar?
+    options: ["O maior tamanho possível de tabela no warehouse.", "O significado exato de uma linha, como uma linha de produto em um pedido.", "O número médio de colunas em cada dimensão.", "O nome da ferramenta de BI que fará consultas nela."]
+  modeling.q03:
+    q: |
+      Uma tabela fato armazena uma linha por pedido no momento da criação, não pode ser atualizada e registra o valor do pedido. Que tipo de fato é esse?
+    options: ["Snapshot periódico", "Snapshot acumulativo", "Fato transacional", "Dimensão junk"]
+  modeling.q04:
+    q: |
+      Qual regra de agregação de medidas está correta?
+    options: ["O saldo de uma conta é aditivo ao longo do tempo, enquanto uma razão é aditiva em todas as dimensões.", "Uma contagem de linhas nunca é aditiva porque é derivada.", "Uma razão sempre pode ser somada se cada linha tiver o mesmo denominador.", "A receita normalmente pode ser somada entre produtos e datas; o saldo de uma conta normalmente é semi-aditivo ao longo do tempo."]
+  modeling.q05:
+    q: |
+      O país do cliente muda e as análises precisam preservar o país histórico de pedidos antigos. Qual comportamento de SCD é apropriado?
+    options: ["Tipo 2: inserir uma nova versão da dimensão com datas de vigência e um indicador de atual.", "Tipo 0: ignorar toda alteração.", "Tipo 1: sobrescrever o valor antigo e descartar o histórico.", "Tipo 3: manter somente o valor anterior em uma coluna extra."]
+  modeling.q06:
+    q: |
+      Por que uma surrogate key é normalmente usada para uma dimensão do warehouse?
+    options: ["Ela garante que a natural key da origem nunca possa mudar.", "Ela desacopla os joins do warehouse e as versões históricas das mudanças na chave da origem; a natural key continua sendo um atributo.", "Ela elimina a necessidade de verificar unicidade na origem.", "Ela torna todas as medidas dos fatos aditivas."]
+  modeling.q07:
+    q: |
+      Dois marts usam as mesmas definições de `dim_date` e `dim_customer`. Qual propriedade permite comparar uma métrica entre eles?
+    options: ["Dimensão degenerada", "Snapshot acumulativo", "Dimensões conformadas", "Normalização snowflake"]
+  modeling.q08:
+    q: |
+      Um cliente pode pertencer a muitos segmentos, e um segmento pode conter muitos clientes. Como um modelo dimensional deve representar esse relacionamento?
+    options: ["Colocar todos os segmentos em uma coluna de dimensão separada por vírgulas.", "Duplicar a dimensão de cliente uma vez por segmento.", "Armazenar `segment_id` somente em um fato transacional e ignorar as demais associações.", "Usar uma bridge table no grão cliente-segmento, opcionalmente com pesos de alocação."]
+  modeling.q09:
+    q: |
+      Qual par está modelado corretamente?
+    options: ["Uma dimensão junk agrupa flags de baixa cardinalidade; um número de nota fiscal sem atributos pode ser uma chave de dimensão degenerada no fato.", "Uma dimensão junk armazena texto de alta cardinalidade; uma dimensão degenerada precisa ter sua própria tabela.", "Uma dimensão junk é um log de CDC; uma dimensão degenerada é uma linha SCD2.", "Uma dimensão junk substitui toda dimensão conformada; uma dimensão degenerada armazena medidas."]
+  modeling.q10:
+    q: |
+      Comparado a uma única tabela desnormalizada, qual é um motivo típico para escolher um schema star para um warehouse de BI?
+    options: ["Ele elimina todos os joins e, portanto, não pode ter fan-out.", "Ele separa dimensões reutilizáveis dos fatos, esclarece o grão e reduz o armazenamento repetido de dados descritivos.", "Ele força toda consulta de dashboard a ler todas as dimensões.", "Ele garante consultas mais rápidas independentemente da distribuição dos dados ou do engine."]
+  modeling.q11:
+    q: |
+      Qual mapeamento das estruturas de Data Vault está correto?
+    options: ["Hub = relacionamento, Link = histórico descritivo, Satellite = chave de negócio.", "Hub = fato agregado, Link = partição, Satellite = cache de consulta.", "Hub = identidade da chave de negócio, Link = relacionamento, Satellite = atributos descritivos e com vigência.", "Hub = índice OLTP, Link = constraint de foreign key, Satellite = offset do Kafka."]
+  modeling.q12:
+    q: |
+      Por que a 3NF costuma ser favorecida para um schema OLTP?
+    options: ["Para maximizar a velocidade de leitura desnormalizada de agregações de um schema star.", "Para tornar toda tabela append-only e imutável.", "Para armazenar todos os atributos em uma linha por cliente.", "Para minimizar anomalias de atualização, armazenando cada fato uma vez e normalizando as dependências."]
+  storage.q01:
+    q: |
+      Para uma consulta analítica que seleciona 2 de 100 colunas em bilhões de linhas, por que o Parquet normalmente é melhor que JSON ou Avro orientados a linhas?
+    options: ["O layout colunar lê as colunas necessárias e comprime valores semelhantes com eficiência.", "Ele sempre armazena uma linha por arquivo, eliminando metadados de arquivos.", "Ele evita toda a E/S de rede porque as colunas ficam somente no driver.", "Ele não consegue representar dados aninhados, então ignora as linhas irrelevantes."]
+  storage.q02:
+    q: |
+      Qual combinação descreve melhor como um leitor de Parquet pode ignorar dados?
+    options: ["Dictionary encoding ordena globalmente cada row group e substitui o particionamento.", "Estatísticas de min/max do row group podem ignorar grupos para um predicado; dictionary encoding pode reduzir valores repetidos, e pushdown avalia filtros perto da leitura.", "As estatísticas de min/max só são calculadas depois que todas as linhas são decodificadas, então não podem ignorar dados.", "Predicate pushdown significa que um filtro é executado no driver antes que os arquivos sejam abertos."]
+  storage.q03:
+    q: |
+      Qual caso de uso se encaixa melhor no Avro?
+    options: ["Scans analíticos grandes que selecionam poucas colunas de arquivos imutáveis.", "Um índice bitmap para um schema star.", "Registros de streaming orientados a linhas, em que um schema registry oferece evolução compatível.", "Um otimizador de consultas que substitui o Catalyst do Spark."]
+  storage.q04:
+    q: |
+      Qual afirmação sobre codecs de compressão comuns está correta para processamento distribuído de arquivos?
+    options: ["Gzip é splittable por padrão e normalmente é o melhor para scans paralelos de arquivos orientados a linhas.", "Snappy sempre produz os menores arquivos e a maior taxa de compressão.", "Zstd não pode ser usado com Parquet porque é somente de stream.", "Snappy é rápido e tem compressão moderada; Zstd costuma comprimir melhor; streams gzip normalmente são menos amigáveis a split."]
+  storage.q05:
+    q: |
+      Qual afirmação distingue corretamente particionamento no estilo Hive, bucketing e clustering?
+    options: ["Partitioning cria grupos de diretórios ou arquivos por valores de coluna; bucketing faz hash das linhas em uma quantidade fixa de arquivos; clustering organiza os dados para localidade sem necessariamente criar um diretório por valor.", "Partitioning faz hash de cada linha em buckets; bucketing cria um diretório por data; clustering significa enforcement de primary key.", "Os três são nomes idênticos para compressão Parquet.", "Bucketing garante dados ordenados em todo o lake; partitioning não pode fazer pruning de arquivos."]
+  storage.q06:
+    q: |
+      Em uma tabela Delta, qual comparação entre Z-order e liquid clustering é precisa?
+    options: ["Z-order e liquid clustering exigem uma partição de diretório imutável por valor e não podem alterar o layout depois.", "Z-order coloca os dados próximos usando uma ordenação space-filling de várias colunas durante a compactação; liquid clustering gerencia o clustering de forma incremental sem exigir partições tradicionais.", "Z-order é um protocolo de transaction log; liquid clustering é um codec de compressão.", "Liquid clustering funciona somente para tópicos Kafka, enquanto Z-order funciona somente para row stores."]
+  storage.q07:
+    q: |
+      Como Delta Lake e Apache Iceberg fornecem atomicidade no nível da tabela?
+    options: ["Eles dependem de todo leitor observar os arquivos na ordem da listagem do diretório.", "Eles reescrevem todo o object store a cada commit e não usam metadados.", "Eles registram metadados imutáveis da tabela e transações, e os leitores usam um snapshot consistente dos arquivos de dados.", "Eles armazenam todos os dados dentro da JVM do driver, então um commit é local."]
+  storage.q08:
+    q: |
+      Uma tabela tem snapshots ou versões. O que o time travel normalmente exige?
+    options: ["Ler os arquivos mais novos e adivinhar quais linhas mudaram.", "Reexecutar todas as consultas já executadas contra a tabela.", "Desabilitar a compactação permanentemente para que nenhum arquivo possa ser reescrito.", "Referenciar um snapshot ou uma versão histórica retida enquanto seus dados e metadados ainda estiverem disponíveis."]
+  storage.q09:
+    q: |
+      Qual afirmação contrasta corretamente copy-on-write e merge-on-read para atualizações?
+    options: ["Copy-on-write reescreve os arquivos de dados afetados no momento da escrita; merge-on-read registra deltas e os combina durante a leitura ou compactação.", "Copy-on-write nunca reescreve arquivos; merge-on-read reescreve a tabela inteira a cada leitura.", "Ambos exigem row-level locking e não podem usar snapshots.", "Merge-on-read é somente uma codificação Parquet, enquanto copy-on-write é somente uma configuração Kafka."]
+  storage.q10:
+    q: |
+      Uma tabela de lake tem muitos arquivos pequenos. Qual é o objetivo principal da compactação ou de `OPTIMIZE`?
+    options: ["Excluir imediatamente todos os snapshots antigos para que os leitores não possam fazer time travel.", "Reescrever muitos arquivos pequenos em menos arquivos maiores, melhorando o overhead de scan e de metadados e preservando a semântica da tabela.", "Converter cada coluna em JSON para que as escritas se tornem orientadas a linhas.", "Mover cada linha para um arquivo no driver."]
+  storage.q11:
+    q: |
+      Um batch pode ser repetido depois de um timeout. Qual padrão de sink é idempotente para um evento lógico?
+    options: ["Sempre anexar o batch novamente e confiar que os dashboards downstream dividirão por dois.", "Usar um timestamp de ingestão aleatório como única chave para cada retry.", "Usar uma chave estável de evento ou de negócio com uma regra determinística de upsert ou dedupe, para que o replay converja para um único resultado.", "Desabilitar checkpoints para que o writer não consiga se lembrar das tentativas anteriores."]
+  storage.q12:
+    q: |
+      Um sistema de armazenamento distribuído precisa escolher entre servir uma leitura stale e rejeitar uma leitura durante uma partição de rede. Qual afirmação do CAP se aplica?
+    options: ["CAP diz que um sistema sempre pode fornecer consistência, disponibilidade e tolerância a partições ao mesmo tempo.", "CAP trata de compressão, atomicidade e partition pruning.", "Uma partição de rede é irrelevante se houver réplicas em duas regiões.", "Quando ocorre uma partição, um design que preserva consistência forte pode sacrificar disponibilidade, enquanto um design disponível pode retornar dados stale ou conflitantes."]
+  streaming.q01:
+    q: |
+      O Kafka garante ordenação somente dentro de uma partição. Para que todos os eventos de uma conta fiquem ordenados, o que o producer deve fazer?
+    options: ["Usar `account_id` como key dos registros para que sejam encaminhados à mesma partição; a ordenação será então por partição.", "Usar um membro do consumer group por conta e publicar os registros em round-robin.", "Aumentar o replication factor, porque as réplicas definem a ordem da aplicação.", "Publicar sem key e ordenar as mensagens depois que os consumers as receberem."]
+  streaming.q02:
+    q: |
+      Um tópico tem 12 partições e um consumer group tem 5 consumers. O que é verdade?
+    options: ["Cada consumer lê cada partição, então o trabalho é de 60 cópias.", "Cada partição é atribuída a no máximo um consumer do grupo; os consumers podem possuir quantidades diferentes de partições, e rebalances movem a posse.", "Cada partição fica permanentemente vinculada a um consumer durante os restarts.", "Consumers em grupos diferentes não podem ler a mesma partição."]
+  streaming.q03:
+    q: |
+      Um consumer processa as mensagens 100 a 109 e falha antes de fazer commit. Após o restart, o último offset committed é 100, usando a convenção usual de próximo offset a ler. O que pode acontecer?
+    options: ["As mensagens 100 a 109 são permanentemente puladas porque o processamento as marcou como lidas.", "O Kafka reverte os offsets de todos os consumers em todos os grupos.", "O consumer pode processar novamente 100 a 109, então o processamento downstream precisa tolerar duplicatas sob entrega at-least-once.", "O Kafka garante comportamento exactly-once independentemente do sink."]
+  streaming.q04:
+    q: |
+      Qual combinação é necessária para semântica exactly-once do Kafka em um pipeline read-process-write cuja saída é outro tópico Kafka?
+    options: ["`acks=0` e `enable.auto.commit=true`", "Somente commits manuais, sem idempotência do producer", "Uma partição e retries desabilitados", "Um producer idempotente mais transações, com offsets committed como parte da transação e consumers `read_committed` quando necessário"]
+  streaming.q05:
+    q: |
+      Um evento ocorreu em `event_time` ontem, mas chegou agora. Qual afirmação está correta?
+    options: ["Event time permite janelas no tempo de negócio; processing time é quando o operador recebeu ou processou o evento.", "Eles são intercambiáveis se todos os relógios usarem UTC.", "Processing time é armazenado no payload do evento, enquanto event time é atribuído pelo broker.", "Watermarks tornam eventos atrasados impossíveis."]
+  streaming.q06:
+    q: |
+      Um stream com janelas usa um watermark de event time de 10 minutos e fecha uma janela quando o watermark passa do seu fim. O que o watermark permite?
+    options: ["Ele garante que nenhum evento atrasado jamais chegará depois do fechamento.", "Ele limita o estado ao declarar atrasados demais os dados mais antigos que o limite; o tratamento de atualizações tardias depende do engine e do modo de saída.", "Ele converte event time em processing time.", "Ele faz commit dos offsets do Kafka somente depois que todos os eventos futuros chegarem."]
+  streaming.q07:
+    q: |
+      Qual janela emite intervalos fixos, não sobrepostos, de 5 minutos, sem intervalo de inatividade?
+    options: ["Janela de sessão", "Janela sliding com tamanho de 5 minutos e slide de 1 minuto", "Janela tumbling de 5 minutos", "Janela global sem limite"]
+  streaming.q08:
+    q: |
+      Por que jobs de streaming com estado precisam de checkpointing?
+    options: ["Para ordenar todas as linhas históricas na memória do driver.", "Para fazer as partições Kafka compartilharem um offset.", "Para substituir timestamps de event time.", "Para persistir offsets e estado, permitindo que o job se recupere após uma falha e retome de forma consistente."]
+  streaming.q09:
+    q: |
+      A taxa de entrada excede a capacidade de processamento. O que o backpressure faz?
+    options: ["Ele limita ou adapta a ingestão à taxa que o sistema consegue processar, reduzindo o crescimento ilimitado da fila; ele não cria capacidade.", "Ele duplica as mensagens para que o lag desapareça.", "Ele garante que não haverá dados atrasados excluindo registros lentos.", "Ele converte permanentemente um stream em um batch."]
+  streaming.q10:
+    q: |
+      Qual distinção entre as arquiteturas Lambda e Kappa está correta?
+    options: ["Lambda usa somente batch, enquanto Kappa usa somente OLTP.", "Lambda mantém caminhos batch e speed; Kappa busca um único caminho de streaming com replay a partir de um log durável para correções.", "Lambda e Kappa são protocolos de consumer group do Kafka.", "Kappa exige duas cópias independentes de cada transformação."]
+  pipelines.q01:
+    q: |
+      No Airflow, o que a logical date e o data interval de um DAG run representam principalmente?
+    options: ["O intervalo de dados que o run deve processar, não necessariamente o horário de relógio em que as tasks começam.", "O instante exato em que toda task deve começar, independentemente do schedule.", "O horário em que o scheduler reiniciou pela última vez.", "O timestamp em que a task final emitiu um alerta."]
+  pipelines.q02:
+    q: |
+      Uma DAG diária ficou pausada de 1º a 5 de janeiro e tem `catchup=True`. O que se espera quando ela for reativada, supondo que nenhum limite de runs ativos impeça a criação?
+    options: ["Somente o run de hoje é criado; os intervalos passados são descartados.", "O Airflow cria runs para os intervalos de dados perdidos, então o backfill pode processar de 1º a 5 de janeiro.", "Todos os runs históricos são fundidos em um único run sem metadados de intervalo.", "Catchup altera a política de retry das tasks, mas não a criação de DAG runs."]
+  pipelines.q03:
+    q: |
+      Por que usar um sensor deferrable para uma espera longa?
+    options: ["Ele faz polling mais rápido ao ocupar um worker slot durante toda a espera.", "Ele executa callbacks Python no processo do scheduler.", "Ele transfere a espera para o triggerer e libera o worker slot até que um evento ocorra.", "Ele desabilita retries e o monitoramento de SLA."]
+  pipelines.q04:
+    q: |
+      Uma task carrega a mesma partição diária depois de um retry. Qual design é idempotente?
+    options: ["Sempre anexar linhas com `now()` e deixar as duplicatas permanecerem.", "Gerar um novo nome aleatório de partição a cada tentativa.", "Usar o número da tentativa da task como parte da chave de negócio.", "Gravar em uma partição determinística e fazer replace ou merge por uma chave estável, para que reexecutar o intervalo convirja para o mesmo estado."]
+  pipelines.q05:
+    q: |
+      Uma origem incremental pode entregar registros atrasados. Qual estratégia de watermark é mais segura para uma carga diária?
+    options: ["Persistir um high-water mark, ler com overlap ou lookback, deduplicar por chave e versão e avançar o marcador somente depois de um commit bem-sucedido.", "Usar o horário atual do relógio como watermark da origem e nunca reler datas passadas.", "Avançar o watermark antes de gravar para que os retries não possam repetir linhas.", "Ler somente registros cujo timestamp seja igual ao máximo anterior."]
+  pipelines.q06:
+    q: |
+      Qual afirmação compara corretamente CDC com um snapshot completo?
+    options: ["CDC sempre contém uma cópia completa do estado atual; um snapshot contém somente deletes.", "CDC captura inserts, updates e deletes como alterações; um snapshot completo representa o estado da origem em um ponto no tempo e é mais simples, mas mais pesado.", "CDC não pode representar deletes, então snapshots são a única forma de remover linhas.", "Snapshots são inerentemente ordenados por LSN, enquanto CDC não tem metadados de ordenação."]
+  pipelines.q07:
+    q: |
+      Qual afirmação distingue melhor ELT de ETL em um cloud warehouse?
+    options: ["ELT transforma antes da extração; ETL transforma somente em dashboards.", "ELT proíbe o armazenamento de dados brutos; ETL exige um lakehouse.", "ELT carrega os dados brutos na plataforma de destino e depois os transforma nela; ETL transforma antes de carregar.", "ELT e ETL diferem somente em a origem usar ou não JSON."]
+  pipelines.q08:
+    q: |
+      Em um modelo incremental do dbt, o que `is_incremental()` normalmente indica?
+    options: ["A tabela de destino está garantidamente vazia.", "O dbt inferirá automaticamente uma primary key e fará merge de todas as linhas.", "O modelo está rodando somente em uma transação de full refresh.", "O modelo está executando incrementalmente contra um destino existente, permitindo um filtro para linhas novas ou alteradas da origem."]
+  pipelines.q09:
+    q: |
+      Qual prática combina melhor um teste do dbt com um data contract?
+    options: ["Declarar expectativas de schema e de colunas e executar testes como `not_null`, `unique` e valores aceitos na fronteira do modelo.", "Usar testes somente depois que os dashboards falharem, porque contratos tornam a ingestão mais lenta.", "Tratar uma contagem de linhas aprovada como prova de que toda coluna tem semântica válida.", "Colocar toda a validação em logs da aplicação e deixar os modelos do warehouse sem documentação."]
+  pipelines.q10:
+    q: |
+      Uma API upstream transitoriamente indisponível falha repetidamente. Qual política de orquestração é adequada?
+    options: ["Fazer retry imediatamente para sempre, sem limite e sem alerta.", "Usar exponential backoff limitado com jitter, tornar os retries idempotentes e alertar em um deadline definido ou ao violar o SLA.", "Desabilitar retries e ignorar silenciosamente o intervalo.", "Usar um retry fixo de zero segundos para que todos os workers falhem juntos."]

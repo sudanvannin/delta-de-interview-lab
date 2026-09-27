@@ -1,0 +1,238 @@
+exercises:
+  spark.revenue-by-category:
+    title: "Receita por categoria (API de DataFrame)"
+    prompt: |
+      Usando a **API de DataFrame** (sem `spark.sql`), calcule para cada categoria de produto o número de pedidos `delivered`
+      **distintos** feitos em **2026** e sua receita. Considere somente itens válidos
+      (`quantity > 0` e `unit_price > 0`); receita = `quantity * unit_price`.
+
+      **Saída (`result`):** `category`, `orders`, `revenue` (arredondada para 2 casas).
+
+  spark.top-drivers:
+    title: "Top 3 motoristas por cidade (Window)"
+    prompt: |
+      Para viagens **completed** solicitadas em **junho de 2026**, encontre os 3 motoristas com mais viagens
+      completed por cidade. Em caso de empate, use o menor `driver_id` (exatamente 3 por cidade).
+
+      **Saída (`result`):** `city`, `driver_id`, `trips`, `rank` (1..3).
+
+  spark.sessionize:
+    title: "Criar sessões no clickstream (lag + soma acumulada)"
+    prompt: |
+      Para usuários com `user_id <= 100` e eventos entre **2026-06-01 e 2026-06-03** (inclusive), divida
+      a atividade em sessões: uma nova sessão começa no primeiro evento do usuário ou depois de um intervalo de
+      **mais de 30 minutos** desde o evento anterior.
+
+      **Saída (`result`):** `user_id`, `session_no` (1, 2, ... por usuário na ordem temporal), `session_start`,
+      `session_end`, `events`.
+
+  spark.dedupe-payments:
+    title: "Deduplicar um feed at-least-once"
+    prompt: |
+      `raw_payments` recebe cada pagamento várias vezes (atualizações de status e duplicatas exatas).
+      Mantenha somente a **versão mais recente** de cada pagamento (`ingested_at` maior).
+
+      **Saída (`result`):** `payment_id`, `order_id`, `amount`, `status`. Uma linha por `payment_id`.
+
+  spark.broadcast-join:
+    title: "Forçar um broadcast join"
+    prompt: |
+      O broadcast automático está **desabilitado** neste exercício (`autoBroadcastJoinThreshold = -1`), então o Spark
+      recorre a um sort-merge join com shuffle nos dois lados. `drivers` é pequeno.
+
+      Para viagens completed solicitadas em junho de 2026, calcule por `vehicle_type` a quantidade de viagens e a
+      tarifa média, fazendo **broadcast** de `drivers`.
+
+      **Saída (`result`):** `vehicle_type`, `completed_trips`, `avg_fare` (arredondada para 2 casas).
+      A verificação também inspeciona o plano físico (`BroadcastHashJoin`). Use **Executar** e a aba *Plano*.
+
+  spark.avoid-udf:
+    title: "Substituir uma Python UDF por funções built-in"
+    prompt: |
+      O código inicial funciona, mas usa **Python UDFs**, que serializam cada linha para um worker Python.
+      Reescreva-o usando somente funções built-in. Para viagens completed solicitadas entre 2026-06-01 e
+      2026-06-07 (inclusive):
+
+      - `city_code`: as 3 primeiras letras da cidade, sem espaços e em maiúsculas (`New York` -> `NEW`, `Sao Paulo` -> `SAO`)
+      - `fare_bucket`: `low` se fare < 15, `mid` se fare < 40, caso contrário `high`
+
+      **Saída (`result`):** `trip_id`, `city_code`, `fare_bucket`.
+      A verificação rejeita planos com `BatchEvalPython` / `ArrowEvalPython`.
+
+  spark.pivot-vehicles:
+    title: "Fazer pivot das viagens por tipo de veículo"
+    prompt: |
+      Conte as viagens **completed** solicitadas no T2 de 2026 (abril a junho) por cidade e tipo de veículo, com uma
+      coluna por tipo de veículo nesta ordem exata: `UberX`, `Comfort`, `XL`, `Black`. Combinações ausentes são 0.
+      A cidade da viagem é `trips.city`; o tipo de veículo vem de `drivers`.
+
+      **Saída (`result`):** `city`, `UberX`, `Comfort`, `XL`, `Black`.
+
+  spark.amenity-arrays:
+    title: "Arrays e coleções"
+    prompt: |
+      Para anúncios em **Lisbon**, crie uma linha por anúncio com suas comodidades.
+
+      **Saída (`result`):** `listing_id`, `n_amenities`, `amenities` (os nomes das comodidades ordenados
+      alfabeticamente e unidos com `,`), `has_pool` (booleano).
+
+  spark.rolling-7d:
+    title: "Receita móvel de 7 dias (rangeBetween)"
+    prompt: |
+      Receita diária por categoria a partir de pedidos `delivered` e `shipped` (somente itens válidos:
+      `quantity > 0 AND unit_price > 0`). Para cada dia de **junho de 2026** em que uma categoria tenha receita,
+      calcule também a receita dos **7 dias corridos que terminam nesse dia** (o próprio dia e os 6 anteriores,
+      incluindo dias de maio). Dias sem receita não aparecem na série, então a janela deve ser baseada em datas,
+      não em linhas.
+
+      **Saída (`result`):** `category`, `day` (DATE), `revenue`, `revenue_7d` (ambas arredondadas para 2 casas).
+
+  spark.parse-json:
+    title: "Analisar e explodir JSON aninhado"
+    prompt: |
+      `raw_json` (já definido) tem um documento JSON por linha na coluna `value`, com o formato:
+
+      ```json
+      {"event_id": 1, "user": {"id": 7, "country": "BR"},
+       "device": {"os": "ios", "version": "14.2"},
+       "items": [{"sku": "SKU-3", "qty": 2, "price": 19.9}]}
+      ```
+
+      Algumas linhas estão **truncadas/corrompidas** e devem ser descartadas. Produza uma linha por item
+      (eventos sem itens não produzem linhas).
+
+      **Saída (`result`):** `event_id`, `user_id`, `os`, `sku`, `qty`, `line_total` (qty * price, arredondado para 2 casas).
+
+  spark.partitioned-write:
+    title: "Escrever um dataset particionado"
+    prompt: |
+      Escreva todas as reservas **confirmed** com `checkin` em 2026, enriquecidas com a `city` do anúncio, como
+      Parquet **particionado por `city`** na pasta `WORK + "/bookings_by_city"` (modo overwrite).
+
+      Evite o problema de small files: no máximo 2 arquivos por partição.
+      Não há `result` aqui: a verificação lê a pasta de volta.
+
+  spark.sql-median:
+    title: "Spark SQL sobre temp views"
+    prompt: |
+      Todas as tabelas também estão registradas como temp views. Usando **`spark.sql`**, calcule para viagens completed
+      solicitadas em junho de 2026, por cidade: quantidade de viagens e a mediana da tarifa.
+
+      **Saída (`result`):** `city`, `trips`, `median_fare` (arredondada para 2 casas).
+
+  spark.delta-merge:
+    title: "Fazer upsert no Delta com MERGE"
+    prompt: |
+      Existe uma tabela Delta com os motoristas 1..200 em `WORK + "/dim_driver"` (colunas `driver_id`, `city`,
+      `vehicle_type`, `rating`). O DataFrame `driver_updates` (já definido) contém os motoristas 181..250 com
+      novos valores e uma flag `is_deleted`.
+
+      Aplique-o com um único Delta **MERGE** em `driver_id`:
+      - matched e `is_deleted` -> delete
+      - matched caso contrário -> atualize `city`, `vehicle_type`, `rating`
+      - not matched e não deletado -> insira (`driver_id`, `city`, `vehicle_type`, `rating`)
+
+      A verificação lê a tabela Delta depois do seu código. `DeltaTable` já foi importado.
+
+  spark.approx-distinct-platform:
+    title: "Usuários distintos aproximados por plataforma"
+    prompt: |
+      Usando a API de DataFrame, analise os eventos de junho de 2026 por plataforma.
+      Retorne tanto o número exato de usuários distintos quanto um número aproximado usando
+      a agregação approx_count_distinct do Spark. O valor aproximado é aceito
+      quando estiver dentro de 10% do valor exato; não colete todos os IDs de usuário para o Python.
+
+      Saída (result): platform, exact_users, approx_users. Retorne uma linha por plataforma
+      e ordene por platform.
+
+  spark.reactions-post-type:
+    title: "Cobertura de reações por tipo de post"
+    prompt: |
+      Para posts criados em junho de 2026, conte o número de posts distintos que receberam pelo menos
+      uma reação de cada tipo de reação, agrupados por post_type. Um post conta no máximo uma vez para um dado
+      tipo de reação, mesmo que muitos usuários tenham dado essa reação ao post.
+
+      Use os tipos de reação nesta ordem exata: like, love, haha, wow, sad, angry.
+      Combinações ausentes devem ser zero.
+
+      Saída (result): post_type, like, love, haha, wow, sad, angry. Retorne uma linha por tipo de post,
+      ordenada por post_type.
+
+  spark.event-time-tumbling-10m:
+    title: "Janelas tumbling no event time"
+    prompt: |
+      Reproduza uma agregação de structured streaming em batch. Para cada evento de junho de 2026, crie
+      janelas de event time não sobrepostas de 10 minutos e conte os eventos por plataforma.
+      Use F.window em event_ts; não agrupe pela ordem de ingestão nem por uma string formatada.
+
+      Saída (result): window_start e window_end (timestamps), platform, events.
+      Inclua somente janelas que contenham eventos e ordene por window_start e depois por platform.
+
+  spark.cache-reused-aggregates:
+    title: "Fazer cache de um DataFrame filtrado reutilizado"
+    prompt: |
+      Filtre trips para viagens completed solicitadas em junho de 2026, selecionando somente trip_id, driver_id,
+      city e fare. Esse DataFrame filtrado é reutilizado em duas agregações independentes, então faça cache dele em
+      memória e registre-o como a temp view completed_june_trips.
+
+      Crie uma agregação por cidade com a quantidade de viagens e a tarifa média e exponha-a como result. Crie também uma
+      agregação por motorista com as mesmas duas métricas e exponha-a como by_driver. Arredonde ambas as colunas de média para
+      2 casas. A verificação inspeciona tanto o nível de armazenamento do DataFrame quanto o estado do cache do catálogo.
+
+      Saída (result): city, trips, avg_fare, ordenado por city.
+
+  spark.repartition-five-by-city:
+    title: "Reparticionar uma saída para obter paralelismo"
+    prompt: |
+      Prepare o DataFrame final para um consumidor downstream que espera exatamente 5 partições e
+      distribuição hash por cidade. Use viagens completed solicitadas em junho de 2026 e mantenha somente as
+      colunas de saída solicitadas.
+
+      A sessão local começa com 4 partições de shuffle. Aumente a quantidade de partições para 5; coalesce
+      não pode aumentar o paralelismo e, portanto, é a operação errada aqui.
+
+      Saída (result): trip_id, city, fare. A verificação confirma tanto a correção das linhas quanto
+      result.rdd.getNumPartitions() == 5.
+
+  spark.salted-city-join:
+    title: "Adicionar salt a um join de cidade com skew"
+    prompt: |
+      A tabela trips tem skew: New York contém aproximadamente 40% das linhas. Crie este DataFrame city_targets
+      de cinco linhas exatamente como segue:
+
+        city, region, fare_multiplier
+        New York, NA, 1.08
+        San Francisco, NA, 1.12
+        London, EU, 1.05
+        Sao Paulo, LATAM, 0.97
+        Mexico City, LATAM, 1.03
+
+      Para viagens completed solicitadas em junho de 2026, use 8 buckets de salt determinísticos derivados de
+      trip_id: adicione o salt ao lado grande, replique city_targets para os salts de 0 a 7 e faça o join
+      usando city e salt. Depois agregue as linhas unidas por city e region.
+
+      Saída (result): city, region, trips, adjusted_revenue, avg_adjusted_fare.
+      A tarifa ajustada é fare * fare_multiplier; arredonde ambas as colunas monetárias para 2 casas. Ordene por
+      city. A verificação de correção não exige um plano físico específico, mas esteja preparado para explicar
+      por que o salting ajuda e quando o tratamento de skew join do AQE pode ser suficiente.
+
+  spark.delta-scd2-merge:
+    title: "Manter uma dimensão Delta SCD2 com MERGE"
+    prompt: |
+      Já existe uma tabela Delta em WORK + "/dim_driver_scd" com uma versão atual para os motoristas 1..8.
+      Suas colunas são driver_id, city, vehicle_type, rating, valid_from, valid_to e is_current.
+      O setup também cria driver_changes, contendo versões alteradas dos motoristas 2 e 5 e um novo
+      motorista 999. Cada linha de origem tem uma effective_date.
+
+      Implemente SCD Type 2 com operações Delta MERGE:
+
+      - Para cada motorista existente alterado, expire a linha atual com valid_to = effective_date - 1 day
+        e is_current = false.
+      - Insira a nova versão com valid_from = effective_date, valid_to = 9999-12-31 e is_current = true.
+      - Insira um novo motorista como sua primeira versão atual.
+      - Não crie uma nova versão quando os atributos de origem não tiverem mudado.
+
+      A verificação lê a tabela Delta depois do seu código. Não substitua a tabela por uma escrita que não seja Delta.
+
+      Saída: não é necessário um DataFrame result. A tabela Delta final deve manter as sete colunas acima;
+      o verificador ordena as linhas por driver_id e depois por valid_from.

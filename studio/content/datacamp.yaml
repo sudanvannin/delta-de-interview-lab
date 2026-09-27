@@ -1,0 +1,55 @@
+# Cursos do DataCamp que complementam cada trilha. O link abre a busca do DataCamp pelo titulo
+# (os slugs mudam com o tempo; a busca nao). Status fica salvo no app.
+areas:
+  - id: sql
+    title: SQL
+    courses:
+      - {id: dc-assoc-de-sql, title: "Associate Data Engineer in SQL", kind: career track}
+      - {id: dc-intermediate-sql, title: "Intermediate SQL", kind: course}
+      - {id: dc-joining-sql, title: "Joining Data in SQL", kind: course}
+      - {id: dc-data-manipulation-sql, title: "Data Manipulation in SQL", kind: course}
+      - {id: dc-pg-window, title: "PostgreSQL Summary Stats and Window Functions", kind: course}
+      - {id: dc-pg-functions, title: "Functions for Manipulating Data in PostgreSQL", kind: course}
+      - {id: dc-pg-performance, title: "Improving Query Performance in PostgreSQL", kind: course}
+  - id: python
+    title: Python
+    courses:
+      - {id: dc-de-python, title: "Data Engineer in Python", kind: career track}
+      - {id: dc-writing-functions, title: "Writing Functions in Python", kind: course}
+      - {id: dc-efficient-python, title: "Writing Efficient Python Code", kind: course}
+      - {id: dc-dsa-python, title: "Data Structures and Algorithms in Python", kind: course}
+      - {id: dc-oop-python, title: "Object-Oriented Programming in Python", kind: course}
+      - {id: dc-testing-python, title: "Introduction to Testing in Python", kind: course}
+  - id: spark
+    title: Spark
+    courses:
+      - {id: dc-intro-pyspark, title: "Introduction to PySpark", kind: course}
+      - {id: dc-bigdata-pyspark, title: "Big Data Fundamentals with PySpark", kind: course}
+      - {id: dc-cleaning-pyspark, title: "Cleaning Data with PySpark", kind: course}
+      - {id: dc-sparksql-python, title: "Introduction to Spark SQL in Python", kind: course}
+      - {id: dc-feature-pyspark, title: "Feature Engineering with PySpark", kind: course}
+      - {id: dc-databricks, title: "Introduction to Databricks", kind: course}
+  - id: etl
+    title: ETL / ELT e orquestracao
+    courses:
+      - {id: dc-understanding-de, title: "Understanding Data Engineering", kind: course}
+      - {id: dc-intro-de, title: "Introduction to Data Engineering", kind: course}
+      - {id: dc-etl-elt-python, title: "ETL and ELT in Python", kind: course}
+      - {id: dc-airflow, title: "Introduction to Apache Airflow in Python", kind: course}
+      - {id: dc-dbt, title: "Introduction to dbt", kind: course}
+      - {id: dc-kafka, title: "Introduction to Apache Kafka", kind: course}
+      - {id: dc-streaming-concepts, title: "Streaming Concepts", kind: course}
+  - id: modeling
+    title: Modelagem e warehouse
+    courses:
+      - {id: dc-db-design, title: "Database Design", kind: course}
+      - {id: dc-dw-concepts, title: "Data Warehousing Concepts", kind: course}
+      - {id: dc-snowflake, title: "Introduction to Snowflake", kind: course}
+      - {id: dc-modeling-snowflake, title: "Data Modeling in Snowflake", kind: course}
+  - id: design
+    title: Cloud e system design
+    courses:
+      - {id: dc-understanding-cloud, title: "Understanding Cloud Computing", kind: course}
+      - {id: dc-docker, title: "Introduction to Docker", kind: course}
+      - {id: dc-aws-concepts, title: "AWS Cloud Technology and Services Concepts", kind: course}
+      - {id: dc-dev-ops, title: "DevOps Concepts", kind: course}

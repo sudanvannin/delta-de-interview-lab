@@ -1,0 +1,830 @@
+# Guias de estudo: ETL/ELT e Modelagem.
+guides:
+  - id: etl.idempotency-backfills
+    track: etl
+    title: Idempotência e backfills
+    minutes: 11
+    summary: O princípio que separa pipelines que você dorme tranquilo de pipelines que duplicam dados a cada retry.
+    body: |
+      ## Definição que o entrevistador quer ouvir
+
+      Um job é **idempotente** quando rodá-lo uma ou dez vezes, com a mesma entrada, deixa o destino no mesmo estado. Retries automáticos, reprocessamentos e backfills só são seguros se isso for verdade.
+
+      ## Padrões idempotentes
+
+      | Padrão | Como | Quando |
+      |---|---|---|
+      | Sobrescrever a partição | `DELETE WHERE ds = X` + `INSERT` na mesma transação, ou `INSERT OVERWRITE PARTITION` | fatos diários |
+      | Upsert por chave | `MERGE` pela chave natural do registro | dimensões, CDC |
+      | Escrita determinística | nome de arquivo/chave derivado da entrada, não de `now()` ou UUID | exports, arquivos |
+
+      Anti-padrões: `INSERT INTO` sem limpar antes, chaves geradas com `uuid()` no processamento, lógica que depende de `CURRENT_DATE` em vez do intervalo processado.
+
+      ## Partições imutáveis (functional data engineering)
+
+      Cada execução é responsável por **uma partição** (ex.: o dia D) e a reconstrói inteira a partir das fontes. Vantagens: reprocessar um dia é rodar o job daquele dia; o histórico é auditável; paralelizar backfills é trivial.
+
+      ## Backfills
+
+      Quando a lógica muda ou um bug é corrigido, você precisa recalcular o passado.
+
+      - O job deve receber o intervalo como parâmetro (`ds`), nunca ler "hoje".
+      - Rode em lotes e em paralelo controlado (o orquestrador faz isso: `airflow dags backfill`, catchup).
+      - Escreva numa tabela nova ou partições staging e troque ao final, se consumidores não podem ver dados parciais.
+      - Estime custo: 2 anos x job de 1 h = 730 h de compute.
+
+      ## Como isso aparece na entrevista
+
+      "O job falhou no meio e foi reexecutado; o que acontece com os dados?" Se a resposta não for "nada, é idempotente porque...", você perdeu pontos. Em system design, sempre mencione como fará o backfill de 2 anos.
+    examples:
+      - title: DELETE + INSERT rodado duas vezes
+        engine: sql
+        code: |
+          CREATE TABLE fct_pedidos_dia AS
+          SELECT order_ts::DATE AS ds, COUNT(*) AS pedidos
+          FROM orders WHERE order_ts < '2026-06-10' GROUP BY 1;
+
+          -- carga do dia 10/06, executada duas vezes (retry)
+          DELETE FROM fct_pedidos_dia WHERE ds = DATE '2026-06-10';
+          INSERT INTO fct_pedidos_dia SELECT order_ts::DATE, COUNT(*) FROM orders WHERE order_ts::DATE = DATE '2026-06-10' GROUP BY 1;
+          DELETE FROM fct_pedidos_dia WHERE ds = DATE '2026-06-10';
+          INSERT INTO fct_pedidos_dia SELECT order_ts::DATE, COUNT(*) FROM orders WHERE order_ts::DATE = DATE '2026-06-10' GROUP BY 1;
+
+          SELECT ds, pedidos FROM fct_pedidos_dia WHERE ds >= DATE '2026-06-07' ORDER BY ds;
+        note: O dia 10 aparece uma vez só, mesmo com duas execuções.
+      - title: O mesmo com INSERT puro duplica
+        engine: sql
+        code: |
+          CREATE TABLE fct_errada (ds DATE, pedidos BIGINT);
+          INSERT INTO fct_errada SELECT order_ts::DATE, COUNT(*) FROM orders WHERE order_ts::DATE = DATE '2026-06-10' GROUP BY 1;
+          INSERT INTO fct_errada SELECT order_ts::DATE, COUNT(*) FROM orders WHERE order_ts::DATE = DATE '2026-06-10' GROUP BY 1;
+          SELECT ds, COUNT(*) AS linhas, SUM(pedidos) AS pedidos_somados FROM fct_errada GROUP BY ds;
+    takeaways:
+      - Idempotente = rodar N vezes dá o mesmo estado que rodar uma.
+      - Cada execução reconstrói a sua partição inteira.
+      - Receba o intervalo como parâmetro; nunca dependa de 'hoje'.
+      - Planeje backfill: parâmetro de data, lotes, custo e troca atômica.
+    pitfalls:
+      - "INSERT INTO sem limpar a partição antes."
+      - "Chaves com uuid() ou now() geradas no processamento."
+      - "Job que lê CURRENT_DATE e não consegue reprocessar o passado."
+    exercises: [etl.idempotent-partition, etl.incremental-watermark]
+    decks: [pipelines]
+    tags: [idempotency, backfill, partitions, delete insert]
+    references:
+      - {ref: aws-idempotent-apis, where: "Por que idempotência torna retries seguros"}
+      - {ref: airflow-best-practices, where: "Tarefas idempotentes e reprocessáveis"}
+      - {ref: airflow-dag-runs, where: "Data interval, catchup e backfill"}
+      - {ref: fundamentals-de, where: "Ciclo de vida dos dados e reprocessamento"}
+
+  - id: etl.incremental-and-cdc
+    track: etl
+    title: Cargas incrementais e CDC
+    minutes: 12
+    summary: Watermarks, dados atrasados e captura de mudanças por log, incluindo deletes.
+    body: |
+      ## Full x incremental
+
+      Carga **full** relê tudo e substitui: simples e correta, mas cara conforme a tabela cresce. Carga **incremental** lê só o que mudou desde a última execução: barata, porém exige saber o que "mudou" com precisão.
+
+      ## High-watermark
+
+      Guarde o maior valor processado de uma coluna monotônica (`updated_at`, id, offset) numa tabela de controle. A próxima execução lê `> watermark` e, ao terminar com sucesso, avança o watermark **na mesma transação** que grava os dados. Se gravar dados e watermark separadamente, uma falha entre os dois duplica ou perde dados.
+
+      Problemas clássicos:
+
+      - **Registros atrasados**: um registro com `updated_at` antigo chega depois. Use uma janela de lookback (reler as últimas N horas) combinada com upsert idempotente.
+      - **Relógios diferentes** entre servidores de origem.
+      - **Deletes** não aparecem numa consulta `updated_at > X`: a linha simplesmente some.
+
+      ## CDC por log
+
+      Ferramentas como o Debezium leem o log de transações do banco (WAL no Postgres, binlog no MySQL) e publicam cada `INSERT`, `UPDATE` e `DELETE` como evento, em ordem, com um número de sequência (LSN). Vantagens: pega deletes, não pesa no banco de origem, preserva a ordem.
+
+      Aplicar CDC no destino:
+
+      1. Para cada chave, fique com o **último evento por LSN** (não por timestamp).
+      2. Se o último for `D`, a linha não existe mais.
+      3. Faça `MERGE` no destino: update, insert e delete conforme a operação.
+
+      Cuidado com o **snapshot inicial**: antes de consumir o log, é preciso copiar o estado atual e saber a partir de qual posição do log continuar.
+
+      ## Como isso aparece na entrevista
+
+      "Como replicar uma tabela de 2 TB do Postgres com 15 min de atraso?" pede CDC por log, snapshot inicial, aplicação por MERGE em lotes e tratamento de deletes e mudanças de schema.
+    examples:
+      - title: Anatomia de um log CDC
+        engine: sql
+        code: |
+          SELECT op, COUNT(*) AS eventos, COUNT(DISTINCT order_id) AS pedidos
+          FROM raw_orders_cdc
+          GROUP BY op
+          ORDER BY op;
+      - title: Estado atual a partir do último evento por LSN
+        engine: sql
+        code: |
+          WITH ultimo AS (
+              SELECT *
+              FROM raw_orders_cdc
+              QUALIFY ROW_NUMBER() OVER (PARTITION BY order_id ORDER BY lsn DESC) = 1
+          )
+          SELECT op AS ultima_operacao, COUNT(*) AS pedidos,
+                 SUM(CASE WHEN op = 'D' THEN 0 ELSE 1 END) AS existem_no_destino
+          FROM ultimo
+          GROUP BY op
+          ORDER BY op;
+        note: Pedidos cujo último evento é D não entram no estado atual.
+    takeaways:
+      - Incremental precisa de uma coluna monotônica confiável e de uma tabela de controle.
+      - Grave dados e watermark na mesma transação.
+      - Lookback + upsert idempotente absorve registros atrasados.
+      - CDC por log pega deletes e preserva ordem; aplique pelo último LSN.
+    pitfalls:
+      - "Consulta por updated_at achando que pega deletes."
+      - "Ordenar eventos CDC por timestamp em vez de LSN."
+      - "Avançar o watermark antes de a gravação terminar."
+    exercises: [etl.cdc-apply, etl.incremental-watermark, py.dedupe-latest]
+    decks: [pipelines]
+    tags: [cdc, incremental, watermark, late data, merge]
+    references:
+      - {ref: debezium-log-cdc, where: "CDC por log x consultas por timestamp, do líder do Debezium"}
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., cap. 11, seção Change Data Capture"}
+      - {ref: debezium-docs, where: "Snapshot inicial, deletes e mudanças de schema"}
+      - {ref: dbt-incremental, where: "Modelos incrementais e estratégias de merge"}
+      - {ref: db-inside-out, where: "O log de mudanças como fonte da verdade"}
+
+  - id: etl.merge-and-scd
+    track: etl
+    title: MERGE e dimensões que mudam (SCD)
+    minutes: 13
+    summary: Upsert com MERGE e os tipos de SCD na prática, com detecção de mudança e chaves substitutas.
+    body: |
+      ## MERGE
+
+      ```sql
+      MERGE INTO alvo t
+      USING staging s ON t.id = s.id
+      WHEN MATCHED AND s.is_deleted THEN DELETE
+      WHEN MATCHED THEN UPDATE SET preco = s.preco, updated_at = s.updated_at
+      WHEN NOT MATCHED AND NOT s.is_deleted THEN INSERT VALUES (s.id, s.preco, s.updated_at);
+      ```
+
+      Regras que caem em entrevista: a staging precisa ter **uma linha por chave** (deduplique antes); a ordem das cláusulas `WHEN MATCHED` importa; bancos sem MERGE usam `INSERT ... ON CONFLICT DO UPDATE` ou `DELETE` + `INSERT`.
+
+      ## Tipos de SCD
+
+      | Tipo | O que faz com a mudança | Quando |
+      |---|---|---|
+      | 0 | ignora (valor original) | data de nascimento, data de cadastro |
+      | 1 | sobrescreve | correção de erro, atributo sem valor histórico |
+      | 2 | nova linha com vigência (`valid_from`, `valid_to`, `is_current`) | análise histórica: "qual era o segmento do cliente na data do pedido?" |
+      | 3 | coluna com o valor anterior | só a última mudança importa |
+
+      ## SCD tipo 2 passo a passo
+
+      1. Compare staging com as linhas **atuais** da dimensão e identifique mudanças reais (colunas relevantes diferentes). Linhas iguais não geram versão.
+      2. Feche as versões atuais que mudaram: `valid_to = data_da_mudança`, `is_current = false`.
+      3. Insira as novas versões com `valid_from = data_da_mudança`, `valid_to = NULL`, `is_current = true`, e **nova chave substituta**.
+      4. Insira clientes novos.
+
+      Para comparar muitas colunas, calcule um **hash** das colunas rastreadas (`md5(concat_ws('|', ...))`) e compare hashes. Use `IS DISTINCT FROM` para tratar NULL corretamente.
+
+      ## Chaves substitutas
+
+      A fato guarda a **surrogate key** da versão da dimensão vigente no momento do evento. Assim, um pedido de 2025 continua apontando para o segmento que o cliente tinha em 2025, mesmo depois da mudança.
+
+      ## Como isso aparece na entrevista
+
+      Amazon e Airbnb pedem para escrever SCD2 em SQL ou explicar como o fariam. Diga: detecção de mudança por hash, fechar e abrir versões numa transação, idempotência (reprocessar o mesmo lote não cria versão nova) e como a fato faz o lookup da versão correta.
+    examples:
+      - title: MERGE com delete, update e insert
+        engine: sql
+        code: |
+          CREATE TABLE dim_preco AS SELECT product_id, price FROM products WHERE product_id <= 5;
+          CREATE TABLE stg AS
+          SELECT * FROM (VALUES (1, 99.90, false), (2, 0.0, true), (6, 15.00, false)) AS s(product_id, price, is_deleted);
+
+          MERGE INTO dim_preco t
+          USING stg s ON t.product_id = s.product_id
+          WHEN MATCHED AND s.is_deleted THEN DELETE
+          WHEN MATCHED THEN UPDATE SET price = s.price
+          WHEN NOT MATCHED AND NOT s.is_deleted THEN INSERT VALUES (s.product_id, s.price);
+
+          SELECT * FROM dim_preco ORDER BY product_id;
+        note: O produto 2 some, o 1 muda de preço e o 6 entra.
+      - title: Detectando mudança real com hash
+        engine: sql
+        code: |
+          WITH atual AS (
+              SELECT customer_id, country, segment FROM customers WHERE customer_id <= 6
+          ), staging AS (
+              SELECT customer_id,
+                     CASE WHEN customer_id = 2 THEN 'BR' ELSE country END AS country,
+                     segment
+              FROM customers WHERE customer_id <= 6
+          )
+          SELECT s.customer_id,
+                 md5(concat_ws('|', a.country, a.segment)) = md5(concat_ws('|', s.country, s.segment)) AS igual,
+                 a.country AS pais_atual, s.country AS pais_novo
+          FROM staging s JOIN atual a USING (customer_id)
+          ORDER BY s.customer_id;
+        note: Só as linhas com igual = false geram uma nova versão no SCD2.
+    takeaways:
+      - MERGE exige staging com uma linha por chave.
+      - SCD1 sobrescreve; SCD2 versiona com vigência; SCD3 guarda o anterior.
+      - Detecte mudança real (hash, IS DISTINCT FROM) antes de versionar.
+      - A fato guarda a surrogate key da versão vigente no evento.
+    pitfalls:
+      - "Criar nova versão SCD2 para linhas que não mudaram."
+      - "Comparar colunas com = e errar quando há NULL."
+      - "Reprocessar o mesmo lote e gerar versões duplicadas."
+    exercises: [etl.merge-upsert, etl.scd2-customers, spark.delta-merge, spark.delta-scd2-merge]
+    decks: [modeling, pipelines]
+    tags: [merge, upsert, scd type 2, surrogate keys, dimensions]
+    references:
+      - {ref: kimball-scd2, where: "SCD tipo 2 na fonte"}
+      - {ref: kimball-surrogate, where: "Chaves substitutas na dimensão"}
+      - {ref: delta-merge, where: "MERGE e SCD2 em Delta Lake"}
+      - {ref: dbt-snapshots, where: "SCD2 automatizado com snapshots do dbt"}
+      - {ref: dw-toolkit, where: "As técnicas de SCD, tipos 0 a 7"}
+
+  - id: etl.data-quality
+    track: etl
+    title: Qualidade de dados e contratos
+    minutes: 11
+    summary: Os testes que todo pipeline deveria ter, contratos com produtores e o que fazer com registros ruins.
+    body: |
+      ## As quatro perguntas de qualidade
+
+      1. **Chegou?** (freshness): a partição de ontem existe? O dado mais recente tem menos de X horas?
+      2. **Chegou tudo?** (volume): o número de linhas está dentro do esperado (comparado com a média, com o dia da semana anterior)?
+      3. **Chegou no formato certo?** (schema): colunas, tipos e nulidade batem com o contrato?
+      4. **Faz sentido?** (conteúdo/distribuição): chaves únicas, relacionamentos válidos, valores em faixas plausíveis, proporções estáveis.
+
+      ## Testes básicos, em qualquer ferramenta
+
+      | Teste | Exemplo |
+      |---|---|
+      | not null | `order_id` nunca nulo |
+      | unique | uma linha por `payment_id` |
+      | relacionamento | todo `order_items.order_id` existe em `orders` |
+      | aceitos | `status` em ('placed', 'shipped', ...) |
+      | faixa | `quantity > 0`, `price >= 0` |
+      | custom | receita do dia não cai mais de 50% sem alerta |
+
+      dbt tests, Great Expectations e Soda fazem isso declarativamente; em SQL puro, cada teste é uma query que conta violações.
+
+      ## O que fazer com o que falha
+
+      - **Bloquear** (fail the pipeline): quando consumidores não podem ver dado errado (financeiro).
+      - **Quarentena**: separar registros inválidos numa tabela de erros com o motivo e seguir com o resto.
+      - **Alertar**: registrar a métrica e avisar o dono, sem bloquear.
+
+      Decida por severidade e deixe isso explícito.
+
+      ## Contratos de dados
+
+      Um acordo versionado entre produtor e consumidor: schema, semântica das colunas, SLA de entrega, dono e política de mudança. Mudanças incompatíveis exigem nova versão. O objetivo é tirar do engenheiro de dados a surpresa de "a coluna mudou de nome ontem".
+
+      ## Como isso aparece na entrevista
+
+      Em system design: "como você sabe que os dados estão corretos?". Resposta boa cita os quatro tipos de checagem, onde rodam (na ingestão, antes de publicar a gold), quem é alertado e o que bloqueia. Em behavioral, histórias de incidentes de qualidade são ótimas para Dive Deep e Ownership.
+    examples:
+      - title: Relatório de qualidade com uma query
+        engine: sql
+        code: |
+          SELECT 'order_items.quantity <= 0' AS regra, COUNT(*) AS violacoes FROM order_items WHERE quantity <= 0
+          UNION ALL
+          SELECT 'order_items.unit_price nulo', COUNT(*) FROM order_items WHERE unit_price IS NULL
+          UNION ALL
+          SELECT 'order_items sem pedido', COUNT(*) FROM order_items oi
+            WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.order_id = oi.order_id)
+          UNION ALL
+          SELECT 'payments.payment_id duplicado', COUNT(*) - COUNT(DISTINCT payment_id) FROM payments
+          UNION ALL
+          SELECT 'customers sem email', COUNT(*) FROM customers WHERE email IS NULL;
+      - title: Checagem de volume contra a média
+        engine: sql
+        code: |
+          WITH diario AS (
+              SELECT order_ts::DATE AS dia, COUNT(*) AS pedidos
+              FROM orders WHERE order_ts >= '2026-05-01'
+              GROUP BY 1
+          ), com_media AS (
+              SELECT *, AVG(pedidos) OVER (ORDER BY dia ROWS BETWEEN 7 PRECEDING AND 1 PRECEDING) AS media_7d
+              FROM diario
+          )
+          SELECT dia, pedidos, ROUND(media_7d, 1) AS media_7d,
+                 CASE WHEN pedidos < 0.5 * media_7d THEN 'ALERTA: queda' ELSE 'ok' END AS status
+          FROM com_media
+          WHERE dia >= '2026-06-15'
+          ORDER BY dia;
+    takeaways:
+      - Cheque freshness, volume, schema e conteúdo.
+      - Cada teste é uma query que conta violações.
+      - Decida por severidade: bloquear, quarentenar ou alertar.
+      - Contratos de dados tornam mudanças de schema explícitas e versionadas.
+    pitfalls:
+      - "Descobrir o problema pelo dashboard do usuário."
+      - "Testar só schema e ignorar volume e distribuição."
+      - "Alertas demais sem dono, que todo mundo aprende a ignorar."
+    exercises: [etl.data-quality-report, py.validate-schema, py.reconcile-datasets, sql.dup-emails]
+    decks: [pipelines]
+    tags: [data quality, tests, data contracts, observability]
+    references:
+      - {ref: datacontract-spec, where: "Formato de contrato com schema e checagens"}
+      - {ref: dbt-tests, where: "Testes declarativos junto dos modelos"}
+      - {ref: sre-monitoring, where: "Alertar por sintoma, não por causa"}
+      - {ref: fundamentals-de, where: "Gestão de dados e DataOps como partes do ciclo de vida"}
+
+  - id: etl.orchestration
+    track: etl
+    title: Orquestração com Airflow
+    minutes: 12
+    summary: DAGs, data interval, catchup, sensores, retries com backoff e SLAs; o vocabulário que toda vaga de DE assume.
+    body: |
+      ## DAG
+
+      Um DAG é um grafo de tarefas com dependências e um agendamento. O orquestrador decide **quando** e **em que ordem** rodar, faz retry, guarda histórico e alerta. A lógica pesada deve rodar fora dele (Spark, warehouse, dbt); o Airflow coordena.
+
+      ## Data interval e logical date
+
+      Cada execução de um DAG diário cobre um **intervalo de dados** (ex.: 2026-06-10 00:00 até 2026-06-11 00:00) e roda **depois** que o intervalo termina. A `logical_date` identifica o intervalo, não o horário real da execução. Tarefas devem filtrar os dados pelo intervalo recebido: é isso que torna o backfill possível.
+
+      ## Catchup e backfill
+
+      - `catchup=True`: ao ligar um DAG com `start_date` no passado, o Airflow cria uma execução para cada intervalo não executado.
+      - Backfill manual: rodar um intervalo específico de datas, geralmente com paralelismo limitado.
+
+      Os dois só funcionam bem com tarefas **idempotentes** e parametrizadas pelo intervalo.
+
+      ## Sensores e operadores deferrable
+
+      Sensores esperam uma condição (arquivo chegou, partição existe). Um sensor clássico ocupa um worker enquanto espera; operadores **deferrable** liberam o worker e voltam quando a condição acontece. Para muitas esperas longas, use deferrable ou gatilhos por evento (datasets/assets).
+
+      ## Retries, backoff e jitter
+
+      Falhas transitórias (API instável, rede) se resolvem com retry. Use backoff exponencial (1 s, 2 s, 4 s...) com **jitter** (aleatoriedade) para que várias tarefas não tentem de novo ao mesmo tempo. Não repita erros permanentes (credencial inválida, schema quebrado): falhe rápido.
+
+      ## SLAs e alertas
+
+      Defina quando o dado precisa estar pronto (ex.: 7h UTC) e alerte antes de estourar, não depois. Dependências entre times (DAG A espera tabela do DAG B) devem ser explícitas.
+
+      ## Como isso aparece na entrevista
+
+      "Como você garante que o pipeline de ontem rode de novo sem duplicar?" (idempotência + data interval). "Uma API externa falha 5% das vezes, e agora?" (retry com backoff e jitter, idempotência, dead letter). "Como desenhar o DAG?" (tarefas pequenas, reexecutáveis, dependências claras).
+    examples:
+      - title: Ordem de execução de um DAG (ordenação topológica)
+        engine: python
+        code: |
+          from graphlib import TopologicalSorter
+
+          dag = {
+              "extrai_pedidos": set(),
+              "extrai_pagamentos": set(),
+              "limpa_pedidos": {"extrai_pedidos"},
+              "limpa_pagamentos": {"extrai_pagamentos"},
+              "fato_vendas": {"limpa_pedidos", "limpa_pagamentos"},
+              "testes_qualidade": {"fato_vendas"},
+              "publica_dashboard": {"testes_qualidade"},
+          }
+          ts = TopologicalSorter(dag)
+          ts.prepare()
+          rodada = 1
+          while ts.is_active():
+              prontas = sorted(ts.get_ready())
+              print(f"rodada {rodada} (em paralelo): {prontas}")
+              ts.done(*prontas)
+              rodada += 1
+      - title: Retry com backoff exponencial e jitter
+        engine: python
+        code: |
+          import random
+
+          random.seed(7)
+          tentativas = {"n": 0}
+
+          def api_instavel():
+              tentativas["n"] += 1
+              if tentativas["n"] < 4:
+                  raise TimeoutError("timeout")
+              return "ok"
+
+          def com_retry(fn, max_tentativas=5, base=0.5, esperas=None):
+              for i in range(1, max_tentativas + 1):
+                  try:
+                      return fn()
+                  except TimeoutError as e:
+                      if i == max_tentativas:
+                          raise
+                      espera = base * 2 ** (i - 1) * random.uniform(0.5, 1.5)   # jitter
+                      esperas.append(round(espera, 2))
+
+          esperas = []
+          print(com_retry(api_instavel, esperas=esperas), "depois das esperas", esperas)
+    takeaways:
+      - O orquestrador coordena; o processamento pesado roda fora dele.
+      - Tarefas filtram pelo data interval, não por 'hoje'.
+      - Catchup e backfill exigem tarefas idempotentes.
+      - Retry com backoff exponencial e jitter só para erros transitórios.
+    pitfalls:
+      - "Processar dados dentro do worker do Airflow."
+      - "Confundir logical_date com o horário em que a tarefa rodou."
+      - "Repetir indefinidamente um erro permanente."
+    exercises: [etl.retry-backoff, py.topological-sort, etl.idempotent-partition]
+    decks: [pipelines]
+    tags: [airflow, orchestration, dag, backfill, retries]
+    references:
+      - {ref: airflow-dags, where: "Conceitos de DAG e dependências"}
+      - {ref: airflow-dag-runs, where: "Data interval, catchup e backfill"}
+      - {ref: airflow-best-practices, where: "Boas práticas oficiais do Airflow"}
+      - {ref: aws-retries-jitter, where: "Timeouts, retries e jitter como a Amazon faz"}
+      - {ref: aws-backoff-blog, where: "A simulação clássica de backoff com jitter"}
+
+  - id: etl.elt-and-dbt
+    track: etl
+    title: ELT moderno, camadas e dbt
+    minutes: 11
+    summary: Bronze, silver e gold, onde colocar lógica de negócio e como o dbt organiza transformações em SQL.
+    body: |
+      ## ETL x ELT
+
+      - **ETL**: transforma antes de carregar no destino (histórico, quando o warehouse era caro).
+      - **ELT**: carrega o dado bruto no warehouse/lakehouse e transforma lá dentro com SQL. Mais barato de manter, reprocessável (o bruto fica guardado) e acessível a analistas.
+
+      ## Camadas (medallion)
+
+      | Camada | Conteúdo | Regras |
+      |---|---|---|
+      | Bronze / raw | cópia fiel da fonte, com metadados de ingestão | só append, nunca editar; permite reprocessar |
+      | Silver / staging | limpo, tipado, deduplicado, com chaves padronizadas | uma tabela por entidade, sem regra de negócio complexa |
+      | Gold / marts | modelos de negócio: fatos, dimensões, métricas | pensado para consumo (BI, ML, APIs) |
+
+      A lógica de negócio (o que é "cliente ativo", "receita líquida") mora na gold e deve existir **em um só lugar**.
+
+      ## dbt em uma página
+
+      - Cada modelo é um `SELECT` num arquivo `.sql`; `{{ ref('outro_modelo') }}` cria a dependência e o grafo de execução.
+      - **Materializações**: `view`, `table`, `incremental` (processa só o novo com `is_incremental()` e uma estratégia de merge/append) e `ephemeral`.
+      - **Testes** declarados em YAML (`unique`, `not_null`, `relationships`, `accepted_values`) rodam junto dos modelos.
+      - **Snapshots** implementam SCD tipo 2 automaticamente.
+      - Documentação e lineage são gerados a partir do projeto.
+
+      ## Incremental no dbt, com cuidado
+
+      Um modelo incremental filtra `WHERE updated_at > (SELECT MAX(updated_at) FROM {{ this }})`. Os mesmos problemas de qualquer carga incremental aparecem: dados atrasados (use lookback), deletes (não aparecem) e mudança de lógica (exige `--full-refresh`).
+
+      ## Como isso aparece na entrevista
+
+      "Como você organizaria o warehouse de uma empresa?" pede camadas, dono de cada camada, testes na passagem entre elas e onde mora a métrica oficial. Citar dbt, testes e lineage mostra prática.
+    examples:
+      - title: Bronze, silver e gold numa query
+        engine: sql
+        code: |
+          WITH bronze AS (
+              SELECT * FROM raw_payments                       -- como chegou, com duplicatas
+          ), silver AS (
+              SELECT payment_id, order_id, amount, currency, status, paid_at
+              FROM bronze
+              QUALIFY ROW_NUMBER() OVER (PARTITION BY payment_id ORDER BY ingested_at DESC) = 1
+          ), gold AS (
+              SELECT paid_at::DATE AS dia, currency,
+                     COUNT(*) FILTER (WHERE status = 'captured') AS pagamentos_capturados,
+                     ROUND(SUM(amount) FILTER (WHERE status = 'captured'), 2) AS valor_capturado
+              FROM silver
+              GROUP BY 1, 2
+          )
+          SELECT * FROM gold WHERE dia >= '2026-06-25' ORDER BY dia, currency;
+    takeaways:
+      - ELT guarda o bruto e transforma no destino, permitindo reprocessar.
+      - Bronze é fiel à fonte; silver é limpa; gold é o modelo de negócio.
+      - A definição de cada métrica mora em um só lugar.
+      - dbt organiza SELECTs com ref, testes, incrementais e snapshots.
+    pitfalls:
+      - "Lógica de negócio espalhada em dashboards e na silver."
+      - "Modelo incremental sem lookback e sem plano para deletes."
+      - "Editar a camada bronze e perder a capacidade de reprocessar."
+    exercises: [etl.dedupe-payments, etl.data-quality-report, etl.asof-fx]
+    decks: [pipelines]
+    tags: [elt, dbt, medallion, lakehouse, incremental]
+    references:
+      - {ref: dbt-structure, where: "Camadas staging, intermediate e marts"}
+      - {ref: databricks-medallion, where: "Bronze, silver e gold"}
+      - {ref: paper-lakehouse, where: "Por que transformar dentro do lakehouse"}
+      - {ref: dbt-incremental, where: "Incrementais no dbt"}
+      - {ref: fundamentals-de, where: "Ingestão, transformação e serving no ciclo de vida"}
+
+  - id: modeling.kimball-basics
+    track: modeling
+    title: Modelagem dimensional (Kimball)
+    minutes: 13
+    summary: Processo de negócio, grão, fatos, dimensões e star schema; o roteiro da rodada de data modeling.
+    body: |
+      ## Os quatro passos
+
+      1. **Escolha o processo de negócio**: reservas, pedidos, visualizações. Um processo, uma tabela fato.
+      2. **Declare o grão**: "uma linha por reserva", "uma linha por item de pedido", "uma linha por usuário por dia". É a decisão mais importante; tudo o resto depende dela.
+      3. **Identifique as dimensões**: o contexto que descreve cada linha (quem, o quê, onde, quando): cliente, produto, anúncio, data.
+      4. **Identifique os fatos**: as medidas numéricas no grão declarado (valor, noites, quantidade).
+
+      ## Star x snowflake
+
+      - **Star**: fato no centro, dimensões desnormalizadas ao redor (a dimensão de anúncio já traz cidade e tipo de quarto). Poucas junções, fácil de consultar.
+      - **Snowflake**: dimensões normalizadas em várias tabelas (anúncio -> cidade -> país). Menos redundância, mais joins. Em warehouses colunares a economia de espaço raramente compensa.
+
+      ## Chaves
+
+      - A fato referencia as dimensões por **surrogate keys** (inteiros gerados pelo warehouse), não pelas chaves de negócio. Elas isolam o warehouse de mudanças na origem e permitem versionar dimensões (SCD2).
+      - A **dimensão de data** é gerada (uma linha por dia, com ano, mês, dia da semana, feriado) e usada em todas as fatos: `date_key` no formato `yyyymmdd` é comum.
+
+      ## Perguntas para fazer antes de desenhar
+
+      - Quais perguntas de negócio o modelo precisa responder?
+      - Qual a latência e o volume?
+      - O que precisa de histórico (SCD2)?
+      - Quem consome (BI, cientistas de dados, APIs)?
+
+      ## Como isso aparece na entrevista
+
+      A rodada de modelagem da Airbnb pede um star schema do zero em 60 minutos; Meta e Amazon perguntam "qual o grão da sua fato?" e "como você lidaria com a mudança de endereço do cliente?". Comece pelo grão, desenhe fato e dimensões, depois prove o modelo escrevendo 2 ou 3 queries.
+    examples:
+      - title: Um mini star schema de reservas
+        engine: sql
+        code: |
+          CREATE TABLE dim_date AS
+          SELECT CAST(strftime(d, '%Y%m%d') AS INTEGER) AS date_key, d::DATE AS date,
+                 isodow(d) AS dia_semana, isodow(d) IN (6, 7) AS fim_de_semana
+          FROM range(DATE '2026-06-01', DATE '2026-07-01', INTERVAL 1 DAY) AS t(d);
+
+          CREATE TABLE dim_listing AS
+          SELECT ROW_NUMBER() OVER (ORDER BY listing_id) AS listing_key, listing_id, city, room_type
+          FROM listings;
+
+          CREATE TABLE fct_booking AS
+          SELECT b.booking_id, l.listing_key,
+                 CAST(strftime(b.checkin, '%Y%m%d') AS INTEGER) AS checkin_date_key,
+                 date_diff('day', b.checkin, b.checkout) AS noites, b.total_amount
+          FROM bookings b JOIN dim_listing l USING (listing_id)
+          WHERE b.status = 'confirmed' AND b.checkin >= DATE '2026-06-01' AND b.checkin < DATE '2026-07-01';
+
+          SELECT l.city, d.fim_de_semana, COUNT(*) AS reservas, SUM(f.noites) AS noites
+          FROM fct_booking f
+          JOIN dim_listing l USING (listing_key)
+          JOIN dim_date d ON d.date_key = f.checkin_date_key
+          GROUP BY 1, 2
+          ORDER BY 1, 2;
+    takeaways:
+      - Processo, grão, dimensões, fatos, nessa ordem.
+      - O grão é a decisão mais importante do modelo.
+      - Star schema com dimensões desnormalizadas é o padrão em warehouses colunares.
+      - Fatos usam surrogate keys; a dimensão de data é gerada.
+    pitfalls:
+      - "Começar pelas tabelas da origem em vez do processo e do grão."
+      - "Misturar grãos diferentes na mesma fato."
+      - "Guardar na fato atributos descritivos que pertencem a uma dimensão."
+    exercises: [model.star-bookings, model.airbnb-star-whiteboard, model.design-engagement]
+    decks: [modeling]
+    tags: [star schema, grain, fact tables, dimensions, surrogate keys]
+    references:
+      - {ref: kimball-10-rules, where: "As 10 regras: grão, datas, chaves substitutas e dimensões conformadas"}
+      - {ref: kimball-grain, where: "Declarar o grão"}
+      - {ref: dw-toolkit, where: "Caps. 1-3: primer, técnicas e o caso de varejo"}
+      - {ref: kimball-surrogate, where: "Chaves substitutas"}
+      - {ref: kimball-techniques, where: "Índice de todas as técnicas dimensionais"}
+
+  - id: modeling.fact-types
+    track: modeling
+    title: Tipos de fato e de medida
+    minutes: 11
+    summary: Transacional, snapshot periódico e snapshot acumulado, e por que saldo não se soma no tempo.
+    body: |
+      ## Três tipos de fato
+
+      | Tipo | Grão | Exemplo | Características |
+      |---|---|---|---|
+      | Transacional | um evento | um pagamento, um clique | só insert; o mais comum |
+      | Snapshot periódico | entidade x período | estoque por produto por dia, saldo por conta por mês | uma linha por período mesmo sem atividade |
+      | Snapshot acumulado | uma instância de processo | um pedido com datas de pago, enviado, entregue | a linha é atualizada conforme o processo avança |
+
+      O **snapshot acumulado** é ótimo para medir tempos entre etapas (horas até o envio, dias até a entrega) e é construído pivotando eventos de status.
+
+      **Fatos sem fato** registram só a ocorrência (presença de aluno em aula, cobertura de promoção) e se consultam com `COUNT`.
+
+      ## Tipos de medida
+
+      - **Aditiva**: soma em qualquer dimensão (receita, quantidade).
+      - **Semi-aditiva**: soma em algumas dimensões, mas não no tempo (saldo, estoque, número de assinantes). Somar o saldo de 30 dias dá um número sem sentido; use o do último dia ou a média.
+      - **Não aditiva**: não se soma (taxas, percentuais, médias). Guarde numerador e denominador e calcule a razão na consulta.
+
+      ## Como escolher
+
+      - A pergunta é sobre eventos? Transacional.
+      - A pergunta é sobre o estado ao longo do tempo? Snapshot periódico.
+      - A pergunta é sobre a duração de um processo com etapas definidas? Snapshot acumulado.
+
+      ## Como isso aparece na entrevista
+
+      "Como você modelaria o tempo entre o pedido e a entrega?" (snapshot acumulado), "e o número de assinantes ativos por dia?" (snapshot periódico, medida semi-aditiva), "por que a soma da taxa de conversão está errada?" (medida não aditiva).
+    examples:
+      - title: Snapshot acumulado a partir de eventos
+        engine: sql
+        code: |
+          SELECT order_id,
+                 MAX(CASE WHEN status = 'placed'    THEN event_ts END) AS placed_at,
+                 MAX(CASE WHEN status = 'paid'      THEN event_ts END) AS paid_at,
+                 MAX(CASE WHEN status = 'shipped'   THEN event_ts END) AS shipped_at,
+                 MAX(CASE WHEN status = 'delivered' THEN event_ts END) AS delivered_at,
+                 ROUND(date_diff('minute', MAX(CASE WHEN status = 'paid' THEN event_ts END),
+                                           MAX(CASE WHEN status = 'shipped' THEN event_ts END)) / 60.0, 1) AS horas_ate_envio
+          FROM order_status_events
+          GROUP BY order_id
+          HAVING MAX(CASE WHEN status = 'delivered' THEN 1 ELSE 0 END) = 1
+          ORDER BY order_id
+          LIMIT 10;
+      - title: Medida semi-aditiva (anúncios ativos por dia)
+        engine: sql
+        code: |
+          WITH dias AS (
+              SELECT d::DATE AS dia FROM range(DATE '2026-06-01', DATE '2026-06-08', INTERVAL 1 DAY) AS t(d)
+          ), snapshot AS (
+              SELECT dia, COUNT(*) AS anuncios_ativos
+              FROM dias JOIN listings l ON l.created_at <= dia
+              GROUP BY dia
+          )
+          SELECT (SELECT SUM(anuncios_ativos) FROM snapshot) AS soma_errada_da_semana,
+                 (SELECT anuncios_ativos FROM snapshot ORDER BY dia DESC LIMIT 1) AS ativos_no_fim_da_semana,
+                 (SELECT ROUND(AVG(anuncios_ativos), 1) FROM snapshot) AS media_da_semana;
+        note: Somar um saldo ao longo dos dias não significa nada; use o último valor ou a média.
+    takeaways:
+      - Transacional para eventos, periódico para estado no tempo, acumulado para processos com etapas.
+      - Saldos e estoques são semi-aditivos: não se somam no tempo.
+      - Razões são não aditivas: guarde numerador e denominador.
+    pitfalls:
+      - "Somar número de assinantes de vários dias."
+      - "Somar ou tirar média de percentuais já calculados."
+    exercises: [model.accumulating-snapshot, model.periodic-snapshot, model.design-rides-marketplace]
+    decks: [modeling]
+    tags: [fact tables, accumulating snapshot, periodic snapshot, additivity]
+    references:
+      - {ref: kimball-periodic, where: "Snapshot periódico"}
+      - {ref: kimball-accumulating, where: "Snapshot acumulado"}
+      - {ref: kimball-additivity, where: "Medidas aditivas, semi-aditivas e não aditivas"}
+      - {ref: dw-toolkit, where: "O caso de inventário: snapshots periódicos e acumulados"}
+
+  - id: modeling.dimensions-deep
+    track: modeling
+    title: Dimensões a fundo
+    minutes: 12
+    summary: Dimensões conformadas, junk, degenerate, role-playing e bridge tables para relações N:N.
+    body: |
+      ## Dimensões conformadas
+
+      A mesma dimensão (cliente, data, produto) com as mesmas chaves e atributos usada por várias fatos. É o que permite comparar pedidos e devoluções por cliente sem reconciliar definições. Em empresas grandes, é o contrato entre times.
+
+      ## Degenerate dimension
+
+      Um identificador que fica na fato sem tabela de dimensão própria, porque não tem atributos: o número do pedido na fato de itens, por exemplo. Serve para agrupar linhas da mesma transação.
+
+      ## Junk dimension
+
+      Junta flags e indicadores de baixa cardinalidade (é_promoção, canal, forma_de_pagamento) numa única dimensão com todas as combinações, em vez de uma coluna por flag na fato ou várias dimensões minúsculas.
+
+      ## Role-playing
+
+      Uma mesma dimensão desempenhando papéis diferentes: data de check-in, data de check-out e data da reserva apontam todas para `dim_date`. Na consulta, junte a dimensão várias vezes com aliases (ou crie views por papel).
+
+      ## Bridge tables para N:N
+
+      Um anúncio tem várias comodidades; uma comodidade está em vários anúncios. A **bridge** (`listing_id`, `amenity_key`) resolve a relação. Cuidado: juntar a fato com a bridge multiplica as linhas da fato (fan-out). Para "receita de anúncios com piscina", filtre pela bridge com `EXISTS` em vez de juntar e somar.
+
+      Quando a relação tem peso (uma conta com vários titulares), a bridge pode ter um **fator de alocação** que soma 1 por grupo.
+
+      ## Hierarquias
+
+      Hierarquias fixas (cidade -> estado -> país) cabem desnormalizadas na dimensão. Hierarquias variáveis (organograma) usam tabela de pares ancestral-descendente ou CTE recursiva.
+
+      ## Como isso aparece na entrevista
+
+      "Como modelar tags/comodidades?" (bridge), "três datas na mesma fato?" (role-playing), "onde guardar o número do pedido?" (degenerate). Mostrar o fan-out da bridge e como evitá-lo é sinal forte.
+    examples:
+      - title: Bridge sem inflar a fato
+        engine: sql
+        code: |
+          WITH receita AS (
+              SELECT listing_id, SUM(total_amount) AS receita
+              FROM bookings WHERE status = 'confirmed' GROUP BY listing_id
+          )
+          SELECT
+              ROUND((SELECT SUM(r.receita) FROM receita r
+                      JOIN listing_amenities a ON a.listing_id = r.listing_id), 2)            AS com_join_na_bridge,
+              ROUND((SELECT SUM(r.receita) FROM receita r
+                      WHERE EXISTS (SELECT 1 FROM listing_amenities a
+                                    WHERE a.listing_id = r.listing_id AND a.amenity = 'pool')), 2) AS com_piscina_via_exists,
+              ROUND((SELECT SUM(receita) FROM receita), 2)                                      AS receita_total;
+        note: Juntar direto com a bridge conta a receita uma vez por comodidade.
+      - title: Role-playing de datas
+        engine: sql
+        code: |
+          SELECT isodow(b.checkin)  AS dia_semana_checkin,
+                 isodow(b.checkout) AS dia_semana_checkout,
+                 COUNT(*) AS reservas
+          FROM bookings b
+          WHERE b.status = 'confirmed' AND b.checkin >= DATE '2026-06-01'
+          GROUP BY 1, 2
+          ORDER BY reservas DESC
+          LIMIT 8;
+        note: Com uma dim_date, seriam dois joins na mesma dimensão, um por papel.
+    takeaways:
+      - Dimensões conformadas permitem comparar fatos diferentes.
+      - Degenerate fica na fato; junk agrupa flags.
+      - Role-playing reutiliza a mesma dimensão com aliases.
+      - Bridge resolve N:N, mas multiplica a fato se juntada sem cuidado.
+    pitfalls:
+      - "Somar a fato depois de juntar com a bridge."
+      - "Criar uma dimensão por flag booleana."
+    exercises: [model.bridge-amenities, model.design-rides-marketplace, sql.org-headcount]
+    decks: [modeling]
+    tags: [dimensions, bridge tables, conformed dimensions, role-playing]
+    references:
+      - {ref: kimball-conformed, where: "Dimensões conformadas"}
+      - {ref: kimball-role-playing, where: "Dimensões com vários papéis"}
+      - {ref: kimball-junk, where: "Junk dimensions"}
+      - {ref: kimball-degenerate, where: "Degenerate dimensions"}
+      - {ref: kimball-bridge, where: "Bridge tables e fator de alocação"}
+
+  - id: modeling.modern-approaches
+    track: modeling
+    title: One Big Table, Data Vault e camada semântica
+    minutes: 10
+    summary: Alternativas ao star schema, quando cada uma faz sentido e como defender a escolha.
+    body: |
+      ## One Big Table (OBT)
+
+      Uma tabela larga com a fato já juntada a todas as dimensões. Em warehouses colunares, consultas ficam simples e rápidas (sem joins) e o custo de armazenamento é baixo. Contras: atualizar um atributo de dimensão exige reescrever muita coisa; várias OBTs repetem lógica. Bom para consumo final (um dashboard, um modelo de ML); ruim como única camada.
+
+      Um caminho comum: star schema na gold como fonte da verdade e OBTs derivadas para casos de consumo específicos.
+
+      ## Data Vault
+
+      Modelagem para integração de muitas fontes e auditoria completa:
+
+      - **Hubs**: chaves de negócio únicas (cliente).
+      - **Links**: relações entre hubs (cliente-pedido).
+      - **Satellites**: atributos e seu histórico, por fonte.
+
+      Tudo é insert-only e rastreável. Custa mais joins e ferramentas de automação; faz sentido em empresas reguladas e com dezenas de sistemas de origem. Em cima dele você ainda constrói marts dimensionais.
+
+      ## Camada semântica / de métricas
+
+      Define métricas (receita líquida, usuário ativo) uma vez, com dimensões permitidas, e as ferramentas consultam essa camada. Evita que três dashboards calculem "receita" de três jeitos. Exemplos: dbt Semantic Layer, LookML, Cube.
+
+      ## Modelagem em lakehouse
+
+      Os mesmos princípios valem sobre Delta/Iceberg, com algumas diferenças: particionamento e clustering fazem parte do desenho físico; MERGE tem custo de reescrita de arquivos; schema evolution permite colunas novas sem migração pesada.
+
+      ## Como escolher
+
+      | Situação | Tendência |
+      |---|---|
+      | Analytics de BI com poucas fontes | star schema |
+      | Muitas fontes, auditoria, regulação | Data Vault + marts |
+      | Um consumo específico e muito lido | OBT derivada |
+      | Métricas em muitos dashboards | camada semântica |
+
+      ## Como isso aparece na entrevista
+
+      "Por que não uma tabela gigante só?" ou "o que você acha de Data Vault?". Não existe resposta certa: mostre os trade-offs (manutenção, performance, governança) e escolha com base no contexto que o entrevistador deu.
+    examples:
+      - title: OBT derivada de um star schema
+        engine: sql
+        code: |
+          CREATE TABLE obt_reservas AS
+          SELECT b.booking_id, b.checkin, b.status, b.total_amount,
+                 l.city, l.room_type, l.nightly_price,
+                 h.is_superhost, h.country AS host_country
+          FROM bookings b
+          JOIN listings l USING (listing_id)
+          JOIN hosts h USING (host_id);
+
+          SELECT city, is_superhost, COUNT(*) AS reservas, ROUND(AVG(total_amount), 2) AS ticket_medio
+          FROM obt_reservas
+          WHERE status = 'confirmed'
+          GROUP BY 1, 2
+          ORDER BY 1, 2;
+        note: A consulta final não precisa de nenhum join.
+    takeaways:
+      - OBT é ótima para consumo e ruim como única fonte da verdade.
+      - Data Vault prioriza integração e auditoria; marts continuam necessários.
+      - Camada semântica define cada métrica uma vez.
+      - Escolha pelo contexto e explique os trade-offs.
+    pitfalls:
+      - "Defender um modelo como sempre certo, sem falar de contexto."
+      - "Várias OBTs com a mesma métrica calculada de formas diferentes."
+    exercises: [model.design-engagement, model.airbnb-star-whiteboard]
+    decks: [modeling]
+    tags: [one big table, data vault, semantic layer, lakehouse]
+    references:
+      - {ref: fowler-data-mesh, where: "Domínios e dados como produto"}
+      - {ref: dbt-structure, where: "Camadas de um projeto dbt"}
+      - {ref: paper-lakehouse, where: "Modelagem sobre lakehouse"}
+      - {ref: kimball-10-rules, where: "Por que o star schema continua sendo a base"}

@@ -1,0 +1,104 @@
+# δ delta · DE interview lab
+
+**A diferença entre hoje e a oferta.** Um app local para se preparar para entrevistas de Data Engineering em empresas
+de fora (Meta, Amazon, Airbnb, Uber, Netflix, Google, Databricks): exercícios corrigidos na hora sobre dados realistas,
+Spark de verdade rodando na sua máquina, guias de estudo com referências de fontes primárias e um plano diário de 4
+semanas.
+
+![Tela Hoje](docs/img/today.png)
+
+## O que tem
+
+| | |
+|---|---|
+| **121 exercícios** | SQL (40), Python (23), Spark (20), ETL/ELT (10), Modelagem (8), System Design (8), Comportamental (12). Enunciados em inglês, com tradução para português em um clique. |
+| **Correção automática** | SQL no DuckDB, Python em processo isolado com testes escondidos, Spark 4 local com Delta Lake (inclusive inspeção do plano físico). ETL testa o estado final das tabelas e roda duas vezes para provar idempotência. |
+| **40 guias de estudo** | Em português, com 64 exemplos executáveis, pontos para a entrevista, pegadinhas e **175 referências** a artigos originais (MapReduce, Spark, Delta, Dataflow, Kafka), livros (Kleppmann, Kimball, Akidau, Ramalho) e textos de engenharia (Google SRE, Amazon Builders' Library, Winand). |
+| **Biblioteca curada** | 127 recursos com autor e link verificado. |
+| **Plano diário** | 4 semanas (SQL/modelagem, Spark/ETL, system design, simulados). O estudo do dia segue o que você errou. |
+| **Simulados** | Loops cronometrados por empresa, com placar. |
+| **Quiz de teoria** | 70 perguntas em 6 decks, com explicação e revisão dos erros. |
+| **Dados mockados** | 28 tabelas (~250 mil linhas) de e-commerce, rede social, corridas, hospedagem, streaming, anúncios, RH e ETL bruto, com as armadilhas de propósito. |
+| **Spark Lab** | A trilha original de notebooks Jupyter (8 módulos com correção por `check()`), integrada ao app. |
+
+<table>
+  <tr>
+    <td><img src="docs/img/exercicio-sql.png" alt="Exercício de SQL"></td>
+    <td><img src="docs/img/guia.png" alt="Guia de estudo"></td>
+  </tr>
+  <tr>
+    <td><img src="docs/img/system-design.png" alt="System design"></td>
+    <td><img src="docs/img/biblioteca.png" alt="Biblioteca"></td>
+  </tr>
+</table>
+
+## Começar
+
+Windows, PowerShell, na pasta do projeto:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\setup.ps1   # uma vez: JDK portátil, .venv, PySpark, Delta, DuckDB
+powershell -ExecutionPolicy Bypass -File .\start.ps1   # abre o delta (8000) e o JupyterLab (8888)
+```
+
+O Spark local liga em segundo plano (~30 s na primeira vez). Detalhes em [docs/uso.md](docs/uso.md).
+
+## Documentação
+
+- [Como usar](docs/uso.md): rotina diária, atalhos, estudo, simulados
+- [Arquitetura](docs/arquitetura.md): servidor, motores de execução, correção e plano
+- [Conteúdo e qualidade](docs/conteudo.md): formato, validações e como o material foi produzido
+- Catálogos gerados: [exercícios](docs/exercicios.md), [guias](docs/estudo.md), [biblioteca](docs/biblioteca.md),
+  [quiz](docs/teoria.md), [dados](docs/dados.md)
+
+## Estrutura
+
+```
+studio/                 o app delta
+  server.py             API (FastAPI)
+  runners/              DuckDB, Python isolado, worker Spark
+  content/              exercícios, traduções, guias, biblioteca, quiz, simulados (YAML)
+  static/               interface (JS puro + Monaco)
+  datagen.py            dados mockados com seed fixa
+  validate_content.py   validação de todo o conteúdo
+  docs.py               gera os catálogos em docs/
+sparklab/, notebooks/   trilha de notebooks do Spark Lab
+tests/                  testes (app e soluções do Spark Lab)
+docs/                   documentação
+```
+
+## Testes e validação
+
+```powershell
+.venv\Scripts\python.exe -m pytest tests/test_studio.py -q        # 96 testes do app
+.venv\Scripts\python.exe -m studio.validate_content --spark       # todos os exercícios, inclusive Spark
+.venv\Scripts\python.exe -m studio.validate_content --guides      # guias (roda os exemplos) e biblioteca
+.venv\Scripts\python.exe -m pytest tests/test_solutions.py        # soluções do Spark Lab (lento)
+```
+
+## Spark Lab (trilha de notebooks)
+
+A trilha que deu origem ao projeto continua disponível no JupyterLab: 8 módulos, do setup ao projeto final medallion,
+com exercícios corrigidos no notebook (`check("m03.ex2", resposta)`, `hint(...)`, `solution(...)`).
+
+| # | Módulo | Exercícios |
+|---|---|---|
+| 00 | Setup e SparkSession | 1 |
+| 01 | Fundamentos (RDD, lazy, schemas, formatos) | 5 |
+| 02 | DataFrame API x Spark SQL | 5 |
+| 03 | Joins e window functions | 5 |
+| 04 | Performance (planos, partições, broadcast, skew/salting, cache, pruning, AQE) | 5 |
+| 05 | Lakehouse com Delta (MERGE, time travel, schema evolution, OPTIMIZE, SCD2) | 5 |
+| 06 | Structured Streaming (janelas, watermark, foreachBatch) | 3 |
+| 07 | Projeto final: medallion bronze/silver/gold | 3 |
+
+Para adicionar um exercício de notebook: escreva a solução em `sparklab/solutions/mXX.py` com
+`@exercise("mXX.exN", hint=...)`, adicione em `curriculum.yaml` e em `scripts/lessons.py` e rode `pytest tests -k mXX`.
+
+## Problemas comuns
+
+- **`HADOOP_HOME and hadoop.home.dir are unset` ou erro ao escrever arquivos**: rode pelo `start.ps1` (ou `. .\env.ps1`).
+- **Primeira sessão do Spark demora**: o Delta baixa os jars do Maven na primeira vez (ficam em `tools/ivy`).
+- **Porta 4040 ocupada**: outra sessão Spark está aberta; a nova usa 4041.
+- **Resetar os dados**: `python -m studio.datagen --force` (delta) e `python -m sparklab.datagen` (Spark Lab).
+- **Resetar o progresso**: apague `data/studio/onsite.db`.

@@ -1,0 +1,373 @@
+exercises:
+  py.dau:
+    title: "Usuários ativos diariamente a partir de eventos brutos"
+    prompt: |
+      Implemente `daily_active_users(events)`.
+
+      `events` é uma lista de dicionários como `{"user_id": 42, "ts": "2026-06-01T10:15:00"}` (timestamps ISO, UTC).
+      Retorne um dicionário que mapeie cada string de data (`"YYYY-MM-DD"`) para o número de usuários **distintos** ativos
+      naquele dia. Dias sem eventos não devem aparecer.
+
+      ```python
+      daily_active_users([
+          {"user_id": 1, "ts": "2026-06-01T10:00:00"},
+          {"user_id": 1, "ts": "2026-06-01T11:00:00"},
+          {"user_id": 2, "ts": "2026-06-02T09:00:00"},
+      ])
+      # {"2026-06-01": 1, "2026-06-02": 1}
+      ```
+
+  py.top-k-words:
+    title: "Top K palavras"
+    prompt: |
+      Implemente `top_k_words(text, k)`.
+
+      Palavras são sequências máximas de letras `a-z` e apóstrofos, sem distinção entre maiúsculas e minúsculas (`"The"` == `"the"`).
+      Retorne as `k` palavras mais frequentes como uma lista de tuplas `(word, count)`, ordenada pela contagem decrescente e,
+      em caso de empate, alfabeticamente.
+
+      ```python
+      top_k_words("the cat and the hat. The CAT sat!", 3)
+      # [("the", 3), ("cat", 2), ("and", 1)]
+      ```
+
+  py.merge-intervals:
+    title: "Mesclar intervalos sobrepostos"
+    prompt: |
+      Implemente `merge_intervals(intervals)`.
+
+      `intervals` é uma lista de pares `[start, end]` (`end >= start`) em qualquer ordem. Mescle todos os
+      intervalos sobrepostos e retorne-os ordenados por start. Intervalos que **se tocam** (`[1, 3]` e `[3, 5]`) devem ser mesclados.
+      Não modifique a lista de entrada.
+
+      ```python
+      merge_intervals([[1, 3], [2, 6], [8, 10], [15, 18]])  # [[1, 6], [8, 10], [15, 18]]
+      ```
+
+  py.sessionize:
+    title: "Criar sessões a partir de eventos"
+    prompt: |
+      Implemente `sessionize(events, gap=1800)`.
+
+      `events` é uma lista de tuplas `(user_id, ts)`, com `ts` em segundos, em **qualquer ordem**. Para cada usuário, uma nova
+      sessão começa no primeiro evento ou quando o tempo desde o evento anterior for **maior que**
+      `gap`. Retorne um dicionário `user_id -> list of (start_ts, end_ts, n_events)` ordenado por start.
+
+      ```python
+      sessionize([(1, 0), (1, 100), (1, 2000), (2, 50)])
+      # {1: [(0, 100, 2), (2000, 2000, 1)], 2: [(50, 50, 1)]}
+      ```
+
+  py.flatten-json:
+    title: "Achatar JSON aninhado"
+    prompt: |
+      Implemente `flatten(obj, sep=".")` para um objeto JSON (um dict).
+
+      As chaves de dicts aninhados são unidas com `sep`; os elementos de listas usam seu índice. Dicts/listas **vazios** e
+      escalares (incluindo `None`) são folhas e devem ser mantidos como valores. `flatten({})` retorna `{}`.
+
+      ```python
+      flatten({"a": 1, "b": {"c": 2}, "tags": ["x", {"y": 3}], "e": []})
+      # {"a": 1, "b.c": 2, "tags.0": "x", "tags.1.y": 3, "e": []}
+      ```
+
+  py.parse-logs:
+    title: "Resumir logs de acesso"
+    prompt: |
+      Implemente `summarize_logs(lines)`. Uma linha válida tem exatamente 5 campos separados por espaços:
+
+      `<iso_ts> <METHOD> <path> <status:int> <latency>ms` — por exemplo, `2026-06-01T10:00:00Z GET /api/orders 200 120ms`
+
+      Linhas em branco são ignoradas. Qualquer outra linha malformada (quantidade errada de campos, status não inteiro, latência que não
+      seja como `123ms`) é **inválida**. Retorne:
+
+      ```python
+      {
+          "valid": int, "invalid": int,
+          "by_status": {status_int: count},
+          "top_path": str | None,   # most requested path; ties -> lexicographically smallest
+          "p95_ms": int | None,     # nearest-rank p95 of latencies: sorted value at position ceil(0.95 * n), 1-based
+      }
+      ```
+
+  py.dedupe-latest:
+    title: "Manter o registro mais recente por chave"
+    prompt: |
+      Implemente `latest_by_key(records, key="id", ts="updated_at")`.
+
+      Mantenha somente o registro mais recente para cada chave (`ts` maior). Se dois registros da mesma chave tiverem o mesmo `ts`,
+      mantenha aquele que aparece **por último** na entrada. Retorne os registros ordenados por chave.
+
+  py.validate-schema:
+    title: "Validar registros conforme um schema"
+    prompt: |
+      Implemente `validate(records, schema)`.
+
+      `schema` mapeia campo -> nome do tipo: `"int"`, `"float"`, `"str"` ou `"bool"`. Um `"?"` no final
+      (por exemplo, `"bool?"`) torna o campo opcional. Regras para cada registro e campo:
+
+      - campo obrigatório ausente ou `None` -> erro `"missing"`; campo opcional ausente/`None` é válido
+      - tipo incorreto -> erro `"type"`. Um `int` é aceito quando se espera `"float"`.
+        Um `bool` **não** é aceito como `int` ou `float` (atenção: em Python `bool` é uma subclasse de `int`)
+      - campos extras são permitidos
+
+      Retorne `(valid_records, errors)`: registros válidos mantêm a ordem de entrada; `errors` é uma lista de
+      `(record_index, field, reason)` na ordem de entrada e, dentro de um registro, na ordem do schema.
+
+  py.rate-limiter:
+    title: "Rate limiter de janela deslizante"
+    prompt: |
+      Implemente a classe `SlidingWindowRateLimiter(limit, window_s)` com o método `allow(user_id, ts) -> bool`.
+
+      Uma requisição é permitida se o usuário tiver tido **menos que** `limit` requisições permitidas na janela
+      `(ts - window_s, ts]`. Requisições rejeitadas não contam. As chamadas chegam com `ts` não decrescente.
+      Os usuários são independentes.
+
+  py.running-median:
+    title: "Mediana acumulada de um stream"
+    prompt: |
+      Implemente `running_median(stream)`, retornando uma lista com a mediana após a leitura de cada elemento.
+      Com uma quantidade par de elementos, a mediana é a média dos dois valores centrais (um float).
+      A solução deve ser eficiente: `O(log n)` por elemento.
+
+      ```python
+      running_median([5, 15, 1, 3])  # [5, 10.0, 5, 4.0]
+      ```
+
+  py.mapreduce:
+    title: "Contagem de palavras no estilo MapReduce"
+    prompt: |
+      Implemente as três fases do MapReduce e use-as em `word_count`:
+
+      - `map_phase(doc)`: converta o doc para minúsculas, divida por whitespace, remova os caracteres `.,!?;:` de cada
+        token, descarte tokens vazios e retorne uma lista de `(word, 1)`.
+      - `shuffle(pairs)`: agrupe os valores por chave -> `dict[word, list[int]]` (valores na ordem de entrada).
+      - `reduce_phase(key, values)`: retorne `(key, sum(values))`.
+      - `word_count(docs)`: retorne `dict[word, count]` usando as três funções.
+
+  py.friend-recs:
+    title: "Recomendações de amizade"
+    prompt: |
+      Implemente `recommend(friendships, user, k=3)`.
+
+      `friendships` é uma lista de pares **não direcionados** `(a, b)`; a mesma amizade pode aparecer mais de uma vez
+      (em qualquer direção). Recomende até `k` pessoas que não sejam `user` nem já sejam amigas de `user`,
+      classificadas pelo número de amigos em comum (decrescente) e depois pelo id (crescente). Considere apenas candidatos
+      com pelo menos um amigo em comum. Retorne uma lista de `(candidate, mutual_count)`.
+
+  py.revenue-join:
+    title: "Fazer join e agregação sem pandas"
+    prompt: |
+      Implemente `revenue_by_category(orders, products)`.
+
+      `orders`: lista de dicionários `{"order_id", "product_id", "qty", "price"}`.
+      `products`: lista de dicionários `{"product_id", "category"}`.
+      A receita de uma linha do pedido = `qty * price`. Linhas cujo produto não está em `products` devem ir para a categoria
+      `"unknown"`. Retorne uma lista de `(category, revenue)`, com a receita arredondada para 2 casas, ordenada pela receita decrescente
+      e depois pela categoria crescente.
+
+  py.lru-cache:
+    title: "Criar um cache LRU para consultas de API"
+    prompt: |
+      Implemente `LRUCache(capacity)` com os métodos `get(key)` e `put(key, value)` para armazenar consultas de API em cache.
+
+      `get` retorna o valor armazenado, ou `None` quando a chave não existe, e marca um hit como usado mais recentemente.
+      `put` insere ou atualiza um valor; uma atualização também se torna a mais recentemente usada. Quando o cache excede sua
+      `capacity` positiva, remova a chave menos recentemente usada. Os valores nos testes nunca são `None`.
+
+      Cada `get` e `put` deve executar em tempo médio O(1). Não use `functools.lru_cache`. Para `keys = a, b, c`:
+
+      ```python
+      cache = LRUCache(2)
+      cache.put("a", 10)
+      cache.put("b", 20)
+      cache.get("a")       # 10; a is now most recent
+      cache.put("c", 30)   # evicts b
+      cache.get("b")       # None
+      ```
+
+  py.top-k-frequent:
+    title: "Top K itens mais frequentes de um stream"
+    prompt: |
+      Implemente `top_k_frequent(items, k)` para um iterável de nomes de eventos em string. O iterável pode ser um generator,
+      portanto consuma-o uma única vez. Retorne no máximo `k` tuplas `(item, count)`, ordenadas pela contagem decrescente e depois
+      pelo item em ordem alfabética crescente. Retorne uma lista vazia quando `k <= 0` ou o stream estiver vazio.
+
+      O mapa de frequências pode usar memória O(u) para `u` itens distintos, mas selecione a resposta com um heap em vez de
+      ordenar todos os itens. Busque tempo O(n + u log k) quando `k` for muito menor que `u`.
+
+      ```python
+      top_k_frequent(["read", "write", "read", "delete", "write", "read"], 2)
+      # [("read", 3), ("write", 2)]
+      ```
+
+  py.group-incidents:
+    title: "Agrupar linhas consecutivas de log em incidentes"
+    prompt: |
+      Implemente `group_incidents(lines, gap_s=300)`.
+
+      Cada dicionário de entrada tem `service` (string), `ts` (segundos inteiros) e `message` (string). As linhas chegam em qualquer
+      ordem. Para cada serviço, ordene por `(ts, original input position)`. Linhas consecutivas pertencem ao mesmo incidente quando
+      a diferença entre seus timestamps é no máximo `gap_s`; uma diferença maior que `gap_s` inicia um novo incidente.
+
+      Retorne uma lista de dicionários com exatamente estas chaves: `service`, `start_ts`, `end_ts`, `count` e `messages`.
+      As mensagens devem seguir a ordem das linhas ordenadas. Ordene os incidentes por `service` crescente e depois por `start_ts` crescente.
+
+      ```python
+      group_incidents([
+          {"service": "api", "ts": 100, "message": "slow"},
+          {"service": "api", "ts": 10, "message": "timeout"},
+          {"service": "api", "ts": 500, "message": "down"},
+      ], gap_s=100)
+      # [{"service": "api", "start_ts": 10, "end_ts": 100, "count": 2,
+      #   "messages": ["timeout", "slow"]},
+      #  {"service": "api", "start_ts": 500, "end_ts": 500, "count": 1,
+      #   "messages": ["down"]}]
+      ```
+
+  py.merge-join-iterators:
+    title: "Merge join de dois iteradores ordenados"
+    prompt: |
+      Implemente `merge_join(left, right)` para dois iteradores de pares `(key, value)`. Cada entrada é ordenada por chave
+      em ordem não decrescente e pode ser um generator de uso único. Retorne um iterador de `(key, left_value, right_value)`
+      somente para chaves correspondentes.
+
+      Se uma chave aparece `p` vezes à esquerda e `q` vezes à direita, emita todas as `p * q` combinações: valores da esquerda
+      na ordem de entrada e, para cada valor da esquerda, valores da direita na ordem de entrada. Emita os matches em ordem crescente
+      de chave e não materialize nenhuma das entradas inteiras. As comparações do merge devem ser O(n + m), além do tamanho inevitável
+      da saída e da memória para os grupos atuais de duplicatas.
+
+      ```python
+      left = [(1, "a"), (2, "b1"), (2, "b2")]
+      right = [(2, "x"), (2, "y"), (3, "z")]
+      list(merge_join(iter(left), iter(right)))
+      # [(2, "b1", "x"), (2, "b1", "y"), (2, "b2", "x"), (2, "b2", "y")]
+      ```
+
+  py.parse-csv-lines:
+    title: "Analisar linhas CSV e reportar linhas inválidas"
+    prompt: |
+      Implemente `parse_csv_lines(lines)` sem importar o módulo `csv`. Cada elemento é uma linha física de CSV; quebras de linha
+      embutidas não ocorrem. O delimitador é uma vírgula. Os campos podem estar entre aspas duplas, vírgulas dentro de aspas são dados,
+      e uma aspa dentro de um campo entre aspas é escapada como `""`. Campos sem aspas não podem conter aspas. Depois de uma aspa de
+      fechamento, somente uma vírgula ou o fim da linha é válido. Preserve exatamente todos os outros espaços em branco.
+
+      Retorne `(rows, bad_lines)`, em que as linhas válidas são listas de strings na ordem de entrada e `bad_lines` contém os números
+      de linha de entrada, começando em 1, das linhas malformadas. Uma linha vazia é válida e se torna `['']`.
+
+      ```python
+      parse_csv_lines([
+          "id,name,note",
+          "1,Ana,\"late, retry\"",
+          "2,Bob,\"say \"\"hi\"\"\"",
+          "3,\"unterminated",
+      ])
+      # ([['id', 'name', 'note'], ['1', 'Ana', 'late, retry'],
+      #   ['2', 'Bob', 'say "hi"']], [4])
+      ```
+
+  py.week-over-week-change:
+    title: "Calcular a variação semanal a partir de registros diários"
+    prompt: |
+      Implemente `weekly_change(records)` para registros como `{"date": "YYYY-MM-DD", "value": number}`. Os registros podem
+      chegar em qualquer ordem e pode haver vários registros no mesmo dia. Agregue os valores por semana ISO, cuja semana começa
+      na segunda-feira, e retorne uma lista ordenada por `week_start`.
+
+      Cada dicionário de saída deve ter exatamente `week_start` (`YYYY-MM-DD` para a segunda-feira), `value` (soma semanal arredondada
+      para 2) e `pct_change` (a soma da semana do calendário atual menos a da semana anterior, dividido pela soma anterior, vezes 100,
+      arredondado para 2). Se a semana do calendário imediatamente anterior não tiver registros ou sua soma for zero, use `None` para
+      `pct_change`. Não compare com uma semana ausente.
+
+      ```python
+      weekly_change([
+          {"date": "2026-06-01", "value": 100},
+          {"date": "2026-06-03", "value": 50},
+          {"date": "2026-06-08", "value": 200},
+          {"date": "2026-06-22", "value": 100},
+      ])
+      # [{"week_start": "2026-06-01", "value": 150, "pct_change": None},
+      #  {"week_start": "2026-06-08", "value": 200, "pct_change": 33.33},
+      #  {"week_start": "2026-06-22", "value": 100, "pct_change": None}]
+      ```
+
+  py.event-windows:
+    title: "Contar eventos em janelas tumbling e sliding"
+    prompt: |
+      Implemente `window_counts(events, size_s, slide_s)` para um iterável de eventos `(key, ts)`, em que `ts` é um timestamp inteiro
+      não negativo em segundos e `0 < slide_s <= size_s`. As janelas são intervalos semiabertos `[start, start + size_s)`, começam em 0,
+      e somente janelas não vazias devem ser retornadas.
+
+      Retorne um dicionário com exatamente duas chaves, `tumbling` e `sliding`. Cada valor é uma lista de tuplas `(window_start, key,
+      count)` tuples sorted by `window_start` and then `key`. `tumbling` uses non-overlapping windows of `size_s`. `sliding` usa inícios que
+      são múltiplos de `slide_s`; um evento pertence a toda janela que o contém. Nenhuma janela pode começar antes de 0.
+
+      ```python
+      window_counts([("a", 1), ("a", 6), ("b", 6), ("a", 11)], 10, 5)
+      # {"tumbling": [(0, "a", 2), (0, "b", 1), (10, "a", 1)],
+      #  "sliding": [(0, "a", 2), (0, "b", 1), (5, "a", 2), (5, "b", 1), (10, "a", 1)]}
+      ```
+
+  py.schema-diff:
+    title: "Detectar mudanças de schema"
+    prompt: |
+      Implemente `diff_schema(before, after)`, em que cada argumento é uma lista de definições únicas `(column_name, type_name)`.
+      Detecte colunas adicionadas, removidas e colunas cujo tipo mudou. Uma simples reordenação de colunas não é uma mudança.
+
+      Retorne um dicionário com exatamente estas chaves:
+
+      - `added`: tuplas `(name, new_type)`
+      - `removed`: tuplas `(name, old_type)`
+      - `type_changed`: tuplas `(name, old_type, new_type)`
+
+      Ordene cada lista alfabeticamente pelo nome da coluna.
+
+      ```python
+      diff_schema([("id", "int"), ("name", "string")],
+                  [("id", "bigint"), ("created_at", "timestamp")])
+      # {"added": [("created_at", "timestamp")],
+      #  "removed": [("name", "string")],
+      #  "type_changed": [("id", "int", "bigint")]}
+      ```
+
+  py.reconcile-datasets:
+    title: "Reconciliar dois datasets por chave"
+    prompt: |
+      Implemente `reconcile(left, right, key, fields)` para dois datasets representados por listas de dicionários. A chave é
+      única dentro de cada dataset, e todo nome em `fields` está presente nos dois registros para chaves correspondentes. Retorne
+      um dicionário com exatamente estas chaves:
+
+      - `missing_left`: chaves presentes em `right`, mas não em `left`, em ordem crescente
+      - `missing_right`: chaves presentes em `left`, mas não em `right`, em ordem crescente
+      - `mismatched`: `(key_value, field, left_value, right_value)` para cada campo selecionado cujos valores diferem,
+        ordenado pelo valor da chave e depois pelo nome do campo
+
+      Não altere nenhuma das entradas. Um valor `None` é um valor e deve ser comparado normalmente.
+
+      ```python
+      reconcile(
+          [{"id": 1, "status": "ok", "amount": 10}, {"id": 2, "status": "new", "amount": 5}],
+          [{"id": 1, "status": "ok", "amount": 12}, {"id": 3, "status": "new", "amount": 7}],
+          "id", ["status", "amount"])
+      # {"missing_left": [3], "missing_right": [2],
+      #  "mismatched": [(1, "amount", 10, 12)]}
+      ```
+
+  py.topological-sort:
+    title: "Ordenar tarefas de pipeline topologicamente"
+    prompt: |
+      Implemente `topological_order(tasks)` para um DAG de pipeline. `tasks` mapeia o nome de cada tarefa para um iterável com os
+      nomes das tarefas pré-requisito; uma tarefa só pode executar depois que todos os seus pré-requisitos terminarem. Um pré-requisito
+      pode aparecer somente dentro de uma lista de dependências e ainda assim deve aparecer na saída. Dependências duplicadas são ignoradas.
+
+      Retorne a menor ordem topológica lexicográfica válida: sempre que várias tarefas estiverem prontas, escolha a menor em ordem alfabética.
+      Lance `ValueError` se o grafo contiver um ciclo, incluindo uma autodependência.
+
+      ```python
+      topological_order({
+          "transform": ["extract"],
+          "load": ["transform"],
+          "extract": [],
+          "audit": [],
+      })
+      # ["audit", "extract", "transform", "load"]
+      ```

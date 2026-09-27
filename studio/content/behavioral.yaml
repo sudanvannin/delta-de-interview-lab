@@ -1,0 +1,615 @@
+track: behavioral
+engine: text
+exercises:
+  - id: beh.customer-obsession
+    title: Tell me about a time you improved the customer experience
+    level: medium
+    companies: [Amazon, Meta, Airbnb]
+    tags: [Customer Obsession, customer impact, prioritization]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time you started with a customer problem and used data engineering to improve the customer experience.
+
+      **Likely follow-ups:**
+      - How did you know this was the most important customer problem?
+      - What trade-off did you make between speed, reliability, and scope?
+      - How did you measure whether the customer experience actually improved?
+
+      **Signal:** We are looking for customer empathy, a clear data-backed decision, and measurable user impact.
+    template: |
+      ## Situation
+      <!-- Describe the customer pain, its scale, and the relevant data context. -->
+      ## Task
+      <!-- State your specific responsibility and the outcome you needed to achieve. -->
+      ## Action
+      <!-- Explain the technical and stakeholder actions you personally took, including trade-offs. -->
+      ## Result (numbers!)
+      <!-- Quantify customer, reliability, latency, adoption, or business impact. -->
+      ## What I learned / would do differently
+      <!-- Name one durable lesson and one concrete improvement for next time. -->
+    rubric:
+      - Connects the engineering work to a specific customer pain.
+      - Uses "I" to distinguish personal actions from team activity.
+      - Explains how customer priority was validated with data or direct evidence.
+      - Makes an explicit trade-off among speed, reliability, cost, or scope.
+      - Quantifies customer impact with a baseline and an outcome.
+      - Mentions how data quality or freshness affected the customer-facing result.
+      - Shows the result was measured after launch, not only predicted.
+    reference: |
+      **Situation:** At a marketplace, customers were seeing stale delivery estimates during peak hours. The estimate service consumed a location feed from our Spark pipeline, but the pipeline had a six-hour freshness target and routinely missed it when late GPS files arrived. Support tickets mentioning "wrong ETA" had doubled in three weeks.
+
+      **Task:** I owned the data platform portion of a two-week effort to make the estimate inputs trustworthy without delaying the planned pricing release. I needed to improve freshness while preserving historical reproducibility for the model team.
+
+      **Action:** I joined support ticket timestamps to pipeline run metadata and found that 70% of bad estimates followed partitions that had loaded after the model snapshot. I proposed a smaller incremental feed for recent locations, with a backfill path for late files. I added a watermark check, a quarantine table for late partitions, and a freshness metric visible to product and support. I also worked with the model engineer to make the service fall back to the previous verified snapshot instead of mixing partial data. Before rollout, I replayed two weeks of traffic and compared estimate error by city and hour.
+
+      **Result:** Median input freshness fell from 5 hours 42 minutes to 18 minutes, and the p95 stayed below 31 minutes during the next peak. The share of orders with an ETA correction within 30 minutes dropped from 8.4% to 5.1%, while the fallback handled 0.6% of requests. Related support tickets fell 36% over the following month. We shipped the pricing release on schedule because the incremental path did not require changing the model contract.
+
+      **What I learned:** "Customer impact" needs an observable metric, not just a faster job. I would involve support earlier next time so we could define the correction metric before implementation.
+    hints:
+      - "Comece pela dor do cliente e pelo indicador que provava que ela existia."
+      - "Mostre uma decisao tecnica ligada ao resultado, nao apenas uma lista de ferramentas."
+      - "Diferencie melhoria de pipeline de melhoria percebida pelo cliente."
+    explain: |
+      Empresas perguntam isso para testar se voce prioriza o usuario final e entende que dados sao um meio, nao o produto inteiro. Um erro comum e contar apenas que o job ficou mais rapido sem provar impacto no cliente. Evite usar "o time" para esconder sua contribuicao e prepare-se para explicar trade-offs e metricas.
+
+  - id: beh.ownership-pipeline-failure
+    title: Tell me about a time you took ownership of a pipeline failure
+    level: medium
+    companies: [Amazon, Netflix, Databricks]
+    tags: [Ownership, incident response, reliability]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time a data pipeline failed and you took ownership beyond your formal responsibilities.
+
+      **Likely follow-ups:**
+      - What did you do in the first 30 minutes?
+      - How did you decide between repairing, rolling back, and communicating an incomplete result?
+      - What permanent change prevented a repeat?
+
+      **Signal:** We are looking for calm ownership, sound incident judgment, and durable prevention rather than heroics.
+    template: |
+      ## Situation
+      <!-- Describe the failure, affected consumers, and operational context. -->
+      ## Task
+      <!-- State what you owned and what had to be protected or restored. -->
+      ## Action
+      <!-- Walk through triage, communication, recovery, and the follow-up fix you personally drove. -->
+      ## Result (numbers!)
+      <!-- Quantify downtime, data restored, SLA recovery, or recurrence reduction. -->
+      ## What I learned / would do differently
+      <!-- State how your incident habits or system design changed. -->
+    rubric:
+      - Takes responsibility for the outcome without blaming another team.
+      - Separates immediate containment from root-cause correction.
+      - Describes a clear decision rule for rollback, replay, or partial data.
+      - Communicates impact and recovery status to affected stakeholders.
+      - Preserves data correctness instead of silently publishing a bad result.
+      - Quantifies downtime, affected partitions, SLA impact, or recurrence.
+      - Adds an automated guardrail, runbook, or ownership improvement afterward.
+    reference: |
+      **Situation:** I was the on-call engineer when our daily revenue table failed at 06:20, two hours before finance's forecast review. A schema change in the payments source renamed `currency_code` to `currency`; the ingestion job stopped after loading 80% of the partitions. The dashboard showed yesterday's complete data, which made the issue easy to miss.
+
+      **Task:** I owned getting a correct, clearly labeled dataset to finance before the review, while preventing analysts from treating the partial load as complete. The source team was in a different time zone and was not immediately available.
+
+      **Action:** I first paused the downstream dashboard refresh and posted the impact, scope, and next update time in the incident channel. I checked the raw landing files and confirmed that no payments were missing, only the contract mapping had broken. I patched the parser to accept both field names, ran it against a small partition, and compared row counts and amount totals with the prior raw snapshot. I replayed only failed partitions, then ran duplicate-payment and reconciliation checks before releasing the table. I sent finance a link to the validation results and a warning that the forecast input was delayed by 47 minutes. Afterward, I added a contract test against a representative source file, a freshness status column in the dashboard, and a canary that fails before any downstream publish.
+
+      **Result:** The table was correct and available at 07:07, 47 minutes late, with no duplicate payments or revenue variance against the raw source. Finance completed the review using the validated table. The contract test caught two later incompatible source changes before production, and similar incidents fell from three per quarter to zero in the next two quarters.
+
+      **What I learned:** Recovery is only half of ownership. I would add a source schema change process earlier, but I would still keep the parser tolerant when the business impact justifies it.
+    hints:
+      - "Separe contencao, diagnostico, recuperacao e prevencao."
+      - "Diga como voce impediu consumidores de lerem dados parciais como completos."
+      - "Inclua comunicacao com horario e impacto, nao so comandos tecnicos."
+    explain: |
+      Ownership mede se voce protege o resultado mesmo quando a causa esta fora do seu time. A armadilha e apresentar heroismo sem processo ou culpar o sistema fonte. Fale de qualidade, comunicacao e mudancas permanentes, e nao apenas de apagar o incendio.
+
+  - id: beh.dive-deep-discrepancy
+    title: Tell me about a time you debugged a data discrepancy
+    level: hard
+    companies: [Amazon, Google, Uber]
+    tags: [Dive Deep, data quality, debugging]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time two reports disagreed and you had to dive deep to find the real cause.
+
+      **Likely follow-ups:**
+      - Which hypotheses did you test, and how did you eliminate them?
+      - What definition or join changed the number?
+      - How did you make the corrected metric trustworthy afterward?
+
+      **Signal:** We are looking for structured investigation, attention to grain and definitions, and evidence-based conclusions.
+    template: |
+      ## Situation
+      <!-- Describe the conflicting numbers, audiences, and why the discrepancy mattered. -->
+      ## Task
+      <!-- State the metric you had to reconcile and the time or accuracy constraint. -->
+      ## Action
+      <!-- Show your hypothesis tree, grain checks, sample queries, and collaboration. -->
+      ## Result (numbers!)
+      <!-- Quantify the original gap, corrected value, and downstream impact. -->
+      ## What I learned / would do differently
+      <!-- Explain the data contract or review habit you changed. -->
+    rubric:
+      - States both metric definitions and their intended grain.
+      - Quantifies the discrepancy before investigating it.
+      - Tests multiple plausible causes with targeted evidence.
+      - Checks joins, duplicates, time zones, late data, and filter boundaries.
+      - Identifies the root cause rather than stopping at a plausible symptom.
+      - Uses "I" for the investigation and the corrective action.
+      - Adds documentation, tests, or ownership that prevents definition drift.
+      - Quantifies the corrected result and decision impact.
+    reference: |
+      **Situation:** Product reported 1.28 million completed trips for March, while the finance close table reported 1.17 million. The 9.4% gap changed driver bonus accruals, and both teams believed their dashboard was authoritative. I was the data engineer supporting the trip metrics layer.
+
+      **Task:** I had one business day to reconcile the count before finance closed the month. I needed to establish the intended definition, prove the cause with reproducible queries, and leave both teams with one governed metric.
+
+      **Action:** I wrote down the two definitions first. Product counted trips created in March whose status eventually became completed; finance counted trips completed in March based on the dropoff timestamp. I then compared counts by day, city, and status. The gap appeared almost entirely in trips requested on March 31 and completed after midnight. A second 1.8% difference remained. I checked the trip-to-payment join at its grain and found that 2.1% of trips had two payment attempts, causing fan-out in the finance query. I used a one-row-per-trip payment aggregation and joined that result instead. Finally, I reconciled a sample of 500 trip IDs with the raw event log and reviewed the definition with Product and Finance.
+
+      **Result:** The original 110,000-trip gap split into 82,000 legitimate definition differences and 28,000 duplicate-payment join rows. After agreeing that the finance close would use dropoff date and a deduplicated payment status, both reports matched at 1,198,432 trips. The corrected query reduced the finance close runtime from 24 minutes to 9, and the metric definition and grain test were added to the shared repository.
+
+      **What I learned:** A discrepancy is often a definition problem before it is a data problem. I would require an owner and grain in every critical metric specification before dashboards are built.
+    hints:
+      - "Comece comparando definicao, grao e coluna de data antes de culpar os dados."
+      - "Monte hipoteses testaveis e reduza o universo por dia, status e entidade."
+      - "Procure fan-out, late data e limites de timezone explicitamente."
+    explain: |
+      Dive Deep testa se voce consegue sair de um numero agregado e chegar a evidencia no nivel da entidade. Um erro frequente e dizer apenas que encontrou duplicatas, sem mostrar como provou a causa ou qual era a definicao correta. Sempre explicite o grao e o dono do indicador.
+
+  - id: beh.bias-for-action
+    title: Tell me about a decision you made with incomplete data
+    level: hard
+    companies: [Amazon, Airbnb, Uber]
+    tags: [Bias for Action, incomplete data, risk]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time you had to make a data engineering decision with incomplete or unreliable information.
+
+      **Likely follow-ups:**
+      - What was the reversible and irreversible part of the decision?
+      - What risks did you accept, and what guardrails did you add?
+      - What evidence would have changed your mind?
+
+      **Signal:** We are looking for decisive action under uncertainty with explicit risk management, not impulsiveness.
+    template: |
+      ## Situation
+      <!-- Describe the time pressure, missing evidence, and business stakes. -->
+      ## Task
+      <!-- State the decision you owned and the deadline. -->
+      ## Action
+      <!-- Explain options, assumptions, guardrails, and how you limited blast radius. -->
+      ## Result (numbers!)
+      <!-- Quantify speed, risk avoided, quality, or business outcome. -->
+      ## What I learned / would do differently
+      <!-- State what signal you would seek earlier or what you would automate. -->
+    rubric:
+      - Names the uncertainty and separates facts from assumptions.
+      - Identifies at least two options and the cost of waiting.
+      - Explains why the chosen action was reversible or appropriately contained.
+      - Adds validation, monitoring, or a rollback guardrail.
+      - Involves the right stakeholder without turning consultation into paralysis.
+      - Quantifies time saved, blast radius, or outcome quality.
+      - States what new evidence would have changed the decision.
+    reference: |
+      **Situation:** During a holiday sale, a partner feed stopped sending delivery-zone updates at 10:15. We had only 40% of the expected file and no confirmation of whether the partner's system or our transfer was at fault. If we waited for certainty, checkout could promise delivery dates that operations could not meet.
+
+      **Task:** I owned the data path decision for the next six hours. I had to keep checkout useful without silently publishing an unverified full refresh.
+
+      **Action:** I listed three options: use the partial file, freeze all zones, or serve the last verified snapshot and mark affected zones as unknown. I chose the third because it was reversible and limited the risk to 6% of zones with no recent snapshot. I added a freshness gate that rejected the partial file unless row count and coverage thresholds passed, and I exposed a `data_status` flag so checkout could show the conservative estimate for unknown zones. I asked Operations to review the affected-zone list while I checked transfer logs and requested a second file from the partner. Every 30 minutes I compared incoming coverage to the threshold and posted an update with the remaining uncertainty.
+
+      **Result:** We avoided publishing incorrect dates to an estimated 2.4 million checkout sessions and kept 94% of zones on current verified data. The partner resent the missing partitions after 93 minutes; the backfill completed in 18 minutes, and I removed the fallback only after reconciliation passed. The gate became part of the standard feed contract and blocked two later partial files in testing.
+
+      **What I learned:** Fast decisions are safer when the system makes uncertainty visible. Next time I would establish a partner escalation path before the peak event.
+    hints:
+      - "Explicite fatos, suposicoes, custo de esperar e risco de agir."
+      - "Prefira uma acao reversivel com blast radius pequeno e um guardrail claro."
+      - "Diga qual evidencia faria voce mudar de decisao."
+    explain: |
+      Empresas querem velocidade com julgamento, nao pressa. A resposta fraca esconde a incerteza ou transforma qualquer atalho em Bias for Action. Mostre como voce tornou o risco observavel, limitou o dano e definiu o momento de reavaliar.
+
+  - id: beh.disagree-and-commit
+    title: Tell me about a time you disagreed with a decision
+    level: hard
+    companies: [Amazon, Meta, Google]
+    tags: [Disagree and Commit, influence, trade-offs]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time you strongly disagreed with a technical or product decision, but the team moved forward anyway.
+
+      **Likely follow-ups:**
+      - How did you make your disagreement concrete rather than personal?
+      - What did you do after the decision was made?
+      - What did the outcome teach you about your original position?
+
+      **Signal:** We are looking for respectful challenge, evidence-based influence, and genuine commitment after alignment.
+    template: |
+      ## Situation
+      <!-- Describe the decision, your position, and why the stakes mattered. -->
+      ## Task
+      <!-- State what you needed to protect and how you were expected to contribute. -->
+      ## Action
+      <!-- Explain the evidence, alternatives, escalation, and your behavior after the decision. -->
+      ## Result (numbers!)
+      <!-- Quantify the chosen path's result and any cost avoided or incurred. -->
+      ## What I learned / would do differently
+      <!-- Reflect on when to push harder and how to commit professionally. -->
+    rubric:
+      - Shows the disagreement was about data, risk, or trade-offs, not people.
+      - Makes the original position specific and supported by evidence.
+      - Proposes a viable alternative rather than only criticizing.
+      - Chooses an appropriate forum and escalation path.
+      - Clearly states when the decision became final.
+      - Executes the chosen plan with the same quality as if it had been their idea.
+      - Quantifies the result and honestly acknowledges what went well or poorly.
+    reference: |
+      **Situation:** Product wanted to define weekly active users as users with any event, including background refreshes. I disagreed because our mobile client generated refresh events even when a person never opened the app. That definition would make an upcoming retention experiment look successful.
+
+      **Task:** I owned the metric pipeline and needed to make the measurement risk clear before the experiment launched, without blocking Product's deadline.
+
+      **Action:** I compared event types by platform and showed that background refreshes represented 17% of events and had a very different distribution by operating system. I wrote a short metric proposal with two alternatives: an app-open definition and a stricter session definition. I asked Analytics and Product to review a side-by-side dashboard, then escalated the unresolved decision to the experiment owner with a recommendation. Product chose app-open for the primary metric and kept all-event activity as a secondary diagnostic. Once that decision was recorded, I implemented both metrics, added a platform coverage check, and supported the experiment exactly as agreed. I did not relitigate the choice in every review.
+
+      **Result:** The experiment launched on time. The primary metric showed a 2.3% lift, while the diagnostic all-event metric showed 6.8%, which helped the team avoid overstating impact. The metric proposal became the template for 12 subsequent experiments, and no later review found a platform-specific definition gap.
+
+      **What I learned:** Disagreement is useful only when it improves the decision. I would involve the experiment owner one meeting earlier, and I learned that committing means making the selected definition measurable and reliable even when it is not my first choice.
+    hints:
+      - "Mostre dados que tornem o desacordo verificavel, nao uma preferencia pessoal."
+      - "Apresente uma alternativa executavel e defina quando a decisao ficou final."
+      - "Depois do alinhamento, demonstre compromisso real e qualidade de execucao."
+    explain: |
+      Essa pergunta separa influencia madura de conflito de ego. A armadilha e terminar com "eu estava certo" ou parecer que voce obedeceu sem cuidar do resultado. Explique como a definicao foi decidida, como voce se comprometeu e o que aprendeu.
+
+  - id: beh.deliver-results-deadline
+    title: Tell me about delivering a result under a tight deadline
+    level: medium
+    companies: [Amazon, Meta, Netflix]
+    tags: [Deliver Results, deadline, prioritization]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time you had to deliver a data engineering result under an unusually tight deadline.
+
+      **Likely follow-ups:**
+      - What did you deliberately leave out of the first version?
+      - How did you protect correctness while moving quickly?
+      - What did you do after the deadline to pay down the shortcuts?
+
+      **Signal:** We are looking for focused execution, transparent scope control, and a result that stakeholders could safely use.
+    template: |
+      ## Situation
+      <!-- Describe the deadline, dependency, and why the result mattered. -->
+      ## Task
+      <!-- State the minimum outcome you personally owned. -->
+      ## Action
+      <!-- Explain scope cuts, sequencing, validation, and stakeholder communication. -->
+      ## Result (numbers!)
+      <!-- Quantify delivery time, adoption, correctness, and later follow-through. -->
+      ## What I learned / would do differently
+      <!-- Name the planning or design change you would make next time. -->
+    rubric:
+      - Defines a measurable minimum viable outcome.
+      - Prioritizes explicitly and names what was deferred.
+      - Preserves correctness with tests, reconciliation, or staged rollout.
+      - Communicates risks and scope changes early.
+      - Coordinates dependencies with concrete owners and checkpoints.
+      - Quantifies delivery against the deadline and result quality.
+      - Pays down intentional shortcuts or explains why they remained.
+    reference: |
+      **Situation:** Sales needed a daily customer-segment extract for a renewal campaign starting Monday. The request arrived Wednesday afternoon, but the existing customer model refreshed weekly and had no stable export contract. A full redesign would take a month.
+
+      **Task:** I owned a safe first version by Friday 17:00, covering the top 80% of accounts, with enough lineage for Sales to trust the list.
+
+      **Action:** I cut scope to active accounts in the US, UK, and Brazil and deferred historical segment movement and self-service configuration. I built an incremental SQL model from the existing customer and order tables, materialized a versioned CSV in object storage, and added row-count, null-rate, and duplicate-key checks. I reconciled a 200-account sample with the CRM and asked Sales to nominate five users for acceptance testing. I documented the excluded countries and the definition of "active" in the delivery note. On Friday I published the file at 15:40, then monitored the first campaign run. The following week I added the remaining countries and replaced the CSV handoff with a governed table.
+
+      **Result:** The first extract arrived 20 hours before the campaign and covered 83% of target accounts with a 99.8% CRM match rate. Sales used it for 14,200 contacts and reported no duplicate-account complaints. The expanded pipeline covered 100% of regions two weeks later, with a 42-minute daily runtime and automated quality alerts.
+
+      **What I learned:** A deadline is easier to meet when "done" is explicit. I would request the business definition and source owner at intake, before estimating the technical work.
+    hints:
+      - "Defina o menor resultado seguro que atende a decisao do negocio."
+      - "Diga o que ficou fora e quais checks impediram um resultado perigoso."
+      - "Mostre como o MVP virou uma solucao sustentavel depois."
+    explain: |
+      Deliver Results avalia foco e confiabilidade sob pressao. A resposta fraca confunde trabalhar muitas horas com entregar valor, ou omite o que foi cortado. Mostre escopo explicito, controles de qualidade e o tratamento posterior de divida tecnica.
+
+  - id: beh.earn-trust-mistake
+    title: Tell me about a mistake you made
+    level: medium
+    companies: [Amazon, Google, Airbnb]
+    tags: [Earn Trust, accountability, learning]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a mistake you made in a data system and how you handled it.
+
+      **Likely follow-ups:**
+      - When did you realize the mistake, and whom did you tell first?
+      - What was the actual impact versus the feared impact?
+      - What changed in the system or your behavior afterward?
+
+      **Signal:** We are looking for candor, fast containment, accurate impact assessment, and trust earned through follow-through.
+    template: |
+      ## Situation
+      <!-- Give enough context to understand the system and the mistake without minimizing it. -->
+      ## Task
+      <!-- State what you needed to restore, disclose, or protect. -->
+      ## Action
+      <!-- Explain disclosure, containment, correction, and prevention in your own words. -->
+      ## Result (numbers!)
+      <!-- Quantify affected rows, duration, cost, or recovered trust. -->
+      ## What I learned / would do differently
+      <!-- Name the changed habit, review, or control. -->
+    rubric:
+      - Owns a meaningful mistake without blaming unclear requirements or a colleague.
+      - Discloses it promptly to the people who can make decisions.
+      - Quantifies actual impact and distinguishes it from uncertainty.
+      - Protects consumers through rollback, correction, or explicit labeling.
+      - Explains the root cause at the process or system level.
+      - Adds a concrete prevention mechanism.
+      - Shows how trust was rebuilt through transparent follow-up.
+    reference: |
+      **Situation:** I once changed a Spark aggregation from event time to ingestion time while optimizing a daily engagement job. The code review focused on a 35% cost reduction, and I missed that late mobile events could cross the midnight boundary. The next morning's dashboard undercounted Brazil's daily active users.
+
+      **Task:** I needed to determine the real impact, correct the published data, and tell Analytics before they used it in an executive report.
+
+      **Action:** I stopped the downstream refresh and posted a direct explanation in the analytics channel before trying to make the issue look smaller. I compared the new output with the prior version by country and hour, then replayed the raw events using event time. The affected window covered 11 hours and 2.6% of events; DAU was understated by 4.1% in Brazil and 0.7% globally. I republished the corrected partitions, marked the dashboard as corrected, and sent the before-and-after counts to every known consumer. I reverted the optimization until we had a proper watermark strategy. Then I added a test with late events, an event-time versus ingestion-time comment in the model, and a data-quality alert for unusual country-level DAU changes.
+
+      **Result:** The correction was complete 2 hours 18 minutes after detection, before the executive report went out. No external decision used the bad number. The event-time job later regained 28% of the cost savings after we introduced bounded lateness, and the late-event test caught a similar regression in staging.
+
+      **What I learned:** Trust comes from making bad news precise and actionable. I would include boundary-condition fixtures in the first optimization PR, not after the incident.
+    hints:
+      - "Escolha um erro real, assuma-o sem se defender e quantifique o impacto."
+      - "Conte a ordem: detectar, comunicar, conter, corrigir e prevenir."
+      - "Mostre uma mudanca de processo ou teste, nao apenas uma promessa de cuidado."
+    explain: |
+      Earn Trust nao exige uma historia sem falhas; exige transparencia e responsabilidade. Evite usar um erro trivial ou culpar requisitos vagos. O entrevistador quer saber se voce da noticias ruins cedo, mede impacto e transforma o incidente em aprendizado sistemico.
+
+  - id: beh.invent-and-simplify
+    title: Tell me about a complex pipeline you simplified
+    level: hard
+    companies: [Amazon, Databricks, Netflix]
+    tags: [Invent and Simplify, architecture, maintainability]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time you simplified a complex data pipeline without losing important capability.
+
+      **Likely follow-ups:**
+      - What complexity did you remove, and why had it accumulated?
+      - How did you prove the simplified design was equivalent or safer?
+      - What did you choose not to simplify?
+
+      **Signal:** We are looking for practical invention, reduced cognitive load, and measurable improvement in operability.
+    template: |
+      ## Situation
+      <!-- Describe the pipeline's users, moving parts, and concrete pain. -->
+      ## Task
+      <!-- State the capability that had to remain while complexity was reduced. -->
+      ## Action
+      <!-- Explain the design change, migration, compatibility plan, and validation. -->
+      ## Result (numbers!)
+      <!-- Quantify components, runtime, incidents, onboarding, or maintenance reduction. -->
+      ## What I learned / would do differently
+      <!-- State the design principle you would apply earlier next time. -->
+    rubric:
+      - Identifies accidental complexity and its measurable cost.
+      - Preserves a clearly named business or data capability.
+      - Explains a simpler design in terms an adjacent engineer could operate.
+      - Uses compatibility, backfill, or staged migration thoughtfully.
+      - Validates parity and edge cases before decommissioning old paths.
+      - Quantifies operational or developer-efficiency improvement.
+      - Acknowledges a capability or flexibility intentionally left complex.
+    reference: |
+      **Situation:** Our customer profile pipeline had seven Airflow DAGs, three intermediate buckets, and two custom Python services for what was effectively a daily profile snapshot. Failures were hard to localize, and each new attribute required edits in four repositories. The pipeline had 19 scheduled tasks and averaged 2.4 hours.
+
+      **Task:** I was asked to reduce operational burden while preserving the profile table's history and the API's schema. I proposed simplifying the data flow rather than replacing the serving API.
+
+      **Action:** I mapped the lineage and found that four DAGs were sequential transformations over the same hourly export. I consolidated them into one incremental Spark job with explicit bronze, silver, and snapshot outputs, and moved field mappings into a versioned YAML contract. I kept the API adapter because its latency and backward-compatible response format mattered. I backfilled one month in parallel, compared row counts and field-level null rates, and sampled profiles against the old output. I ran the new job in shadow mode for two weeks, with alerts on key-level parity and freshness. Only after parity passed did I remove the intermediate buckets and retire the redundant DAGs.
+
+      **Result:** Scheduled tasks fell from 19 to 7, the median runtime dropped from 2.4 hours to 51 minutes, and weekly on-call incidents fell from 5 to 1. Adding a new profile attribute went from four pull requests to one contract change and one job update. The API remained backward compatible, and the backfill found 0.03% historical differences, all traced to a documented null-normalization bug that we fixed before cutover.
+
+      **What I learned:** Simplification needs a preserved boundary, not a rewrite of everything. I would create the lineage map before the original pipeline reached seven DAGs.
+    hints:
+      - "Nomeie a complexidade acidental e o custo operacional que ela causava."
+      - "Preserve explicitamente o contrato que nao podia quebrar."
+      - "Use shadow mode, backfill e comparacoes antes de remover o caminho antigo."
+    explain: |
+      Invent and Simplify busca engenharia que reduz superficie de falha sem sacrificar o negocio. A armadilha e chamar uma reescrita grande de simplificacao sem metricas de paridade. Explique o limite preservado, a migracao e o que voce conscientemente nao mudou.
+
+  - id: beh.frugality-cloud-cost
+    title: Tell me about a time you reduced data infrastructure cost
+    level: medium
+    companies: [Amazon, Databricks, Uber]
+    tags: [Frugality, Spark, cloud cost]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time you reduced cloud or Spark cost while maintaining the required data quality and service level.
+
+      **Likely follow-ups:**
+      - How did you separate real savings from shifting cost elsewhere?
+      - What quality or latency guardrails did you protect?
+      - How did you make the savings durable?
+
+      **Signal:** We are looking for resourcefulness, cost attribution, and engineering trade-offs grounded in business requirements.
+    template: |
+      ## Situation
+      <!-- Describe the workload, cost baseline, and required SLA or quality bar. -->
+      ## Task
+      <!-- State the savings target and what could not regress. -->
+      ## Action
+      <!-- Explain profiling, the change, measurement, and stakeholder alignment. -->
+      ## Result (numbers!)
+      <!-- Quantify dollars, compute, runtime, quality, and sustained impact. -->
+      ## What I learned / would do differently
+      <!-- State how cost awareness became part of design or review. -->
+    rubric:
+      - Quantifies the baseline cost and identifies its main driver.
+      - Connects the optimization to workload behavior, not a random configuration tweak.
+      - Preserves explicit freshness, correctness, and reliability requirements.
+      - Measures total cost and checks that work was not shifted elsewhere.
+      - Validates results with representative data and a rollback plan.
+      - Quantifies savings, runtime, and any quality or SLA change.
+      - Adds a durable budget, dashboard, or review guardrail.
+    reference: |
+      **Situation:** A daily Spark job generated a 90-day feature table for fraud models. It scanned 18 TB every run, cost about $9,600 per month, and took 74 minutes. Only 2% of source records changed after the initial load, but the job rebuilt every feature for every account.
+
+      **Task:** I owned a reduction in compute cost without missing the model's 07:00 freshness SLA or changing feature values. The target was at least 25% savings, measured on the full monthly bill rather than only executor time.
+
+      **Action:** I profiled input partitions and found that the source had reliable `updated_at` values. I changed the job to process a seven-day lookback of changed accounts, merge results into a partitioned feature table, and run a weekly full reconciliation. I compacted small files and tuned shuffle partitions based on observed task sizes. Before rollout, I ran old and new pipelines for 14 days, compared feature values for 100% of affected accounts, and tracked storage, driver, and downstream query cost. I added a freshness and changed-row-count alert, plus a monthly cost dashboard owned by our team.
+
+      **Result:** Monthly compute cost fell from $9,600 to $5,850, a 39% reduction, and runtime fell to 22 minutes. The downstream model saw zero feature mismatches in the 14-day comparison, and freshness improved from 74 to 28 minutes. Storage rose 6% because of the merge table, but total platform cost still fell 34% after accounting for storage and reconciliation runs. The optimization saved roughly $45,000 annually and remained stable for six months.
+
+      **What I learned:** Frugality is disciplined measurement, not choosing the cheapest setting. I would instrument changed-row rates before the first design so incremental processing could have been considered earlier.
+    hints:
+      - "Ache o driver dominante do custo e meca o total, nao apenas uma linha da fatura."
+      - "Defina o que nao pode regredir: SLA, valores, disponibilidade e custo downstream."
+      - "Inclua comparacao old/new e um mecanismo para manter a economia."
+    explain: |
+      Frugality testa se voce trata computacao como recurso finito e consegue fazer mais com menos. Evite uma economia que apenas transfere custo para storage ou consumidores. Diga a baseline, o experimento, as guardrails e a economia sustentada.
+
+  - id: beh.conflict-teammate-stakeholder
+    title: Tell me about a conflict with a teammate or stakeholder
+    level: medium
+    companies: [Meta, Amazon, Google, Airbnb]
+    tags: [conflict, communication, collaboration]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time you had a conflict with a teammate or stakeholder over a data engineering decision.
+
+      **Likely follow-ups:**
+      - What did the other person need that you initially underestimated?
+      - How did you keep the disagreement from becoming personal?
+      - What did you change in the working relationship afterward?
+
+      **Signal:** We are looking for direct, respectful communication and a resolution that improves the work rather than merely ending the argument.
+    template: |
+      ## Situation
+      <!-- Describe the shared goal, the disagreement, and why it created friction. -->
+      ## Task
+      <!-- State your responsibility for resolving the issue or moving the work forward. -->
+      ## Action
+      <!-- Explain the conversation, evidence, compromise, and boundary you set. -->
+      ## Result (numbers!)
+      <!-- Quantify delivery, quality, adoption, or relationship improvement. -->
+      ## What I learned / would do differently
+      <!-- Reflect on the need you missed and how you will surface it earlier. -->
+    rubric:
+      - Describes the conflict as a difference in goals, assumptions, or data, not character.
+      - Demonstrates curiosity about the other person's constraints.
+      - Uses a direct conversation and concrete evidence.
+      - Takes responsibility for their own communication or contribution.
+      - Reaches an explicit decision, compromise, or escalation.
+      - Quantifies the delivery or quality outcome.
+      - Explains how the relationship or working process improved afterward.
+    reference: |
+      **Situation:** A product manager asked my team to add 14 event fields to the analytics stream before a launch. I pushed back because our schema review showed that six fields had no defined owner and would increase payload size for every mobile event. The PM interpreted the pushback as a lack of partnership, and our planning meeting became tense.
+
+      **Task:** I needed to protect stream reliability while helping Product get the launch measurement they actually needed. I also had to repair the working relationship instead of letting the disagreement continue through comments and tickets.
+
+      **Action:** I asked for a short one-on-one and first restated the launch questions in the PM's terms. We mapped each field to a decision and found that five were required for launch, three could be derived downstream, and six were exploratory. I brought a payload-size estimate and proposed a staged contract: ship the five required fields, publish a derived table for the three, and run an experiment for the exploratory fields. I agreed to own a review date after launch, while the PM supplied field definitions and an analyst for validation. I summarized the decision and owners in the project doc so the team did not have to re-litigate it.
+
+      **Result:** The launch shipped on time with a 4% payload increase instead of the projected 17%. The required metrics were available on day one, and the stream's p95 processing latency increased by only 3%. We added the remaining three derived fields the following sprint, and the PM later used the same field-mapping exercise for two other launches.
+
+      **What I learned:** My first "no" focused on implementation cost before acknowledging the launch goal. I now start disagreements by clarifying the decision the stakeholder needs to make, then discuss the smallest reliable data contract.
+    hints:
+      - "Mostre a necessidade por tras da posicao da outra pessoa."
+      - "Use conversa direta, dados concretos e uma proposta com etapas."
+      - "Inclua sua parcela de responsabilidade pelo conflito e como a relacao mudou."
+    explain: |
+      Entrevistadores querem saber se voce consegue discordar sem criar dependencia de consenso artificial. A resposta fraca pinta o outro como irracional ou termina com uma concessao vaga. Fale de escuta, limites tecnicos e um acordo verificavel.
+
+  - id: beh.impactful-project
+    title: What was your most impactful data project
+    level: hard
+    companies: [Meta, Amazon, Uber, Netflix]
+    tags: [impact, metrics, leadership]
+    minutes: 5
+    prompt: |
+      **Question:** What was the most impactful data engineering project you worked on, and how did you measure its impact?
+
+      **Likely follow-ups:**
+      - Why was this project more impactful than your other work?
+      - Which part was specifically your contribution?
+      - What was the baseline, and how did you rule out other causes?
+
+      **Signal:** We are looking for ownership of meaningful outcomes, rigorous measurement, and a clear distinction between activity and impact.
+    template: |
+      ## Situation
+      <!-- Describe the business or customer problem and the baseline before your project. -->
+      ## Task
+      <!-- State the outcome you owned and the constraints around measurement. -->
+      ## Action
+      <!-- Explain the engineering work, influence, rollout, and measurement design. -->
+      ## Result (numbers!)
+      <!-- Quantify the business, customer, operational, or financial impact. -->
+      ## What I learned / would do differently
+      <!-- Explain how you would scale the impact or improve attribution next time. -->
+    rubric:
+      - Explains why the problem mattered in business or customer terms.
+      - Establishes a credible baseline and a success metric.
+      - Separates the candidate's contribution from the team's contribution.
+      - Connects technical design choices to the measured outcome.
+      - Addresses attribution, experiment design, or comparison groups.
+      - Quantifies impact with units, timeframe, and direction of change.
+      - Mentions adoption or durability rather than only a one-time launch.
+    reference: |
+      **Situation:** At a ride-sharing company, pricing analysts waited up to 36 hours for a reliable city-level supply report because the existing batch pipeline joined raw driver pings directly to trips. The delay caused operations to adjust incentives using stale information. The baseline was 62% of city-hour reports arriving before the morning planning meeting.
+
+      **Task:** I owned the data platform redesign to make the report available by 06:00, while preserving the historical metric definition and giving Operations a way to see when data was incomplete.
+
+      **Action:** I separated the pipeline into an incremental driver-location aggregate, a trip fact table, and a city-hour serving model. I added a watermark and late-data correction path, and wrote a metric contract with Operations that defined “available supply” and excluded pings older than 15 minutes. I partnered with an analyst to run the old and new reports for four weeks, comparing values by city-hour and recording arrival time. I launched the model behind a feature flag, trained 18 operations users, and added a freshness badge rather than hiding late partitions.
+
+      **Result:** On-time report availability rose from 62% to 98.7%, median availability improved from 36 hours to 28 minutes, and operations reduced manual spreadsheet work by 22 hours per week. In a six-week comparison, cities using the new report adjusted incentives 11% less often after the morning meeting; the team estimated $310,000 in quarterly savings from fewer emergency incentives. The model served 27 cities and remained the source for planning after the pilot.
+
+      **What I learned:** The impact came from the contract and operational adoption as much as from the pipeline. I would define the comparison period before implementation so attribution would be even stronger.
+    hints:
+      - "Escolha um projeto com baseline e resultado observavel, nao o mais complexo."
+      - "Separe sua contribuicao da contribuicao do time e ligue tecnicas a metricas."
+      - "Fale de atribuicao, adocao e durabilidade do impacto."
+    explain: |
+      Perguntas de impacto evitam que engenharia seja avaliada apenas por numero de jobs ou linhas de codigo. O erro comum e listar entregas sem baseline, unidade e periodo. Mostre como o resultado foi medido e por que sua mudanca contribuiu para ele.
+
+  - id: beh.learn-new-technology-fast
+    title: Tell me about a time you learned something new quickly
+    level: medium
+    companies: [Google, Meta, Databricks, Netflix]
+    tags: [learning, adaptability, technical depth]
+    minutes: 5
+    prompt: |
+      **Question:** Tell me about a time you had to learn a new technology or concept quickly to deliver a data engineering result.
+
+      **Likely follow-ups:**
+      - How did you decide what to learn deeply and what to defer?
+      - How did you validate that your understanding was correct?
+      - How did you share the learning with the rest of the team?
+
+      **Signal:** We are looking for fast, structured learning that produces safe execution and compounds beyond one task.
+    template: |
+      ## Situation
+      <!-- Describe the unfamiliar technology, the deadline, and the consequence of not learning it. -->
+      ## Task
+      <!-- State the result you needed and the level of expertise actually required. -->
+      ## Action
+      <!-- Explain your learning plan, experiments, feedback, and production safeguards. -->
+      ## Result (numbers!)
+      <!-- Quantify delivery, performance, quality, and later team leverage. -->
+      ## What I learned / would do differently
+      <!-- State the learning method or technical principle you would reuse. -->
+    rubric:
+      - Explains why the learning was necessary for a concrete outcome.
+      - Sets a focused learning scope instead of claiming mastery of everything.
+      - Uses primary documentation, a small experiment, or expert feedback.
+      - Validates assumptions before production use.
+      - Asks for review or pairs with someone appropriately.
+      - Quantifies delivery and technical outcome.
+      - Converts the individual learning into documentation, tooling, or team capability.
+    reference: |
+      **Situation:** Our team had to move a 4 TB daily event table from a warehouse to a lakehouse in six weeks because the warehouse contract was ending. I had used SQL heavily but had not operated Delta Lake or Spark's file layout in production.
+
+      **Task:** I owned the incremental ingestion and needed enough understanding to design a reliable migration, not just make a demo run. The data contract and 06:00 freshness SLA could not change.
+
+      **Action:** I split the learning into four questions: transaction semantics, incremental reads, file-size behavior, and recovery from partial writes. I read the official Delta documentation, paired with a platform engineer for two design reviews, and built a small benchmark with one day of anonymized events. I tested merge behavior with duplicate batches, late events, and a failed job restart. The benchmark showed that partitioning by event date and compacting small files weekly met the read target, while partitioning by user created too many files. I documented the decisions, added idempotency tests and a checkpoint validation, then shadowed the new pipeline against the warehouse for two weeks before cutover.
+
+      **Result:** I delivered the migration three days early. The new table loaded in 41 minutes versus 68 minutes for the warehouse extract, and row-level reconciliation matched 99.997% of records; the remaining differences were documented late-arriving updates fixed in the next run. Storage cost dropped 27%, and the runbook and benchmark let three teammates safely own on-call by the following month.
+
+      **What I learned:** Fast learning works best when each question becomes a small falsifiable experiment. I would involve the future on-call engineers in the first benchmark so operational knowledge spreads earlier.
+    hints:
+      - "Quebre o aprendizado em perguntas tecnicas testaveis ligadas ao resultado."
+      - "Combine documentacao, experimento pequeno e revisao de alguem experiente."
+      - "Mostre como validou idempotencia, falhas e desempenho antes do cutover."
+    explain: |
+      Times avaliam se voce consegue entrar em uma area nova sem criar risco desnecessario. Evite dizer apenas que fez um curso ou que aprendeu sozinho. Explique o escopo, os experimentos, as revisoes e como o conhecimento virou capacidade do time.

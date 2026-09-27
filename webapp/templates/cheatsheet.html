@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Cheatsheet - Spark Lab{% endblock %}
+{% block content %}
+<h1>Cheatsheet: DataFrame API &harr; Spark SQL</h1>
+<p class="muted">Imports: <code>from pyspark.sql import functions as F, Window</code></p>
+
+{% set rows = [
+  ("Ler", "Selecionar colunas", "df.select('a', F.col('b').alias('c'))", "SELECT a, b AS c FROM t"),
+  ("Ler", "Filtrar", "df.filter((F.col('x') > 1) & (F.col('y') == 'a'))", "WHERE x > 1 AND y = 'a'"),
+  ("Ler", "Nova coluna", "df.withColumn('z', F.col('x') * 2)", "SELECT *, x * 2 AS z"),
+  ("Ler", "Condicional", "F.when(c1, 'a').when(c2, 'b').otherwise('c')", "CASE WHEN c1 THEN 'a' WHEN c2 THEN 'b' ELSE 'c' END"),
+  ("Ler", "Nulos", "F.coalesce('a', F.lit(0)); df.fillna(0); df.dropna()", "COALESCE(a, 0); a IS NULL"),
+  ("Agregar", "Agrupar", "df.groupBy('k').agg(F.sum('v').alias('s'), F.countDistinct('u'))", "SELECT k, SUM(v) s, COUNT(DISTINCT u) FROM t GROUP BY k"),
+  ("Agregar", "Filtrar grupo", "...agg(F.count('*').alias('n')).filter('n > 10')", "GROUP BY k HAVING COUNT(*) > 10"),
+  ("Agregar", "Pivot", "df.groupBy('k').pivot('col').sum('v')", "SELECT * FROM t PIVOT (SUM(v) FOR col IN (...))"),
+  ("Join", "Inner / left", "a.join(b, 'id', 'left')", "a LEFT JOIN b ON a.id = b.id"),
+  ("Join", "Semi / anti", "a.join(b, 'id', 'left_anti')", "WHERE NOT EXISTS (SELECT 1 FROM b WHERE b.id = a.id)"),
+  ("Join", "Broadcast", "a.join(F.broadcast(b), 'id')", "SELECT /*+ BROADCAST(b) */ ..."),
+  ("Window", "Ranking", "F.row_number().over(Window.partitionBy('k').orderBy(F.desc('v')))", "ROW_NUMBER() OVER (PARTITION BY k ORDER BY v DESC)"),
+  ("Window", "Anterior", "F.lag('v', 1).over(w)", "LAG(v, 1) OVER (...)"),
+  ("Window", "Acumulado", "F.sum('v').over(w.rowsBetween(Window.unboundedPreceding, Window.currentRow))", "SUM(v) OVER (ORDER BY d ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)"),
+  ("Datas", "Converter", "F.to_date('ts'); F.date_format('ts', 'yyyy-MM')", "to_date(ts); date_format(ts, 'yyyy-MM')"),
+  ("Datas", "Aritmetica", "F.datediff('a', 'b'); F.date_add('d', 7); F.date_trunc('month', 'ts')", "datediff(a, b); date_add(d, 7); date_trunc('month', ts)"),
+  ("Ordenar", "Ordenar / limitar", "df.orderBy(F.desc('v')).limit(10)", "ORDER BY v DESC LIMIT 10"),
+  ("Dedup", "Duplicatas", "df.dropDuplicates(['k'])", "SELECT DISTINCT ... / QUALIFY ROW_NUMBER() ... = 1"),
+  ("Delta", "Upsert", "DeltaTable.forPath(spark, p).alias('t').merge(s.alias('s'), 't.id = s.id').whenMatchedUpdateAll().whenNotMatchedInsertAll().execute()", "MERGE INTO t USING s ON t.id = s.id WHEN MATCHED THEN UPDATE SET * WHEN NOT MATCHED THEN INSERT *"),
+  ("Delta", "Time travel", "spark.read.format('delta').option('versionAsOf', 3).load(p)", "SELECT * FROM delta.`p` VERSION AS OF 3"),
+  ("Delta", "Manutencao", "DeltaTable.forPath(spark, p).optimize().executeZOrderBy('k')", "OPTIMIZE delta.`p` ZORDER BY (k); VACUUM delta.`p`"),
+  ("Tuning", "Plano", "df.explain('formatted')", "EXPLAIN FORMATTED SELECT ..."),
+  ("Tuning", "Particoes", "df.repartition(16, 'k'); df.coalesce(1)", "SELECT /*+ REPARTITION(16, k) */ ... ; /*+ COALESCE(1) */"),
+  ("Tuning", "Cache", "df.cache(); df.count(); df.unpersist()", "CACHE TABLE t; UNCACHE TABLE t"),
+] %}
+
+<table class="cheat">
+  <thead><tr><th>Tema</th><th>Operacao</th><th>DataFrame API</th><th>Spark SQL</th></tr></thead>
+  <tbody>
+  {% for g, op, api, sql in rows %}
+    <tr><td><span class="chip">{{ g }}</span></td><td>{{ op }}</td><td><code>{{ api }}</code></td><td><code>{{ sql }}</code></td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+
+<h2>Configuracoes que valem conhecer</h2>
+<table class="cheat">
+  <tbody>
+    <tr><td><code>spark.sql.shuffle.partitions</code></td><td>particoes apos shuffle (default 200)</td></tr>
+    <tr><td><code>spark.sql.adaptive.enabled</code></td><td>AQE: reotimiza em tempo de execucao</td></tr>
+    <tr><td><code>spark.sql.adaptive.skewJoin.enabled</code></td><td>divide particoes com skew em joins</td></tr>
+    <tr><td><code>spark.sql.autoBroadcastJoinThreshold</code></td><td>tamanho maximo para broadcast automatico (10MB; -1 desliga)</td></tr>
+    <tr><td><code>spark.sql.files.maxPartitionBytes</code></td><td>tamanho alvo de cada particao na leitura (128MB)</td></tr>
+    <tr><td><code>spark.executor.memory / cores</code></td><td>recursos por executor (em cluster)</td></tr>
+  </tbody>
+</table>
+{% endblock %}

@@ -1,0 +1,166 @@
+exercises:
+  etl.dedupe-payments:
+    title: Deduplicar eventos de pagamento
+    prompt: |
+      Crie uma tabela de pagamentos com curadoria a partir da tabela de ingestão com entrega pelo menos uma vez `raw_payments`.
+      Os dados brutos contêm linhas exatamente duplicadas e múltiplas versões do mesmo
+      `payment_id`. Mantenha exatamente uma linha por `payment_id`: a linha com o maior
+      `ingested_at`. Se duas linhas empatarem em `ingested_at`, use um critério de desempate determinístico que
+      mantenha duplicatas idênticas equivalentes.
+
+      Crie `clean_payments` com exatamente estas colunas, nesta ordem:
+      `payment_id`, `order_id`, `amount`, `currency`, `status`, `paid_at`.
+      Preserve os valores selecionados e não inclua `ingested_at` na saída.
+
+      **Saída:** a tabela `clean_payments`, com uma linha por pagamento e as colunas acima.
+  etl.merge-upsert:
+    title: Aplicar um merge-upsert de produtos
+    prompt: |
+      Aplique o batch completo de staging em `stg_product_updates` à tabela `dim_product`.
+      O destino já contém os IDs de produto de 1 a 50, com um preço antigo. O
+      batch de staging contém os IDs de produto de 41 a 60; os IDs 41 e 42 estão marcados para
+      exclusão.
+
+      Implemente esta semântica de MERGE usando `product_id` como chave:
+      - Uma linha com correspondência e `is_deleted = true` deve ser excluída.
+      - Uma linha com correspondência que não esteja marcada para exclusão deve ser atualizada com name, category,
+        price e updated_at do staging.
+      - Uma linha sem correspondência que não esteja marcada para exclusão deve ser inserida.
+      - Uma linha sem correspondência marcada para exclusão não deve ser inserida.
+
+      A tabela final deve se chamar `dim_product` e ter exatamente estas colunas, nesta ordem:
+      `product_id`, `name`, `category`, `price`, `updated_at`. Mantenha os preços arredondados para 2 casas decimais.
+
+      **Saída:** `dim_product`, ordenada por `product_id` na consulta de verificação.
+  etl.scd2-customers:
+    title: Manter uma dimensão de clientes SCD Tipo 2
+    prompt: |
+      Aplique o batch em `stg_customer_changes` à tabela existente `dim_customer` usando
+      a semântica de SCD Tipo 2. A dimensão inicial tem uma linha vigente para cada cliente de 1
+      a 200. O batch de staging contém versões alteradas e inalteradas de clientes existentes,
+      além dos novos clientes de 201 a 210.
+
+      Para um cliente existente cujo país ou segmento tenha mudado, encerre a linha vigente
+      definindo `valid_to = change_date` e `is_current = false`; em seguida, insira uma nova versão
+      vigente com `valid_from = change_date`, `valid_to = NULL` e `is_current = true`.
+      Linhas de staging sem alterações não devem criar uma nova versão. Insira novos clientes como linhas
+      vigentes com `valid_from = change_date`. Toda linha inserida, inclusive uma versão alterada,
+      deve receber uma nova `customer_key`: use o maior customer_key anterior à carga somado a
+      `ROW_NUMBER() OVER (ORDER BY customer_id)` sobre as linhas que serão inseridas. Não
+      altere os valores históricos.
+
+      A tabela final `dim_customer` deve ter exatamente estas colunas, nesta ordem:
+      `customer_key`, `customer_id`, `country`, `segment`, `valid_from`, `valid_to`, `is_current`.
+
+      **Saída:** todas as linhas de `dim_customer`, ordenadas por `customer_id` e depois por `valid_from`.
+  etl.idempotent-partition:
+    title: Recarregar uma partição diária de forma idempotente
+    prompt: |
+      Carregue a partição de vendas diárias de `ds = DATE '2026-06-15'` na tabela existente
+      `fct_daily_sales`. A tabela tem uma linha por dia e categoria de produto. Use
+      pedidos não cancelados e apenas itens válidos, com `quantity > 0` e `unit_price > 0`.
+      A receita é a soma de `quantity * unit_price`, arredondada para 2 casas decimais, e orders é
+      a contagem de pedidos distintos na categoria.
+
+      O destino já contém uma linha desatualizada e incorreta para 15 de junho. Substitua toda a
+      partição de 15 de junho antes de inserir as linhas recalculadas. O script é executado duas vezes, portanto
+      deve ser idempotente e não pode duplicar linhas.
+
+      Mantenha o nome da tabela existente e exatamente estas colunas:
+      `ds`, `category`, `orders`, `revenue`.
+
+      **Saída:** a tabela `fct_daily_sales`, ordenada por `ds` e depois por `category` na consulta de verificação.
+  etl.cdc-apply:
+    title: Aplicar um fluxo de CDC baseado em log
+    prompt: |
+      Crie o snapshot atual dos pedidos a partir da tabela de log `raw_orders_cdc`.
+      Cada linha contém uma operação (`I`, `U` ou `D`) e um `lsn` monotonicamente crescente.
+      Para cada `order_id`, mantenha apenas a linha com o maior `lsn`. Se essa última linha tiver
+      a operação `D`, o pedido deve estar ausente do snapshot, mesmo que uma operação anterior
+      o tenha inserido. Isso inclui pedidos que foram excluídos e depois reinseridos: a operação
+      mais recente determina o resultado.
+
+      Crie `orders_current` com exatamente estas colunas, nesta ordem:
+      `order_id`, `customer_id`, `status`, `amount`, `last_changed_at`.
+
+      **Saída:** todas as linhas de `orders_current`, ordenadas por `order_id`.
+  etl.asof-fx:
+    title: Converter pagamentos com um join as-of de câmbio
+    prompt: |
+      Converta para USD todos os pagamentos cujo `paid_at` esteja em junho de 2026. Para uma moeda
+      diferente de USD, use a linha mais recente de `fx_rates` para essa moeda cujo `rate_date` seja
+      menor ou igual à data de calendário do pagamento. Não há cotação nos fins de semana, portanto o join
+      deve propagar a última cotação de um dia útil. USD não aparece em `fx_rates`; use uma
+      taxa de `1.0` para USD.
+
+      Retorne exatamente uma linha por pagamento de junho com estas colunas, nesta ordem:
+      `payment_id`, `currency`, `amount`, `usd_rate`, `amount_usd`.
+      Preserve o valor do pagamento, use a taxa de câmbio selecionada em `usd_rate` e arredonde apenas
+      `amount_usd` para 2 casas decimais. Mantenha pagamentos de todos os status.
+
+      **Saída:** as linhas ordenadas por `payment_id`.
+  etl.data-quality-report:
+    title: Criar um relatório de qualidade de dados
+    prompt: |
+      Produza um relatório compacto de qualidade de dados sobre as tabelas simuladas de e-commerce. Retorne exatamente
+      uma linha para cada uma destas seis regras, incluindo as regras sem violações:
+
+      - `order_items.quantity_not_positive`: linhas de itens cuja quantity é NULL ou <= 0.
+      - `order_items.unit_price_null`: linhas de itens cujo unit_price é NULL.
+      - `order_items.unit_price_negative`: linhas de itens cujo unit_price é < 0.
+      - `order_items.orphan_order_id`: linhas de itens cujo order_id não tem um pedido correspondente.
+      - `customers.email_null`: linhas de clientes cujo email é NULL.
+      - `customers.email_duplicate_normalized`: linhas de clientes cujo valor de `lower(trim(email))`
+        é compartilhado por outro cliente; e-mails NULL são ignorados.
+
+      Retorne exatamente duas colunas: `rule`, `violations`. Retorne as regras ordenadas por `rule`.
+
+      **Saída:** seis linhas com os nomes exatos das regras acima e suas contagens inteiras de violações.
+  etl.incremental-watermark:
+    title: Carregar um batch incremental com watermark
+    prompt: |
+      Carregue o próximo batch incremental de `events` em `events_target`.
+      O watermark atual está armazenado em `etl_watermark` para `table_name = 'events'`.
+      Insira apenas linhas com `event_ts > last_ts` e `event_ts < TIMESTAMP '2026-06-10'`;
+      a segunda condição é o limite de corte fixo do batch e é exclusiva.
+
+      Após a carga, avance `etl_watermark.last_ts` para o maior timestamp efetivamente
+      presente em `events_target`. O script é executado duas vezes, portanto a segunda execução não deve inserir
+      duplicatas e deve manter o mesmo watermark. Mantenha todas as colunas originais de `events` em
+      `events_target` e não carregue linhas no instante de corte ou após ele.
+
+      **Saída:** após a carga, as consultas de verificação mostram as contagens diárias de eventos e a
+      única linha de watermark de `events`.
+  etl.retry-backoff:
+    title: Implementar retentativas com backoff exponencial
+    prompt: |
+      Implemente `call_with_retries(fn, max_attempts=4, base_delay=0.5,
+      retry_on=(Exception,), sleep=time.sleep)`.
+
+      Chame `fn()` e retorne seu resultado no primeiro sucesso. Se a chamada lançar uma exceção
+      que seja uma instância de `retry_on`, aguarde `base_delay * 2**(attempt - 1)` segundos,
+      em que a primeira retentativa usa attempt 1, e então chame a função novamente. Após
+      `max_attempts` tentativas malsucedidas, relance a última exceção. Uma exceção que não
+      seja uma instância de `retry_on` deve ser propagada imediatamente, sem espera. Não aguarde
+      após a última tentativa malsucedida. Os testes injetam uma função `sleep` simulada, portanto não fixe
+      outro mecanismo de espera no código.
+
+      **Saída:** o valor retornado por `fn()` em caso de sucesso, ou a última exceção em caso de falha.
+  etl.schema-drift:
+    title: Normalizar registros com schema drift
+    prompt: |
+      Implemente `normalize(records, schema, renames=None)` para ingestão de dados semiestruturados.
+
+      `schema` mapeia o nome de um campo para um dos tipos `"int"`, `"float"`, `"str"` ou `"bool"`.
+      Para cada registro de entrada, primeiro aplique `renames` como um mapeamento `old_name -> new_name`,
+      depois converta os tipos dos campos do schema. Strings como `"12"`, `"3.5"` e `"true"` ou
+      `"false"`, em qualquer combinação de maiúsculas e minúsculas, devem se tornar os valores tipados correspondentes. Campos do schema ausentes no registro
+      recebem `None`. Um valor que não possa ser convertido recebe `None` e adiciona uma tupla de problema
+      `(index, field, raw_value)` à lista de problemas, em que index é o índice do registro
+      começando em zero. Um `None` presente é tratado como um valor ausente e não é um problema.
+
+      Campos que não estão em `schema` vão para um dicionário `_extra` após a renomeação. Adicione
+      `_extra` a uma linha apenas quando ele não estiver vazio. Retorne `(rows, problems)`, preservando
+      a ordem dos registros e a ordem dos campos do schema. Não altere os registros de entrada.
+
+      **Saída:** uma tupla contendo os dicionários das linhas normalizadas e as tuplas de problemas, conforme especificado.

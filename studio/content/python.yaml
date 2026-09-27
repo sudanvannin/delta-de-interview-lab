@@ -1,0 +1,776 @@
+# Trilha Python: o estilo do screen de DE (Meta, Amazon): manipulacao de dados com a biblioteca padrao,
+# sem pandas. Cada teste roda num processo isolado; eq(recebido, esperado) mostra a diferenca.
+track: python
+exercises:
+  - id: py.dau
+    title: Daily active users from raw events
+    level: easy
+    companies: [Meta]
+    tags: [dict, set, grouping]
+    minutes: 8
+    prompt: |
+      Implement `daily_active_users(events)`.
+
+      `events` is a list of dicts like `{"user_id": 42, "ts": "2026-06-01T10:15:00"}` (ISO timestamps, UTC).
+      Return a dict mapping each date string (`"YYYY-MM-DD"`) to the number of **distinct** users active
+      that day. Days with no events do not appear.
+
+      ```python
+      daily_active_users([
+          {"user_id": 1, "ts": "2026-06-01T10:00:00"},
+          {"user_id": 1, "ts": "2026-06-01T11:00:00"},
+          {"user_id": 2, "ts": "2026-06-02T09:00:00"},
+      ])
+      # {"2026-06-01": 1, "2026-06-02": 1}
+      ```
+    starter: |
+      def daily_active_users(events):
+          pass
+
+
+      if __name__ == "__main__":
+          print(daily_active_users([{"user_id": 1, "ts": "2026-06-01T10:00:00"}]))
+    solution: |
+      def daily_active_users(events):
+          users_by_day = {}
+          for e in events:
+              day = e["ts"][:10]
+              users_by_day.setdefault(day, set()).add(e["user_id"])
+          return {day: len(users) for day, users in sorted(users_by_day.items())}
+    tests:
+      - name: exemplo do enunciado
+        code: |
+          eq(daily_active_users([
+              {"user_id": 1, "ts": "2026-06-01T10:00:00"},
+              {"user_id": 1, "ts": "2026-06-01T11:00:00"},
+              {"user_id": 2, "ts": "2026-06-02T09:00:00"},
+          ]), {"2026-06-01": 1, "2026-06-02": 1})
+      - name: lista vazia
+        code: |
+          eq(daily_active_users([]), {})
+      - name: varios usuarios e dias fora de ordem
+        code: |
+          ev = [{"user_id": u, "ts": f"2026-06-0{d}T0{h}:00:00"} for u, d, h in
+                [(1, 3, 1), (2, 1, 2), (3, 1, 3), (2, 1, 4), (1, 1, 5), (4, 3, 6)]]
+          eq(daily_active_users(ev), {"2026-06-01": 3, "2026-06-03": 2})
+    hints:
+      - "Um dict de sets: dia -> set(user_id). No final, len de cada set."
+    explain: |
+      O entrevistador quer ver a estrutura de dados certa (set para distintos) e complexidade O(n).
+      Follow-up: "e se nao couber na memoria?" -> particionar por dia/usuario, HyperLogLog para aproximar.
+
+  - id: py.top-k-words
+    title: Top K words
+    level: easy
+    companies: [Amazon, Google]
+    tags: [Counter, sorting, regex]
+    minutes: 8
+    prompt: |
+      Implement `top_k_words(text, k)`.
+
+      Words are maximal runs of letters `a-z` and apostrophes, case-insensitive (`"The"` == `"the"`).
+      Return the `k` most frequent words as a list of `(word, count)` tuples, sorted by count descending and,
+      on ties, alphabetically.
+
+      ```python
+      top_k_words("the cat and the hat. The CAT sat!", 3)
+      # [("the", 3), ("cat", 2), ("and", 1)]
+      ```
+    starter: |
+      def top_k_words(text, k):
+          pass
+    solution: |
+      import re
+      from collections import Counter
+
+
+      def top_k_words(text, k):
+          counts = Counter(re.findall(r"[a-z']+", text.lower()))
+          return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[:k]
+    tests:
+      - name: exemplo do enunciado
+        code: |
+          eq(top_k_words("the cat and the hat. The CAT sat!", 3), [("the", 3), ("cat", 2), ("and", 1)])
+      - name: apostrofos
+        code: |
+          eq(top_k_words("Don't stop, don't!", 5), [("don't", 2), ("stop", 1)])
+      - name: k maior que o vocabulario
+        code: |
+          eq(top_k_words("b a", 10), [("a", 1), ("b", 1)])
+      - name: texto vazio
+        code: |
+          eq(top_k_words("", 3), [])
+    hints:
+      - "re.findall(r\"[a-z']+\", text.lower()) + collections.Counter."
+      - "sorted(..., key=lambda kv: (-kv[1], kv[0])) ordena por contagem desc e palavra asc."
+    explain: |
+      Para k pequeno e vocabulario enorme, `heapq.nsmallest(k, items, key=...)` e O(n log k) em vez de O(n log n).
+      Em Spark isso e um `groupBy(word).count()` + `orderBy` + `limit`.
+
+  - id: py.merge-intervals
+    title: Merge overlapping intervals
+    level: medium
+    companies: [Google, Meta]
+    tags: [sorting, intervals]
+    minutes: 12
+    prompt: |
+      Implement `merge_intervals(intervals)`.
+
+      `intervals` is a list of `[start, end]` pairs (`end >= start`) in any order. Merge all overlapping
+      intervals and return them sorted by start. Intervals that **touch** (`[1, 3]` and `[3, 5]`) merge.
+      Do not modify the input list.
+
+      ```python
+      merge_intervals([[1, 3], [2, 6], [8, 10], [15, 18]])  # [[1, 6], [8, 10], [15, 18]]
+      ```
+    starter: |
+      def merge_intervals(intervals):
+          pass
+    solution: |
+      def merge_intervals(intervals):
+          merged = []
+          for start, end in sorted(intervals):
+              if merged and start <= merged[-1][1]:
+                  merged[-1][1] = max(merged[-1][1], end)
+              else:
+                  merged.append([start, end])
+          return merged
+    tests:
+      - name: exemplo do enunciado
+        code: |
+          eq(merge_intervals([[1, 3], [2, 6], [8, 10], [15, 18]]), [[1, 6], [8, 10], [15, 18]])
+      - name: intervalos que se tocam
+        code: |
+          eq(merge_intervals([[1, 4], [4, 5]]), [[1, 5]])
+      - name: fora de ordem e contido
+        code: |
+          eq(merge_intervals([[5, 7], [1, 10], [2, 3], [12, 12]]), [[1, 10], [12, 12]])
+      - name: vazio
+        code: |
+          eq(merge_intervals([]), [])
+      - name: nao altera a entrada
+        code: |
+          data = [[3, 4], [1, 3]]
+          merge_intervals(data)
+          eq(data, [[3, 4], [1, 3]])
+    hints:
+      - "Ordene pelo inicio; depois cada intervalo so pode se juntar ao ultimo intervalo do resultado."
+      - "Crie listas novas no resultado para nao mexer na entrada."
+    explain: |
+      O(n log n) pela ordenacao. E a base de sessionizacao, calculo de ocupacao e "tempo total online".
+
+  - id: py.sessionize
+    title: Sessionize events
+    level: medium
+    companies: [Meta, Netflix]
+    tags: [grouping, sorting, gaps]
+    minutes: 15
+    prompt: |
+      Implement `sessionize(events, gap=1800)`.
+
+      `events` is a list of `(user_id, ts)` tuples, `ts` in seconds, in **any order**. For each user, a new
+      session starts at their first event or when the time since their previous event is **greater than**
+      `gap`. Return a dict `user_id -> list of (start_ts, end_ts, n_events)` sorted by start.
+
+      ```python
+      sessionize([(1, 0), (1, 100), (1, 2000), (2, 50)])
+      # {1: [(0, 100, 2), (2000, 2000, 1)], 2: [(50, 50, 1)]}
+      ```
+    starter: |
+      def sessionize(events, gap=1800):
+          pass
+    solution: |
+      from collections import defaultdict
+
+
+      def sessionize(events, gap=1800):
+          by_user = defaultdict(list)
+          for user, ts in events:
+              by_user[user].append(ts)
+          result = {}
+          for user, stamps in by_user.items():
+              stamps.sort()
+              sessions = []
+              start = prev = stamps[0]
+              n = 0
+              for ts in stamps:
+                  if ts - prev > gap:
+                      sessions.append((start, prev, n))
+                      start, n = ts, 0
+                  n += 1
+                  prev = ts
+              sessions.append((start, prev, n))
+              result[user] = sessions
+          return result
+    tests:
+      - name: exemplo do enunciado
+        code: |
+          eq(sessionize([(1, 0), (1, 100), (1, 2000), (2, 50)]), {1: [(0, 100, 2), (2000, 2000, 1)], 2: [(50, 50, 1)]})
+      - name: fora de ordem
+        code: |
+          eq(sessionize([(1, 5000), (1, 0), (1, 2000), (1, 100)]), {1: [(0, 100, 2), (2000, 2000, 1), (5000, 5000, 1)]})
+      - name: gap exatamente igual nao quebra
+        code: |
+          eq(sessionize([(3, 0), (3, 1800)]), {3: [(0, 1800, 2)]})
+      - name: gap customizado
+        code: |
+          eq(sessionize([(1, 0), (1, 10), (1, 25)], gap=10), {1: [(0, 10, 2), (25, 25, 1)]})
+      - name: vazio
+        code: |
+          eq(sessionize([]), {})
+    hints:
+      - "Agrupe os timestamps por usuario e ordene cada lista."
+      - "Percorra guardando inicio, anterior e contador; feche a sessao quando ts - anterior > gap."
+    explain: |
+      Mesmo algoritmo do SQL (LAG + soma acumulada) e do Spark (Window + lag). Mostre que conhece os tres.
+
+  - id: py.flatten-json
+    title: Flatten nested JSON
+    level: medium
+    companies: [Amazon, Airbnb]
+    tags: [recursion, JSON, semi-structured]
+    minutes: 15
+    prompt: |
+      Implement `flatten(obj, sep=".")` for a JSON object (a dict).
+
+      Nested dict keys are joined with `sep`; list elements use their index. **Empty** dicts/lists and
+      scalars (including `None`) are leaves and are kept as values. `flatten({})` returns `{}`.
+
+      ```python
+      flatten({"a": 1, "b": {"c": 2}, "tags": ["x", {"y": 3}], "e": []})
+      # {"a": 1, "b.c": 2, "tags.0": "x", "tags.1.y": 3, "e": []}
+      ```
+    starter: |
+      def flatten(obj, sep="."):
+          pass
+    solution: |
+      def flatten(obj, sep="."):
+          out = {}
+
+          def walk(value, prefix):
+              if isinstance(value, dict) and value:
+                  for k, v in value.items():
+                      walk(v, f"{prefix}{sep}{k}" if prefix else str(k))
+              elif isinstance(value, list) and value:
+                  for i, v in enumerate(value):
+                      walk(v, f"{prefix}{sep}{i}" if prefix else str(i))
+              else:
+                  out[prefix] = value
+
+          if obj:
+              walk(obj, "")
+          return out
+    tests:
+      - name: exemplo do enunciado
+        code: |
+          eq(flatten({"a": 1, "b": {"c": 2}, "tags": ["x", {"y": 3}], "e": []}),
+             {"a": 1, "b.c": 2, "tags.0": "x", "tags.1.y": 3, "e": []})
+      - name: aninhamento profundo
+        code: |
+          eq(flatten({"a": {"b": {"c": {"d": None}}}}), {"a.b.c.d": None})
+      - name: separador customizado
+        code: |
+          eq(flatten({"user": {"id": 7, "geo": {"cc": "BR"}}}, sep="_"), {"user_id": 7, "user_geo_cc": "BR"})
+      - name: objeto vazio
+        code: |
+          eq(flatten({}), {})
+      - name: containers vazios sao folhas
+        code: |
+          eq(flatten({"a": {}, "b": [], "c": [[]]}), {"a": {}, "b": [], "c.0": []})
+    hints:
+      - "Recursao com o prefixo acumulado; dict e list nao vazios descem, o resto vira valor."
+    explain: |
+      Base de qualquer ingestao de APIs/eventos. Em Spark: `select("a.b.*")`, `explode` para arrays e
+      `from_json` com schema. Discuta schema drift: chaves novas viram colunas novas?
+
+  - id: py.parse-logs
+    title: Summarize access logs
+    level: medium
+    companies: [Amazon, Netflix]
+    tags: [parsing, validation, percentiles]
+    minutes: 20
+    prompt: |
+      Implement `summarize_logs(lines)`. A valid line has exactly 5 space-separated fields:
+
+      `<iso_ts> <METHOD> <path> <status:int> <latency>ms` — e.g. `2026-06-01T10:00:00Z GET /api/orders 200 120ms`
+
+      Blank lines are ignored. Any other malformed line (wrong field count, non-integer status, latency not
+      like `123ms`) is **invalid**. Return:
+
+      ```python
+      {
+          "valid": int, "invalid": int,
+          "by_status": {status_int: count},
+          "top_path": str | None,   # most requested path; ties -> lexicographically smallest
+          "p95_ms": int | None,     # nearest-rank p95 of latencies: sorted value at position ceil(0.95 * n), 1-based
+      }
+      ```
+    starter: |
+      def summarize_logs(lines):
+          pass
+    solution: |
+      import math
+      from collections import Counter
+
+
+      def summarize_logs(lines):
+          valid = invalid = 0
+          by_status, paths, latencies = Counter(), Counter(), []
+          for line in lines:
+              if not line.strip():
+                  continue
+              parts = line.split()
+              try:
+                  if len(parts) != 5 or not parts[4].endswith("ms"):
+                      raise ValueError
+                  _, _, path, status, latency = parts
+                  status, latency = int(status), int(latency[:-2])
+              except ValueError:
+                  invalid += 1
+                  continue
+              valid += 1
+              by_status[status] += 1
+              paths[path] += 1
+              latencies.append(latency)
+          top_path = min(paths, key=lambda p: (-paths[p], p)) if paths else None
+          p95 = sorted(latencies)[math.ceil(0.95 * len(latencies)) - 1] if latencies else None
+          return {"valid": valid, "invalid": invalid, "by_status": dict(by_status), "top_path": top_path,
+                  "p95_ms": p95}
+    tests:
+      - name: arquivo misto
+        code: |
+          lines = [
+              "2026-06-01T10:00:00Z GET /api/orders 200 120ms",
+              "2026-06-01T10:00:01Z GET /api/orders 200 80ms",
+              "2026-06-01T10:00:02Z POST /api/pay 500 950ms",
+              "2026-06-01T10:00:03Z GET /api/users 404 15ms",
+              "garbage line",
+              "2026-06-01T10:00:04Z GET /api/users 200 abcms",
+              "2026-06-01T10:00:05Z GET /api/users 200 40ms",
+              "",
+          ]
+          eq(summarize_logs(lines), {"valid": 5, "invalid": 2, "by_status": {200: 3, 500: 1, 404: 1},
+                                     "top_path": "/api/orders", "p95_ms": 950})
+      - name: sem linhas validas
+        code: |
+          eq(summarize_logs(["nope", "   "]),
+             {"valid": 0, "invalid": 1, "by_status": {}, "top_path": None, "p95_ms": None})
+      - name: p95 nearest-rank
+        code: |
+          lines = [f"2026-06-01T10:00:00Z GET /p{i % 3} 200 {i}ms" for i in range(1, 21)]
+          r = summarize_logs(lines)
+          eq(r["p95_ms"], 19)
+          eq(r["top_path"], "/p1")
+      - name: status nao inteiro e campos a mais
+        code: |
+          r = summarize_logs(["t GET /a OK 10ms", "t GET /a 200 10ms extra", "t GET /a 200 10"])
+          eq((r["valid"], r["invalid"]), (0, 3))
+    hints:
+      - "Valide tudo dentro de um try/except ValueError e conte como invalida."
+      - "Nearest-rank: sorted(lat)[math.ceil(0.95 * n) - 1]."
+      - "top_path com desempate: min(paths, key=lambda p: (-paths[p], p))."
+    explain: |
+      Parsing defensivo: nunca deixe uma linha ruim derrubar o job; conte e mande para uma "dead letter".
+      Percentil exato exige ordenar tudo; em escala usa-se t-digest/KLL (percentile_approx no Spark).
+
+  - id: py.dedupe-latest
+    title: Keep the latest record per key
+    level: easy
+    companies: [Amazon, Uber]
+    tags: [deduplication, CDC]
+    minutes: 8
+    prompt: |
+      Implement `latest_by_key(records, key="id", ts="updated_at")`.
+
+      Keep only the most recent record for each key (largest `ts`). If two records of the same key have the
+      same `ts`, keep the one that appears **last** in the input. Return the records sorted by key.
+    starter: |
+      def latest_by_key(records, key="id", ts="updated_at"):
+          pass
+    solution: |
+      def latest_by_key(records, key="id", ts="updated_at"):
+          best = {}
+          for r in records:
+              k = r[key]
+              if k not in best or r[ts] >= best[k][ts]:
+                  best[k] = r
+          return [best[k] for k in sorted(best)]
+    tests:
+      - name: basico
+        code: |
+          recs = [{"id": 2, "updated_at": 5, "v": "a"}, {"id": 1, "updated_at": 1, "v": "b"},
+                  {"id": 2, "updated_at": 9, "v": "c"}, {"id": 1, "updated_at": 0, "v": "d"}]
+          eq(latest_by_key(recs), [{"id": 1, "updated_at": 1, "v": "b"}, {"id": 2, "updated_at": 9, "v": "c"}])
+      - name: empate fica com o ultimo
+        code: |
+          recs = [{"id": 1, "updated_at": 3, "v": "old"}, {"id": 1, "updated_at": 3, "v": "new"}]
+          eq(latest_by_key(recs), [{"id": 1, "updated_at": 3, "v": "new"}])
+      - name: nomes de campo customizados
+        code: |
+          recs = [{"sku": "B", "lsn": 10}, {"sku": "A", "lsn": 2}, {"sku": "B", "lsn": 7}]
+          eq(latest_by_key(recs, key="sku", ts="lsn"), [{"sku": "A", "lsn": 2}, {"sku": "B", "lsn": 10}])
+    hints:
+      - "Um dict chave -> melhor registro; use >= para o empate favorecer o ultimo."
+    explain: |
+      E o "QUALIFY ROW_NUMBER() OVER (PARTITION BY id ORDER BY updated_at DESC) = 1" em Python. Discuta o
+      desempate: em CDC real use o LSN/offset, nunca so o timestamp.
+
+  - id: py.validate-schema
+    title: Validate records against a schema
+    level: medium
+    companies: [Airbnb, Amazon]
+    tags: [data quality, isinstance, validation]
+    minutes: 15
+    prompt: |
+      Implement `validate(records, schema)`.
+
+      `schema` maps field -> type name: `"int"`, `"float"`, `"str"` or `"bool"`. A trailing `"?"`
+      (e.g. `"bool?"`) makes the field optional. Rules for each record and field:
+
+      - required field missing or `None` -> error `"missing"`; optional field missing/`None` is fine
+      - wrong type -> error `"type"`. An `int` is accepted where `"float"` is expected.
+        A `bool` is **not** accepted as `int` or `float` (careful: in Python `bool` is a subclass of `int`)
+      - extra fields are allowed
+
+      Return `(valid_records, errors)`: valid records keep input order; `errors` is a list of
+      `(record_index, field, reason)` in input order and, within a record, in schema order.
+    starter: |
+      def validate(records, schema):
+          pass
+    solution: |
+      TYPES = {"int": (int,), "float": (int, float), "str": (str,), "bool": (bool,)}
+
+
+      def validate(records, schema):
+          valid, errors = [], []
+          for i, rec in enumerate(records):
+              errs = []
+              for field, spec in schema.items():
+                  optional = spec.endswith("?")
+                  typ = spec.rstrip("?")
+                  value = rec.get(field)
+                  if value is None:
+                      if not optional:
+                          errs.append((i, field, "missing"))
+                      continue
+                  if (isinstance(value, bool) and typ != "bool") or not isinstance(value, TYPES[typ]):
+                      errs.append((i, field, "type"))
+              if errs:
+                  errors.extend(errs)
+              else:
+                  valid.append(rec)
+          return valid, errors
+    tests:
+      - name: casos mistos
+        code: |
+          schema = {"id": "int", "price": "float", "name": "str", "active": "bool?"}
+          recs = [
+              {"id": 1, "price": 9.5, "name": "a"},
+              {"id": "2", "price": 3, "name": "b", "active": True},
+              {"id": 3, "price": True, "name": None},
+              {"id": 4, "price": 1.0, "name": "d", "active": "yes", "extra": 1},
+              {"id": 5, "price": 2, "name": "e", "active": None},
+          ]
+          valid, errors = validate(recs, schema)
+          eq(valid, [recs[0], recs[4]])
+          eq(errors, [(1, "id", "type"), (2, "price", "type"), (2, "name", "missing"), (3, "active", "type")])
+      - name: bool nao e int
+        code: |
+          eq(validate([{"n": True}], {"n": "int"}), ([], [(0, "n", "type")]))
+      - name: tudo valido
+        code: |
+          recs = [{"x": 1}, {"x": 2}]
+          eq(validate(recs, {"x": "float"}), (recs, []))
+    hints:
+      - "Cheque None antes do tipo; opcional e so spec.endswith('?')."
+      - "isinstance(True, int) e True em Python: trate bool antes."
+    explain: |
+      Data contracts na pratica. Follow-ups: para onde vao os registros invalidos (quarentena/dead letter),
+      como versionar o schema e quando falhar o pipeline x so alertar.
+
+  - id: py.rate-limiter
+    title: Sliding window rate limiter
+    level: medium
+    companies: [Uber, Netflix]
+    tags: [deque, class design, streaming]
+    minutes: 15
+    prompt: |
+      Implement the class `SlidingWindowRateLimiter(limit, window_s)` with method `allow(user_id, ts) -> bool`.
+
+      A request is allowed if the user had **fewer than** `limit` allowed requests in the window
+      `(ts - window_s, ts]`. Rejected requests do not count. Calls arrive with non-decreasing `ts`.
+      Users are independent.
+    starter: |
+      class SlidingWindowRateLimiter:
+          def __init__(self, limit, window_s):
+              pass
+
+          def allow(self, user_id, ts):
+              pass
+    solution: |
+      from collections import defaultdict, deque
+
+
+      class SlidingWindowRateLimiter:
+          def __init__(self, limit, window_s):
+              self.limit = limit
+              self.window = window_s
+              self.hits = defaultdict(deque)
+
+          def allow(self, user_id, ts):
+              q = self.hits[user_id]
+              while q and q[0] <= ts - self.window:
+                  q.popleft()
+              if len(q) < self.limit:
+                  q.append(ts)
+                  return True
+              return False
+    tests:
+      - name: limite e janela
+        code: |
+          rl = SlidingWindowRateLimiter(3, 10)
+          eq([rl.allow("a", t) for t in (0, 1, 2, 3)], [True, True, True, False])
+          eq(rl.allow("a", 10), True, "o hit de t=0 saiu da janela (10 - 10 = 0)")
+          eq(rl.allow("a", 11), True)
+          eq(rl.allow("a", 11), False)
+      - name: usuarios independentes
+        code: |
+          rl = SlidingWindowRateLimiter(1, 60)
+          eq([rl.allow("a", 0), rl.allow("b", 0), rl.allow("a", 30), rl.allow("b", 61)], [True, True, False, True])
+      - name: rejeitados nao contam
+        code: |
+          rl = SlidingWindowRateLimiter(2, 5)
+          eq([rl.allow(1, t) for t in (0, 1, 2, 3, 4, 5, 6)], [True, True, False, False, False, True, True])
+    hints:
+      - "Uma deque por usuario com os timestamps aceitos; descarte da esquerda o que saiu da janela."
+    explain: |
+      Aparece em system design (proteger APIs, limitar chamadas a LLMs). Alternativas: token bucket (memoria O(1))
+      e contadores por janela fixa no Redis. Discuta memoria por usuario e relogio distribuido.
+
+  - id: py.running-median
+    title: Running median of a stream
+    level: hard
+    companies: [Google, Amazon]
+    tags: [heapq, streaming, two heaps]
+    minutes: 20
+    prompt: |
+      Implement `running_median(stream)` returning a list with the median after each element is read.
+      With an even count, the median is the mean of the two middle values (a float).
+      It must be efficient: `O(log n)` per element.
+
+      ```python
+      running_median([5, 15, 1, 3])  # [5, 10.0, 5, 4.0]
+      ```
+    starter: |
+      def running_median(stream):
+          pass
+    solution: |
+      import heapq
+
+
+      def running_median(stream):
+          low, high = [], []  # low: max-heap (negativos), high: min-heap
+          out = []
+          for x in stream:
+              if low and x > -low[0]:
+                  heapq.heappush(high, x)
+              else:
+                  heapq.heappush(low, -x)
+              if len(low) > len(high) + 1:
+                  heapq.heappush(high, -heapq.heappop(low))
+              elif len(high) > len(low):
+                  heapq.heappush(low, -heapq.heappop(high))
+              out.append(-low[0] if len(low) > len(high) else (-low[0] + high[0]) / 2)
+          return out
+    tests:
+      - name: exemplo do enunciado
+        code: |
+          eq(running_median([5, 15, 1, 3]), [5, 10.0, 5, 4.0])
+      - name: repetidos
+        code: |
+          eq(running_median([2, 2, 2]), [2, 2.0, 2])
+      - name: comparado com forca bruta
+        code: |
+          import random, statistics
+          rnd = random.Random(1)
+          data = [rnd.randint(-1000, 1000) for _ in range(300)]
+          expected = [statistics.median(data[:i + 1]) for i in range(len(data))]
+          eq(running_median(data), expected)
+      - name: desempenho (100 mil elementos)
+        code: |
+          import random, time
+          rnd = random.Random(2)
+          data = [rnd.random() for _ in range(100_000)]
+          t = time.perf_counter()
+          running_median(data)
+          assert time.perf_counter() - t < 3, "lento demais: use dois heaps"
+    hints:
+      - "Dois heaps: metade menor num max-heap (guarde negativos) e metade maior num min-heap."
+      - "Rebalanceie para que o max-heap tenha o mesmo tamanho ou 1 a mais."
+    explain: |
+      Classico de estrutura de dados. Em DE, conecta com metricas de latencia em streaming; em escala real
+      usa-se sketches aproximados (t-digest).
+
+  - id: py.mapreduce
+    title: Word count, MapReduce style
+    level: medium
+    companies: [Google, Databricks]
+    tags: [MapReduce, shuffle, Spark concepts]
+    minutes: 15
+    prompt: |
+      Implement the three phases of MapReduce and use them in `word_count`:
+
+      - `map_phase(doc)`: lower-case the doc, split on whitespace, strip the characters `.,!?;:` from each
+        token, drop empty tokens and return a list of `(word, 1)`.
+      - `shuffle(pairs)`: group values by key -> `dict[word, list[int]]` (values in input order).
+      - `reduce_phase(key, values)`: return `(key, sum(values))`.
+      - `word_count(docs)`: return `dict[word, count]` using the three functions.
+    starter: |
+      def map_phase(doc):
+          pass
+
+
+      def shuffle(pairs):
+          pass
+
+
+      def reduce_phase(key, values):
+          pass
+
+
+      def word_count(docs):
+          pass
+    solution: |
+      def map_phase(doc):
+          words = (w.strip(".,!?;:") for w in doc.lower().split())
+          return [(w, 1) for w in words if w]
+
+
+      def shuffle(pairs):
+          groups = {}
+          for k, v in pairs:
+              groups.setdefault(k, []).append(v)
+          return groups
+
+
+      def reduce_phase(key, values):
+          return key, sum(values)
+
+
+      def word_count(docs):
+          pairs = [p for doc in docs for p in map_phase(doc)]
+          return dict(reduce_phase(k, vs) for k, vs in shuffle(pairs).items())
+    tests:
+      - name: map
+        code: |
+          eq(map_phase("Hello, world! Hello ..."), [("hello", 1), ("world", 1), ("hello", 1)])
+      - name: shuffle
+        code: |
+          eq(shuffle([("a", 1), ("b", 1), ("a", 3)]), {"a": [1, 3], "b": [1]})
+      - name: reduce
+        code: |
+          eq(reduce_phase("a", [1, 3, 5]), ("a", 9))
+      - name: word_count
+        code: |
+          eq(word_count(["Spark is fast.", "spark IS lazy", "!!"]), {"spark": 2, "is": 2, "fast": 1, "lazy": 1})
+    hints:
+      - "O shuffle e so um group-by-key; em Spark e ele que move dados entre executores."
+    explain: |
+      Explique a ligacao com Spark: map = transformacao narrow, shuffle = fronteira de stage (wide),
+      reduce = agregacao. `reduceByKey` faz combine local antes do shuffle; `groupByKey` nao (por isso e pior).
+
+  - id: py.friend-recs
+    title: Friend recommendations
+    level: medium
+    companies: [Meta, LinkedIn]
+    tags: [graph, adjacency list, ranking]
+    minutes: 15
+    prompt: |
+      Implement `recommend(friendships, user, k=3)`.
+
+      `friendships` is a list of `(a, b)` **undirected** pairs; the same friendship may appear more than once
+      (in either direction). Recommend up to `k` people who are not `user` and not already friends of `user`,
+      ranked by number of mutual friends (desc), then by id (asc). Only candidates with at least one mutual
+      friend. Return a list of `(candidate, mutual_count)`.
+    starter: |
+      def recommend(friendships, user, k=3):
+          pass
+    solution: |
+      from collections import Counter, defaultdict
+
+
+      def recommend(friendships, user, k=3):
+          graph = defaultdict(set)
+          for a, b in friendships:
+              if a != b:
+                  graph[a].add(b)
+                  graph[b].add(a)
+          mine = graph[user]
+          mutual = Counter()
+          for friend in mine:
+              for cand in graph[friend]:
+                  if cand != user and cand not in mine:
+                      mutual[cand] += 1
+          return sorted(mutual.items(), key=lambda kv: (-kv[1], kv[0]))[:k]
+    tests:
+      - name: basico
+        code: |
+          eq(recommend([(1, 2), (1, 3), (2, 4), (3, 4), (2, 5)], 1), [(4, 2), (5, 1)])
+      - name: duplicatas nas duas direcoes
+        code: |
+          eq(recommend([(1, 2), (2, 1), (1, 3), (4, 2), (2, 4), (3, 4)], 1), [(4, 2)])
+      - name: k limita
+        code: |
+          eq(recommend([(1, 2), (2, 3), (2, 4), (2, 5)], 1, k=2), [(3, 1), (4, 1)])
+      - name: usuario sem amigos
+        code: |
+          eq(recommend([(2, 3)], 1), [])
+    hints:
+      - "Monte uma lista de adjacencia com sets (resolve duplicatas e direcao)."
+      - "Conte os amigos dos amigos com um Counter, pulando voce mesmo e quem ja e amigo."
+    explain: |
+      Mesma logica do exercicio de SQL, em memoria. Complexidade: soma dos graus dos amigos. Em escala:
+      limitar grau (celebridades), amostrar, ou pre-computar offline.
+
+  - id: py.revenue-join
+    title: Join and aggregate without pandas
+    level: easy
+    companies: [Amazon, Meta]
+    tags: [hash join, aggregation]
+    minutes: 10
+    prompt: |
+      Implement `revenue_by_category(orders, products)`.
+
+      `orders`: list of dicts `{"order_id", "product_id", "qty", "price"}`.
+      `products`: list of dicts `{"product_id", "category"}`.
+      Revenue of an order line = `qty * price`. Lines whose product is not in `products` go to category
+      `"unknown"`. Return a list of `(category, revenue)` with revenue rounded to 2, sorted by revenue desc,
+      then category asc.
+    starter: |
+      def revenue_by_category(orders, products):
+          pass
+    solution: |
+      def revenue_by_category(orders, products):
+          category = {p["product_id"]: p["category"] for p in products}
+          totals = {}
+          for o in orders:
+              cat = category.get(o["product_id"], "unknown")
+              totals[cat] = totals.get(cat, 0) + o["qty"] * o["price"]
+          return sorted(((c, round(v, 2)) for c, v in totals.items()), key=lambda cv: (-cv[1], cv[0]))
+    tests:
+      - name: basico
+        code: |
+          products = [{"product_id": 1, "category": "Books"}, {"product_id": 2, "category": "Toys"}]
+          orders = [{"order_id": 1, "product_id": 1, "qty": 2, "price": 10.0},
+                    {"order_id": 2, "product_id": 2, "qty": 1, "price": 25.5},
+                    {"order_id": 3, "product_id": 9, "qty": 3, "price": 1.1},
+                    {"order_id": 4, "product_id": 1, "qty": 1, "price": 5.5}]
+          eq(revenue_by_category(orders, products), [("Books", 25.5), ("Toys", 25.5), ("unknown", 3.3)])
+      - name: sem pedidos
+        code: |
+          eq(revenue_by_category([], [{"product_id": 1, "category": "A"}]), [])
+    hints:
+      - "Hash join: um dict product_id -> category, depois um passe nos pedidos."
+    explain: |
+      E exatamente o que um broadcast hash join faz: a tabela pequena vira um dict em memoria e a grande e
+      percorrida uma vez. Mencione isso, conecta Python com Spark.

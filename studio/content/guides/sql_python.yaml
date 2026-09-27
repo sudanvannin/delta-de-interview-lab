@@ -1,0 +1,1015 @@
+# Guias de estudo: SQL e Python. Formato em studio/content/README.md (secao Guias).
+guides:
+  - id: sql.query-anatomy
+    track: sql
+    title: Anatomia de uma query
+    minutes: 10
+    summary: A ordem em que o banco realmente executa o SQL, e as três armadilhas de NULL e JOIN que derrubam candidatos.
+    body: |
+      ## A ordem lógica não é a ordem em que você escreve
+
+      Você escreve `SELECT ... FROM ... WHERE ...`, mas o banco avalia na ordem lógica abaixo. Quase todo erro de "coluna não existe" ou de filtro no lugar errado vem de esquecer isso.
+
+      | Passo | Cláusula | O que acontece |
+      |---|---|---|
+      | 1 | `FROM` / `JOIN` | monta o conjunto de linhas combinando as tabelas |
+      | 2 | `WHERE` | filtra linhas individuais (ainda sem agregação) |
+      | 3 | `GROUP BY` | agrupa |
+      | 4 | `HAVING` | filtra grupos, pode usar agregados |
+      | 5 | window functions | calculadas sobre o resultado já agrupado |
+      | 6 | `SELECT` | projeta colunas e cria aliases |
+      | 7 | `DISTINCT` | remove duplicatas |
+      | 8 | `ORDER BY` / `LIMIT` | ordena e corta |
+
+      Consequências práticas:
+
+      - `WHERE COUNT(*) > 1` não funciona: no passo 2 ainda não existe agregado. Use `HAVING`.
+      - Um alias criado no `SELECT` não existe no `WHERE` (alguns bancos, como o DuckDB, relaxam isso, mas não conte com isso na entrevista).
+      - Uma window function não pode ir no `WHERE`: calcule numa CTE e filtre fora, ou use `QUALIFY` onde existir.
+
+      ## NULL não é valor, é ausência
+
+      Comparações com NULL resultam em *desconhecido*, que o `WHERE` trata como falso.
+
+      - `COUNT(*)` conta linhas; `COUNT(coluna)` ignora NULLs. Isso é útil (`COUNT(accepted_at)` conta aceitos) e perigoso (conta menos do que você acha).
+      - `NOT IN (subconsulta)` quebra se a subconsulta tiver um único NULL: `x NOT IN (1, NULL)` nunca é verdadeiro. Prefira `NOT EXISTS` ou `LEFT JOIN ... IS NULL`.
+      - `AVG`, `SUM`, `MIN`, `MAX` ignoram NULL. `AVG(CASE WHEN cond THEN valor END)` é a média condicional idiomática; colocar `ELSE 0` muda o resultado.
+
+      ## JOINs: o filtro no ON x no WHERE
+
+      Em `LEFT JOIN`, a condição no `ON` decide *quais linhas da direita se juntam*; a condição no `WHERE` decide *quais linhas do resultado sobrevivem*. Filtrar a tabela da direita no `WHERE` transforma o LEFT JOIN em INNER JOIN, porque as linhas sem par têm NULL e o filtro as descarta.
+
+      ```sql
+      -- mantém todos os clientes, anexando só pedidos devolvidos
+      SELECT c.customer_id, o.order_id
+      FROM customers c
+      LEFT JOIN orders o ON o.customer_id = c.customer_id AND o.status = 'returned';
+      ```
+
+      **Semi-join** (`EXISTS`) responde "tem pelo menos um?" sem duplicar linhas. **Anti-join** (`NOT EXISTS` ou `LEFT JOIN ... IS NULL`) responde "não tem nenhum?". Os dois viram operadores próprios no plano e costumam ser mais baratos que `DISTINCT` depois de um join.
+
+      ## Como isso aparece na entrevista
+
+      - "Encontre clientes que nunca compraram" testa anti-join e a pegadinha do `NOT IN`.
+      - "Por que essa query retorna menos linhas do que devia?" quase sempre é filtro de LEFT JOIN no WHERE.
+      - "Qual a diferença entre WHERE e HAVING?" pede a ordem lógica. Responda com a tabela acima em uma frase.
+
+      O entrevistador quer ouvir você **dizer o grão e as regras de NULL antes de escrever**.
+    examples:
+      - title: NOT IN quebra com um único NULL
+        engine: sql
+        code: |
+          WITH ids AS (
+              SELECT customer_id FROM orders
+              UNION ALL
+              SELECT NULL
+          )
+          SELECT
+              (SELECT COUNT(*) FROM customers
+                WHERE customer_id NOT IN (SELECT customer_id FROM ids)) AS com_not_in,
+              (SELECT COUNT(*) FROM customers c
+                WHERE NOT EXISTS (SELECT 1 FROM ids i WHERE i.customer_id = c.customer_id)) AS com_not_exists;
+        note: O NOT IN devolve 0 por causa do NULL; o NOT EXISTS acha os 77 clientes sem pedido.
+      - title: Filtro no ON x no WHERE de um LEFT JOIN
+        engine: sql
+        code: |
+          SELECT
+              (SELECT COUNT(DISTINCT c.customer_id)
+                 FROM customers c
+                 LEFT JOIN orders o ON o.customer_id = c.customer_id AND o.status = 'returned') AS filtro_no_on,
+              (SELECT COUNT(DISTINCT c.customer_id)
+                 FROM customers c
+                 LEFT JOIN orders o ON o.customer_id = c.customer_id
+                WHERE o.status = 'returned') AS filtro_no_where;
+        note: No ON os 600 clientes continuam; no WHERE sobram só os que têm devolução.
+      - title: COUNT(*) x COUNT(coluna)
+        engine: sql
+        code: |
+          SELECT COUNT(*)                          AS linhas,
+                 COUNT(email)                      AS com_email,
+                 COUNT(DISTINCT lower(trim(email))) AS emails_distintos
+          FROM customers;
+        note: Três perguntas diferentes, três números diferentes.
+    takeaways:
+      - A ordem lógica é FROM, WHERE, GROUP BY, HAVING, window, SELECT, DISTINCT, ORDER BY.
+      - Filtro sobre agregado vai no HAVING; filtro sobre window vai numa CTE externa ou no QUALIFY.
+      - NOT IN com subconsulta que pode ter NULL é bug esperando para acontecer; use NOT EXISTS.
+      - Em LEFT JOIN, condição da tabela da direita vai no ON.
+      - COUNT(coluna) ignora NULL; diga isso em voz alta quando usar.
+    pitfalls:
+      - "Usar alias do SELECT no WHERE: funciona no DuckDB, falha no Postgres. Repita a expressão ou use CTE."
+      - "Filtrar a tabela da direita no WHERE e perder as linhas sem par; mova o filtro para o ON."
+      - "Assumir que COUNT(*) e COUNT(col) são iguais em colunas com NULL."
+      - "Usar DISTINCT para 'consertar' duplicatas de um join sem entender de onde elas vieram."
+    exercises: [sql.customers-no-orders, sql.acceptance-rate, sql.second-salary, sql.cancel-rate-city, sql.mutual-friends]
+    decks: [sql]
+    tags: [anti-join, left join, null handling, having, not exists]
+    references:
+      - {ref: paper-db-architecture, where: "Seção 4 (Relational Query Processor): como o banco analisa, reescreve e otimiza a query"}
+      - {ref: pg-subquery, where: "Seção sobre NOT IN: por que um NULL na subconsulta anula o resultado"}
+      - {ref: modern-sql, where: "Recursos modernos do SQL e em quais bancos cada um funciona"}
+      - {ref: winand-explain, where: "Como a ordem lógica vira um plano físico"}
+
+  - id: sql.window-functions
+    track: sql
+    title: Window functions sem mistério
+    minutes: 14
+    summary: Ranking, frames ROWS x RANGE, LAG/LEAD e top-N por grupo, o bloco mais cobrado de SQL em entrevista de DE.
+    body: |
+      ## O que uma window function faz
+
+      Uma window function calcula um valor **para cada linha** olhando um conjunto de linhas relacionadas (a janela), **sem colapsar** o resultado como o `GROUP BY` faz. A sintaxe tem três partes:
+
+      ```sql
+      função() OVER (
+          PARTITION BY ...   -- em que grupos a janela é reiniciada
+          ORDER BY ...       -- ordem dentro do grupo
+          ROWS/RANGE ...     -- frame: quais linhas entram no cálculo
+      )
+      ```
+
+      ## Ranking: a diferença que todo entrevistador pergunta
+
+      Com salários 300, 200, 200, 100:
+
+      | função | resultado | quando usar |
+      |---|---|---|
+      | `ROW_NUMBER()` | 1, 2, 3, 4 | exatamente N por grupo, dedupe (sempre desempate o ORDER BY) |
+      | `RANK()` | 1, 2, 2, 4 | ranking esportivo, pula posições após empate |
+      | `DENSE_RANK()` | 1, 2, 2, 3 | "N-ésimo maior valor distinto" |
+
+      ## Frames: ROWS x RANGE
+
+      - `ROWS BETWEEN 6 PRECEDING AND CURRENT ROW` conta **linhas físicas**. Se faltar um dia na série, a janela "de 7 dias" cobre mais de 7 dias.
+      - `RANGE` olha o **valor** do `ORDER BY`: linhas empatadas (peers) entram juntas, e com intervalos (`RANGE BETWEEN INTERVAL 6 DAYS PRECEDING AND CURRENT ROW`) a janela respeita o calendário.
+      - Com `ORDER BY` e sem frame explícito, o padrão é `RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. Por isso `LAST_VALUE(x) OVER (ORDER BY t)` devolve a linha atual, não a última: você precisa de `ROWS BETWEEN UNBOUNDED PRECEDING AND UNBOUNDED FOLLOWING`.
+
+      ## LAG e LEAD
+
+      `LAG(col, n)` traz o valor de n linhas atrás na mesma partição. É a base de "dias desde o pedido anterior", variação mês a mês e sessionização. O primeiro de cada partição recebe NULL (ou o terceiro argumento, o default).
+
+      ## Top-N por grupo
+
+      O padrão é sempre o mesmo: agregue numa CTE, ranqueie noutra, filtre fora.
+
+      ```sql
+      WITH ranked AS (
+          SELECT *, ROW_NUMBER() OVER (PARTITION BY category ORDER BY revenue DESC, product_id) AS rn
+          FROM revenue_by_product
+      )
+      SELECT * FROM ranked WHERE rn <= 3;
+      ```
+
+      DuckDB, Snowflake, BigQuery e Databricks aceitam `QUALIFY rn <= 3` direto, sem a CTE externa. Mostre que conhece o atalho, mas saiba escrever a versão portátil.
+
+      ## Window sobre agregado
+
+      Você pode aplicar uma janela sobre o resultado de um `GROUP BY` na mesma query: `SUM(SUM(x)) OVER (PARTITION BY g)` funciona, mas fica ilegível. Prefira agregar numa CTE e aplicar a janela em cima: fica fácil de explicar.
+
+      ## Como isso aparece na entrevista
+
+      - Top 3 por categoria, segundo maior salário, média móvel de 7 dias, total acumulado, dias desde o evento anterior.
+      - Follow-ups clássicos: "e se houver empate?", "e se faltar um dia?", "por que ROWS e não RANGE?".
+      - O entrevistador quer ver o `ORDER BY` da janela **desempatado** e a escolha consciente do frame.
+    examples:
+      - title: ROW_NUMBER, RANK e DENSE_RANK lado a lado
+        engine: sql
+        code: |
+          SELECT e.name, e.salary,
+                 ROW_NUMBER() OVER w AS row_number,
+                 RANK()       OVER w AS rank,
+                 DENSE_RANK() OVER w AS dense_rank
+          FROM employees e
+          JOIN departments d USING (dept_id)
+          WHERE d.dept_name = 'Data'
+          WINDOW w AS (ORDER BY e.salary DESC)
+          ORDER BY e.salary DESC;
+        note: Procure salários empatados e compare as três colunas.
+      - title: ROWS x RANGE com empates
+        engine: sql
+        code: |
+          WITH t(score, x) AS (VALUES (10, 1), (10, 2), (20, 3))
+          SELECT score, x,
+                 SUM(x) OVER (ORDER BY score, x ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS soma_rows,
+                 SUM(x) OVER (ORDER BY score RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)   AS soma_range
+          FROM t
+          ORDER BY score, x;
+        note: No RANGE as duas linhas com score 10 somam juntas (3); no ROWS elas acumulam uma a uma.
+      - title: Dias desde o pedido anterior com LAG
+        engine: sql
+        code: |
+          SELECT customer_id, order_id, order_ts::DATE AS dia,
+                 date_diff('day', LAG(order_ts) OVER (PARTITION BY customer_id ORDER BY order_ts, order_id), order_ts)
+                     AS dias_desde_anterior
+          FROM orders
+          WHERE customer_id IN (1, 4)
+          ORDER BY customer_id, order_ts;
+      - title: Último pedido de cada cliente com QUALIFY
+        engine: sql
+        code: |
+          SELECT customer_id, order_id, order_ts, status
+          FROM orders
+          QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY order_ts DESC, order_id DESC) = 1
+          ORDER BY customer_id
+          LIMIT 10;
+    takeaways:
+      - Window function calcula por linha sem colapsar; GROUP BY colapsa.
+      - ROW_NUMBER para exatamente N, DENSE_RANK para valores distintos, RANK para ranking com saltos.
+      - Sempre desempate o ORDER BY da janela para o resultado ser determinístico.
+      - ROWS conta linhas; RANGE olha valores e inclui empates. O frame padrão com ORDER BY é RANGE até a linha atual.
+      - Filtre o resultado da janela fora dela (CTE) ou com QUALIFY.
+    pitfalls:
+      - "LAST_VALUE com o frame padrão devolve a própria linha; declare o frame até UNBOUNDED FOLLOWING."
+      - "Média móvel com ROWS numa série com dias faltando; gere o calendário ou use RANGE com intervalo."
+      - "Filtrar o período antes de calcular a janela e perder o histórico do início (ex.: 1º de junho sem os dias de maio)."
+      - "ROW_NUMBER sem desempate: dois empates podem trocar de posição entre execuções."
+    exercises: [sql.top3-products, sql.dau-rolling, sql.second-salary, sql.crossed-1000, sql.genre-top-title, sql.first-latest-order-channel]
+    decks: [sql]
+    tags: [window functions, window frame, row_number, dense_rank, lag, qualify, top-n per group, running sum]
+    references:
+      - {ref: pg-window-tutorial, where: "Tutorial 3.5 (Window Functions): o melhor ponto de partida"}
+      - {ref: pg-window-functions, where: "Tabela de funções de janela e a nota sobre o frame padrão"}
+      - {ref: duckdb-window, where: "Framing com ROWS, RANGE e GROUPS"}
+      - {ref: winand-qualify, where: "Quais bancos têm QUALIFY e a alternativa portátil"}
+      - {ref: datalemur, where: "Prática: perguntas de window functions por empresa"}
+
+  - id: sql.fanout-and-grain
+    track: sql
+    title: Grão e fan-out
+    minutes: 9
+    summary: Por que números "inflam" depois de um JOIN, e o hábito de declarar o grão que resolve isso antes de acontecer.
+    body: |
+      ## Grão é a pergunta "uma linha representa o quê?"
+
+      Toda tabela tem um grão: `orders` tem uma linha por pedido, `order_items` uma por item de pedido, `payments` uma por pagamento. Antes de juntar, diga o grão de cada lado. Essa frase sozinha evita o erro mais comum de SQL de entrevista.
+
+      ## Fan-out
+
+      Juntar uma tabela de grão maior (pedido) com uma de grão menor (item) multiplica as linhas do lado maior: um pedido com 3 itens vira 3 linhas. Isso não é bug, é o que o JOIN faz. O bug é **agregar uma medida do lado maior depois do join**:
+
+      - `COUNT(*)` passa a contar itens, não pedidos.
+      - `SUM(o.frete)` soma o frete do pedido uma vez por item.
+
+      O curativo rápido é `COUNT(DISTINCT o.order_id)`. Ele funciona para contagens, mas não salva somas: não existe "SUM DISTINCT" confiável para valores que podem se repetir.
+
+      ## Dois filhos: o fan-out ao quadrado
+
+      Juntar `orders` com `order_items` **e** com `payments` na mesma query cria o produto cartesiano entre itens e pagamentos de cada pedido. Um pedido com 3 itens e 2 pagamentos vira 6 linhas, e tanto a receita dos itens quanto o total pago saem errados.
+
+      A correção é **agregar cada filho no grão do pai antes de juntar**:
+
+      ```sql
+      WITH items AS (
+          SELECT order_id, SUM(quantity * unit_price) AS items_revenue
+          FROM order_items GROUP BY order_id
+      ), pays AS (
+          SELECT order_id, COUNT(*) AS payments
+          FROM payments GROUP BY order_id
+      )
+      SELECT o.order_id, i.items_revenue, p.payments
+      FROM orders o
+      LEFT JOIN items i USING (order_id)
+      LEFT JOIN pays  p USING (order_id);
+      ```
+
+      Agora cada CTE tem uma linha por pedido e o join é 1:1.
+
+      ## Como checar o grão
+
+      - `SELECT COUNT(*), COUNT(DISTINCT chave)` na tabela: se os números diferem, a chave não é única.
+      - Depois do join, compare `COUNT(*)` com o número de linhas do lado que deveria mandar.
+      - Na dúvida, agregue antes. Custa pouco e é fácil de defender.
+
+      ## Como isso aparece na entrevista
+
+      Na Amazon e na Airbnb é comum receber uma query "que dá números estranhos" para corrigir. O que eles querem ouvir: "o grão de A é X, o de B é Y, o join multiplica, então agrego B no grão de A antes". Em modelagem, a pergunta equivalente é "qual o grão da sua tabela fato?".
+    examples:
+      - title: Quantas linhas um join 1:N gera
+        engine: sql
+        code: |
+          SELECT
+              (SELECT COUNT(*) FROM orders)                                         AS pedidos,
+              (SELECT COUNT(*) FROM orders o JOIN order_items oi USING (order_id))  AS linhas_apos_join,
+              (SELECT COUNT(DISTINCT o.order_id)
+                 FROM orders o JOIN order_items oi USING (order_id))                AS pedidos_distintos;
+      - title: Dois filhos inflam a receita
+        engine: sql
+        code: |
+          WITH june AS (SELECT * FROM orders WHERE order_ts >= '2026-06-01'),
+          errado AS (
+              SELECT ROUND(SUM(oi.quantity * oi.unit_price), 2) AS receita
+              FROM june o
+              JOIN order_items oi USING (order_id)
+              LEFT JOIN payments p USING (order_id)
+          ),
+          certo AS (
+              SELECT ROUND(SUM(oi.quantity * oi.unit_price), 2) AS receita
+              FROM june o
+              JOIN order_items oi USING (order_id)
+          )
+          SELECT (SELECT receita FROM errado) AS com_payments_no_join,
+                 (SELECT receita FROM certo)  AS so_itens;
+        note: Pedidos com pagamento dividido em dois contam os itens duas vezes.
+      - title: Checando se uma chave é única
+        engine: sql
+        code: |
+          SELECT COUNT(*)                                     AS linhas,
+                 COUNT(DISTINCT payment_id)                   AS payment_ids,
+                 COUNT(*) - COUNT(DISTINCT payment_id)        AS repetidas
+          FROM raw_payments;
+        note: raw_payments tem várias versões por pagamento, então payment_id não é a chave ali.
+    takeaways:
+      - Diga o grão de cada tabela antes de escrever o JOIN.
+      - Join de 1 para N multiplica o lado 1; medidas do lado 1 somadas depois do join ficam erradas.
+      - COUNT(DISTINCT) conserta contagens, não somas.
+      - Com dois filhos, agregue cada um no grão do pai antes de juntar.
+    pitfalls:
+      - "Somar o frete ou o valor do pedido depois de juntar com os itens."
+      - "Juntar dois filhos (itens e pagamentos) direto no pai."
+      - "Usar SELECT DISTINCT para esconder o fan-out em vez de corrigir o grão."
+    exercises: [sql.monthly-revenue, model.fanout-trap, sql.occupancy, sql.top-host-ratings]
+    decks: [sql, modeling]
+    tags: [fan-out, grain, join, aggregation, count distinct]
+    references:
+      - {ref: kimball-grain, where: "Declarar o grão antes de escolher fatos e dimensões"}
+      - {ref: kimball-10-rules, where: "Regra 4: todos os fatos de uma tabela no mesmo grão"}
+      - {ref: dw-toolkit, where: "Caps. 1-2: fundamentos e visão geral das técnicas dimensionais"}
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., cap. 2 (Data Models and Query Languages): relações 1:N e N:N"}
+
+  - id: sql.gaps-islands-sessions
+    track: sql
+    title: Gaps and islands, sessões e intervalos
+    minutes: 12
+    summary: Três padrões que resolvem sequências consecutivas, sessionização de cliques e sobreposição de intervalos.
+    body: |
+      ## Gaps and islands
+
+      "Ilhas" são sequências contínuas (dias consecutivos de compra, meses seguidos de assinatura). O truque: dentro de uma sequência sem buracos, **valor - ROW_NUMBER() é constante**.
+
+      | dia | row_number | dia - rn |
+      |---|---|---|
+      | 03/06 | 1 | 02/06 |
+      | 04/06 | 2 | 02/06 |
+      | 05/06 | 3 | 02/06 |
+      | 09/06 | 4 | 05/06 |
+
+      Agrupando por `dia - rn` você tem uma linha por ilha, com início, fim e tamanho. **Deduplique antes** (`SELECT DISTINCT cliente, dia`), senão dois pedidos no mesmo dia quebram a sequência.
+
+      ## Sessionização
+
+      Uma sessão começa no primeiro evento do usuário ou depois de um intervalo maior que X minutos. São três passos:
+
+      1. `LAG(event_ts)` para pegar o evento anterior do mesmo usuário.
+      2. Uma flag `is_new = 1` quando o anterior é NULL ou o gap passa do limite.
+      3. `SUM(is_new) OVER (PARTITION BY user ORDER BY ts ROWS UNBOUNDED PRECEDING)` numera as sessões.
+
+      Depois é só agrupar por (usuário, sessão). O mesmo algoritmo aparece em Python (um loop com estado) e em Spark (Window + lag). Mostrar que você reconhece o padrão nos três é um ótimo sinal.
+
+      ## Intervalos que se sobrepõem: sweep line
+
+      "Quantas corridas estavam acontecendo ao mesmo tempo?" ou "quantas salas de reunião preciso?". Transforme cada intervalo em dois eventos, +1 no início e -1 no fim, e faça a soma acumulada ordenada por tempo. O máximo da soma é o pico de concorrência.
+
+      A regra de desempate importa: se um intervalo termina exatamente quando outro começa, eles se sobrepõem? Para intervalos semiabertos `[início, fim)`, processe o -1 antes do +1 no mesmo instante: `ORDER BY ts, delta`.
+
+      ## Streaks e gaps
+
+      - Maior sequência de dias: gaps and islands + `MAX(tamanho)`.
+      - Dias **sem** atividade: gere um calendário (`generate_series`/`range`) e faça anti-join com os dias ativos.
+
+      ## Como isso aparece na entrevista
+
+      Meta e Netflix adoram sessionização; Amazon pergunta "clientes com 3+ dias consecutivos"; Uber pergunta pico de corridas simultâneas. Narre os passos antes de codar: "marco o início, faço soma acumulada, agrupo".
+    examples:
+      - title: Ilhas de dias consecutivos de compra
+        engine: sql
+        code: |
+          WITH dias AS (
+              SELECT DISTINCT customer_id, order_ts::DATE AS dia
+              FROM orders WHERE status <> 'cancelled'
+          ), ilhas AS (
+              SELECT *, dia - CAST(ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY dia) AS INTEGER) AS ilha
+              FROM dias
+          )
+          SELECT customer_id, MIN(dia) AS inicio, MAX(dia) AS fim, COUNT(*) AS dias_seguidos
+          FROM ilhas
+          GROUP BY customer_id, ilha
+          HAVING COUNT(*) >= 3
+          ORDER BY dias_seguidos DESC, customer_id
+          LIMIT 10;
+      - title: Sessionização passo a passo de um usuário
+        engine: sql
+        code: |
+          WITH e AS (
+              SELECT event_ts, LAG(event_ts) OVER (ORDER BY event_ts) AS anterior
+              FROM events
+              WHERE user_id = 407 AND event_ts::DATE = DATE '2026-05-05'
+          ), f AS (
+              SELECT *, CASE WHEN anterior IS NULL OR event_ts - anterior > INTERVAL '30 minutes' THEN 1 ELSE 0 END AS nova
+              FROM e
+          )
+          SELECT event_ts, anterior, nova,
+                 SUM(nova) OVER (ORDER BY event_ts ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS sessao
+          FROM f
+          ORDER BY event_ts;
+        note: Veja a coluna sessao mudar quando o intervalo passa de 30 minutos.
+      - title: Pico de corridas simultâneas (sweep line)
+        engine: sql
+        code: |
+          WITH dia AS (
+              SELECT city, pickup_at, dropoff_at FROM trips
+              WHERE status = 'completed' AND pickup_at::DATE = DATE '2026-06-12'
+          ), ev AS (
+              SELECT city, pickup_at AS ts, 1 AS delta FROM dia
+              UNION ALL
+              SELECT city, dropoff_at, -1 FROM dia
+          )
+          SELECT city, MAX(ativas) AS pico
+          FROM (SELECT city, SUM(delta) OVER (PARTITION BY city ORDER BY ts, delta
+                                              ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS ativas
+                FROM ev)
+          GROUP BY city
+          ORDER BY city;
+    takeaways:
+      - Valor menos ROW_NUMBER é constante dentro de uma sequência contínua.
+      - Sessionização é LAG, flag de nova sessão e soma acumulada.
+      - Intervalos sobrepostos viram eventos +1/-1 com soma acumulada.
+      - Deduplique no grão certo antes de procurar sequências.
+    pitfalls:
+      - "Esquecer o DISTINCT por dia e quebrar a sequência com dois eventos no mesmo dia."
+      - "Soma acumulada sem desempate (ts, delta) e contar como sobrepostos intervalos que só se encostam."
+      - "Não definir se o gap é maior ou maior-ou-igual ao limite; pergunte ao entrevistador."
+    exercises: [sql.consecutive-days, sql.sessionize, sql.max-concurrent-trips, sql.power-user-streaks, sql.order-date-gaps, sql.booking-overlap-pairs]
+    decks: [sql]
+    tags: [gaps and islands, sessionization, lag, running sum, intervals]
+    references:
+      - {ref: pg-window-functions, where: "LAG, LEAD e ROW_NUMBER, as peças dos três padrões"}
+      - {ref: duckdb-window, where: "Frames ROWS para somas acumuladas"}
+      - {ref: paper-dataflow, where: "Session windows: a mesma sessionização formalizada para streaming"}
+      - {ref: datalemur, where: "Prática: sequências, streaks e sessões"}
+
+  - id: sql.product-metrics
+    track: sql
+    title: Métricas de produto em SQL
+    minutes: 12
+    summary: DAU, retenção, coortes, funil e taxas, com as definições que você precisa combinar com o entrevistador.
+    body: |
+      ## Primeiro a definição, depois o SQL
+
+      Métrica de produto é 70% definição. Antes de escrever, pergunte: o que conta como "ativo"? Qual fuso horário? Usuário de teste entra? Um evento duplicado conta duas vezes? Anotar as respostas no topo da query mostra maturidade.
+
+      ## Ativos: DAU, WAU, MAU e stickiness
+
+      - **DAU**: usuários distintos com pelo menos um evento qualificado no dia.
+      - **WAU/MAU**: o mesmo na janela de 7/30 dias. Atenção: MAU não é a soma dos DAUs.
+      - **Stickiness** = DAU médio / MAU. Mede com que frequência quem usa volta.
+
+      Para janelas móveis de ativos distintos, a média de DAU não serve: você precisa contar distintos na janela, geralmente com um self-join em datas ou uma tabela de atividade por (usuário, dia).
+
+      ## Retenção e coortes
+
+      - **Retenção D1/D7**: dos que começaram no dia D, quantos voltaram em D+1 / D+7. Reduza os eventos a (usuário, dia) antes do join, senão cada evento multiplica o usuário.
+      - **Coorte mensal**: agrupe usuários pelo mês do primeiro evento e meça a fração ativa nos meses seguintes. O resultado clássico é uma matriz coorte x mês.
+
+      ```sql
+      -- esqueleto de coorte
+      first AS (SELECT user_id, MIN(month) AS cohort FROM activity GROUP BY 1),
+      k     AS (SELECT a.user_id, f.cohort, date_diff('month', f.cohort, a.month) AS offset
+                FROM activity a JOIN first f USING (user_id))
+      ```
+
+      ## Funil e conversão
+
+      Para cada usuário, marque se ele passou por cada etapa (`MAX(CASE WHEN event = 'x' THEN 1 ELSE 0 END)`) e some por etapa. Decida se a ordem importa (viu antes de comprar?) e qual janela de tempo vale.
+
+      ## Taxas e a divisão inteira
+
+      Em PostgreSQL, `3 / 4 = 0`. Multiplique por `1.0` ou faça cast. No DuckDB `/` já é decimal, mas escreva o código portátil. Proteja divisões por zero com `NULLIF(denominador, 0)`.
+
+      ## Percentis
+
+      Média esconde caudas. `percentile_cont(0.5) WITHIN GROUP (ORDER BY x)` dá a mediana interpolada; `percentile_disc` devolve um valor existente. Em escala, bancos oferecem aproximações (`approx_quantile`, `percentile_approx`).
+
+      ## Como isso aparece na entrevista
+
+      A Meta monta o screen inteiro em cima de métricas: taxa de aceitação, DAU com média móvel, usuários multiplataforma, retenção. Ganha ponto quem define a métrica em voz alta, trata duplicatas e explica como a métrica pode enganar (sazonalidade, bots, fuso).
+    examples:
+      - title: DAU médio, MAU e stickiness de junho
+        engine: sql
+        code: |
+          WITH ativos AS (
+              SELECT DISTINCT user_id, event_ts::DATE AS dia
+              FROM events
+              WHERE event_ts >= '2026-06-01' AND event_ts < '2026-07-01'
+          ), dau AS (
+              SELECT dia, COUNT(*) AS usuarios FROM ativos GROUP BY dia
+          )
+          SELECT ROUND(AVG(usuarios), 1)                                        AS dau_medio,
+                 (SELECT COUNT(DISTINCT user_id) FROM ativos)                    AS mau,
+                 ROUND(AVG(usuarios) / (SELECT COUNT(DISTINCT user_id) FROM ativos), 3) AS stickiness
+          FROM dau;
+      - title: Funil por plataforma
+        engine: sql
+        code: |
+          WITH u AS (
+              SELECT user_id, platform,
+                     MAX(CASE WHEN event_name = 'app_open'  THEN 1 ELSE 0 END) AS abriu,
+                     MAX(CASE WHEN event_name = 'view_post' THEN 1 ELSE 0 END) AS viu_post,
+                     MAX(CASE WHEN event_name = 'like'      THEN 1 ELSE 0 END) AS curtiu
+              FROM events
+              WHERE event_ts >= '2026-06-01'
+              GROUP BY user_id, platform
+          )
+          SELECT platform, SUM(abriu) AS abriram, SUM(viu_post) AS viram_post, SUM(curtiu) AS curtiram,
+                 ROUND(100.0 * SUM(curtiu) / NULLIF(SUM(abriu), 0), 1) AS abriu_para_curtiu_pct
+          FROM u
+          GROUP BY platform
+          ORDER BY platform;
+      - title: Média x mediana x p90
+        engine: sql
+        code: |
+          SELECT city,
+                 ROUND(AVG(fare), 2)                                              AS media,
+                 ROUND(percentile_cont(0.5) WITHIN GROUP (ORDER BY fare), 2)      AS mediana,
+                 ROUND(percentile_cont(0.9) WITHIN GROUP (ORDER BY fare), 2)      AS p90
+          FROM trips
+          WHERE status = 'completed'
+          GROUP BY city
+          ORDER BY city;
+        note: A média fica acima da mediana porque corridas longas puxam a cauda.
+    takeaways:
+      - Defina a métrica (ativo, fuso, duplicatas) antes de escrever SQL.
+      - MAU não é soma de DAU; stickiness é DAU médio sobre MAU.
+      - Reduza eventos a (usuário, dia) antes de juntar para retenção.
+      - Taxas precisam de divisão decimal e de NULLIF para zero.
+      - Mediana e percentis contam histórias que a média esconde.
+    pitfalls:
+      - "Juntar a tabela de eventos crua no cálculo de retenção e contar um usuário várias vezes."
+      - "Divisão inteira no Postgres transformando 0,73 em 0."
+      - "Somar DAUs para obter MAU."
+    exercises: [sql.dau-rolling, sql.new-user-retention, sql.cohort-matrix, sql.ctr-by-ad, sql.platform-funnel, sql.fare-percentiles, sql.acceptance-rate, sql.cumulative-new-users]
+    decks: [sql]
+    tags: [metrics, cohorts, retention, conditional aggregation, percentile_cont, funnel]
+    references:
+      - {ref: ace-ds-interview, where: "Perguntas de métricas de produto e SQL de entrevistas reais"}
+      - {ref: winand-filter, where: "COUNT(*) FILTER e o equivalente portátil com CASE"}
+      - {ref: datalemur, where: "Prática com perguntas de Meta, Amazon e Airbnb"}
+      - {ref: exponent-de, where: "Formato da rodada de SQL e métricas"}
+
+  - id: sql.performance
+    track: sql
+    title: Performance de SQL que dá para explicar
+    minutes: 11
+    summary: EXPLAIN, predicados sargable, pruning e o que muda entre um banco de linhas e um colunar.
+    body: |
+      ## Leia o plano antes de opinar
+
+      `EXPLAIN` mostra o plano escolhido; `EXPLAIN ANALYZE` executa e mostra tempos e linhas reais. Os pontos a procurar: **scans** (quanto dado é lido), **joins** (hash, merge ou nested loop), **agregações** e onde os **filtros** foram aplicados. Uma grande diferença entre linhas estimadas e reais indica estatísticas ruins.
+
+      ## Predicados sargable
+
+      Um predicado é *sargable* quando o banco consegue usá-lo para pular dados: índice num banco de linhas, zone maps e estatísticas de min/max num banco colunar.
+
+      | Evite | Prefira |
+      |---|---|
+      | `WHERE YEAR(order_ts) = 2025` | `WHERE order_ts >= '2025-01-01' AND order_ts < '2026-01-01'` |
+      | `WHERE lower(email) = 'x'` sem índice funcional | normalizar na ingestão ou índice na expressão |
+      | `WHERE preco * 1.1 > 100` | `WHERE preco > 100 / 1.1` |
+
+      Aplicar função na coluna costuma impedir o uso de índice e de pruning.
+
+      ## Linhas x colunas
+
+      - **Banco de linhas** (Postgres, MySQL): bom para buscar poucas linhas por chave; índices B-tree são o instrumento principal.
+      - **Colunar** (DuckDB, Snowflake, BigQuery, Parquet): lê só as colunas pedidas, comprime muito e usa min/max por bloco para pular dados. `SELECT *` é caro; particionamento e clustering por data são o instrumento principal.
+
+      ## Particionamento e pruning
+
+      Em data lakes e warehouses, filtrar pela coluna de partição (geralmente data) faz o motor ler só os arquivos daquele intervalo. Um filtro que envolve a coluna em função (`CAST(dt AS VARCHAR) LIKE '2026-06%'`) pode desligar o pruning.
+
+      ## CTEs, DISTINCT e ORDER BY
+
+      - CTEs deixam a query legível. Motores modernos costumam inlinar CTEs, mas alguns materializam; se uma CTE é usada várias vezes, isso pode ajudar ou atrapalhar.
+      - `DISTINCT` e `ORDER BY` globais exigem ordenar ou hashear tudo; peça só o necessário.
+      - Janelas com `PARTITION BY` de alta cardinalidade escalam bem; sem partição, tudo vai para um único worker.
+
+      ## Como isso aparece na entrevista
+
+      "Essa query está lenta, o que você faria?" Resposta em camadas: ver o plano, reduzir o dado lido (filtros sargable, partições, colunas), corrigir joins (ordem, tipo, fan-out) e só então falar de índices, clustering ou materialização.
+    examples:
+      - title: Lendo um plano no DuckDB
+        engine: sql
+        code: |
+          EXPLAIN
+          SELECT city, COUNT(*) AS trips
+          FROM trips
+          WHERE requested_at >= TIMESTAMP '2026-06-01'
+          GROUP BY city;
+        note: Procure onde o filtro aparece no scan.
+      - title: Mesma resposta, formas diferentes de filtrar
+        engine: sql
+        code: |
+          SELECT
+              (SELECT COUNT(*) FROM orders WHERE year(order_ts) = 2025)                               AS com_funcao,
+              (SELECT COUNT(*) FROM orders WHERE order_ts >= '2025-01-01' AND order_ts < '2026-01-01') AS com_intervalo;
+        note: O resultado é igual; em tabelas grandes, só a segunda forma permite pular blocos por min/max.
+    takeaways:
+      - Comece pelo plano (EXPLAIN / EXPLAIN ANALYZE), não por palpite.
+      - Não envolva a coluna filtrada em função; filtre por intervalos.
+      - Em colunar, leia só as colunas e partições necessárias.
+      - Otimize na ordem: dado lido, joins, agregações, depois índices e materialização.
+    pitfalls:
+      - "Sugerir índice antes de olhar o plano ou o volume."
+      - "SELECT * em tabela colunar larga."
+      - "Filtro com função na coluna de partição desligando o pruning."
+    exercises: [sql.monthly-revenue, sql.cancel-rate-city]
+    decks: [sql, storage]
+    tags: [performance, explain, sargable, partitions, pruning]
+    references:
+      - {ref: winand-functions, where: "Funções na coluna filtrada e índices"}
+      - {ref: winand-explain, where: "Lendo planos em Postgres, MySQL, Oracle e SQL Server"}
+      - {ref: use-the-index-luke, where: "O livro completo: índices, joins, ordenação e paginação"}
+      - {ref: pg-explain, where: "EXPLAIN e EXPLAIN ANALYZE no PostgreSQL"}
+      - {ref: paper-dremel, where: "Armazenamento colunar: por que ler poucas colunas é barato"}
+
+  - id: python.data-structures
+    track: python
+    title: Estruturas de dados que resolvem o screen
+    minutes: 10
+    summary: dict, set, Counter, defaultdict, deque, heapq e bisect, com o custo de cada operação e quando usar.
+    body: |
+      ## A tabela que você precisa saber de cor
+
+      | Estrutura | Operações rápidas | Custo | Use para |
+      |---|---|---|---|
+      | `list` | append, índice | O(1) | sequência ordenada; `x in lista` é O(n) |
+      | `dict` | get/set/in | O(1) médio | agrupar, contar, indexar por chave (hash join) |
+      | `set` | add/in | O(1) médio | distintos, "já vi?", interseção |
+      | `collections.Counter` | contar | O(n) para montar | frequências, `most_common(k)` |
+      | `collections.defaultdict` | agrupar sem `if` | O(1) | `defaultdict(list)` para group-by |
+      | `collections.deque` | append/pop nas duas pontas | O(1) | janelas deslizantes, filas, rate limiter |
+      | `heapq` | push/pop do menor | O(log n) | top-K, mediana móvel, merge de listas ordenadas |
+      | `bisect` | busca em lista ordenada | O(log n) | inserir mantendo ordem, "primeiro maior que" |
+
+      ## Padrões mais comuns
+
+      **Contar e ranquear**: `Counter(palavras).most_common(k)` resolve, mas cuidado com o desempate: `most_common` não ordena empates alfabeticamente. Se o enunciado pede, use `sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))`.
+
+      **Agrupar**: `grupos = defaultdict(list)` e `grupos[chave].append(item)`. É o GROUP BY do Python.
+
+      **Deduplicar mantendo o mais recente**: um dict chave -> melhor registro, comparando o timestamp.
+
+      **Top-K de um fluxo grande**: um heap de tamanho K (`heapq.nlargest(k, itens, key=...)`) usa O(n log k), melhor que ordenar tudo.
+
+      **Janela deslizante**: `deque` com os timestamps aceitos; tire da esquerda o que saiu da janela.
+
+      ## Mutabilidade e cópias
+
+      Listas e dicts são passados por referência. Se a função não deve alterar a entrada, crie estruturas novas. Um teste escondido de "não altera a entrada" é comum.
+
+      ## Como isso aparece na entrevista
+
+      O screen de Python da Meta e da Amazon é mais "manipulação de dados com estrutura certa" do que algoritmo difícil. Diga a complexidade de cada passo em voz alta: "um passe para montar o dict, O(n); ordenar as chaves, O(k log k)".
+    examples:
+      - title: Contar com desempate alfabético
+        engine: python
+        code: |
+          from collections import Counter
+
+          palavras = "spark sql spark delta sql kafka delta airflow".split()
+          c = Counter(palavras)
+          print("most_common:", c.most_common(3))
+          print("com desempate:", sorted(c.items(), key=lambda kv: (-kv[1], kv[0]))[:3])
+      - title: Group-by com defaultdict e top-K com heapq
+        engine: python
+        code: |
+          import heapq
+          from collections import defaultdict
+
+          pedidos = [("ana", 120.0), ("bia", 40.0), ("ana", 30.0), ("caio", 300.0), ("bia", 95.5), ("duda", 10.0)]
+          total = defaultdict(float)
+          for cliente, valor in pedidos:
+              total[cliente] += valor
+          print(dict(total))
+          print("top 2:", heapq.nlargest(2, total.items(), key=lambda kv: kv[1]))
+      - title: Janela deslizante com deque
+        engine: python
+        code: |
+          from collections import deque
+
+          def media_movel(valores, janela):
+              q, soma, saida = deque(), 0.0, []
+              for v in valores:
+                  q.append(v)
+                  soma += v
+                  if len(q) > janela:
+                      soma -= q.popleft()
+                  saida.append(round(soma / len(q), 2))
+              return saida
+
+          print(media_movel([10, 20, 30, 40, 50], 3))
+    takeaways:
+      - dict e set dão busca O(1); list dá O(n) no "in".
+      - defaultdict(list) é o GROUP BY; Counter é o COUNT.
+      - heapq para top-K sem ordenar tudo; deque para janelas.
+      - Diga a complexidade de cada passo enquanto codifica.
+    pitfalls:
+      - "Usar `in` numa lista dentro de um loop e virar O(n²)."
+      - "Confiar no desempate do most_common quando o enunciado pede ordem alfabética."
+      - "Alterar a lista de entrada sem querer."
+    exercises: [py.top-k-words, py.dau, py.dedupe-latest, py.rate-limiter, py.running-median, py.lru-cache, py.top-k-frequent]
+    decks: []
+    tags: [dict, counter, heapq, deque, sorting, grouping]
+    references:
+      - {ref: fluent-python, where: "Parte II (Data Structures): sequências, dicionários e sets"}
+      - {ref: py-timecomplexity, where: "Custo de cada operação de list, dict, set e deque"}
+      - {ref: py-collections, where: "Counter, defaultdict e deque"}
+      - {ref: py-heapq, where: "heapq, nlargest e nsmallest"}
+      - {ref: py-sorting-howto, where: "Chaves compostas e ordenação estável para desempates"}
+
+  - id: python.interview-patterns
+    track: python
+    title: Padrões de Python para entrevista de dados
+    minutes: 11
+    summary: Hash join, ordenar e varrer, intervalos, streaming com estado e como narrar a solução.
+    body: |
+      ## 1. Hash join em memória
+
+      Coloque a tabela menor num dict indexado pela chave e percorra a maior uma vez. É exatamente o que um broadcast hash join faz no Spark, e dizer isso na entrevista conecta Python com engenharia de dados.
+
+      ```python
+      categoria = {p["product_id"]: p["category"] for p in produtos}
+      for pedido in pedidos:
+          cat = categoria.get(pedido["product_id"], "unknown")
+      ```
+
+      ## 2. Ordenar e varrer
+
+      Muitos problemas ficam lineares depois de ordenar: juntar intervalos, sessionizar, encontrar sequências. Custo total O(n log n). A varredura guarda só o "estado atual" (último intervalo, início da sessão).
+
+      ## 3. Intervalos
+
+      Ordene por início; cada novo intervalo ou se junta ao último do resultado (se `inicio <= fim_do_ultimo`) ou abre um novo. Pergunte se intervalos que se tocam se juntam.
+
+      ## 4. Streaming com estado
+
+      Quando os dados chegam um a um (rate limiter, mediana móvel, contagem por janela), pense em qual estado mínimo precisa guardar: uma deque de timestamps, dois heaps, um dict de contadores por janela. Isso é a mesma ideia do estado em Flink/Spark Streaming.
+
+      ## 5. Merge de dados ordenados
+
+      Dois iteradores ordenados se juntam em O(n + m) avançando o menor, como um sort-merge join. Cuidado com chaves duplicadas dos dois lados: a saída é o produto dos grupos iguais.
+
+      ## Como narrar a solução
+
+      1. Repita o problema com suas palavras e confirme entradas e saídas.
+      2. Pergunte sobre casos de borda: lista vazia, empates, dados fora de ordem, duplicatas.
+      3. Diga a abordagem e a complexidade **antes** de codar.
+      4. Escreva o caso comum, depois trate as bordas.
+      5. Rode mentalmente um exemplo pequeno e diga o resultado.
+
+      O entrevistador avalia comunicação tanto quanto código. Uma solução O(n log n) bem explicada vale mais que uma O(n) confusa.
+    examples:
+      - title: Juntar intervalos com ordenar e varrer
+        engine: python
+        code: |
+          def juntar(intervalos):
+              resultado = []
+              for inicio, fim in sorted(intervalos):
+                  if resultado and inicio <= resultado[-1][1]:
+                      resultado[-1][1] = max(resultado[-1][1], fim)
+                  else:
+                      resultado.append([inicio, fim])
+              return resultado
+
+          print(juntar([[5, 7], [1, 3], [2, 4], [8, 10], [10, 11]]))
+      - title: Sort-merge join de dois iteradores ordenados
+        engine: python
+        code: |
+          def merge_join(esq, dir_):
+              i = j = 0
+              while i < len(esq) and j < len(dir_):
+                  ka, kb = esq[i][0], dir_[j][0]
+                  if ka < kb:
+                      i += 1
+                  elif ka > kb:
+                      j += 1
+                  else:
+                      i2 = i
+                      while i2 < len(esq) and esq[i2][0] == ka:
+                          i2 += 1
+                      j2 = j
+                      while j2 < len(dir_) and dir_[j2][0] == ka:
+                          j2 += 1
+                      for a in esq[i:i2]:
+                          for b in dir_[j:j2]:
+                              yield ka, a[1], b[1]
+                      i, j = i2, j2
+
+          pedidos = [(1, "p1"), (2, "p2"), (2, "p3"), (4, "p4")]
+          clientes = [(1, "ana"), (2, "bia"), (3, "caio")]
+          print(list(merge_join(pedidos, clientes)))
+    takeaways:
+      - Tabela pequena num dict, grande percorrida uma vez: hash join.
+      - Ordenar e varrer transforma muitos problemas em O(n log n).
+      - Streaming exige decidir o estado mínimo a guardar.
+      - Narre entrada, bordas, abordagem e complexidade antes de codar.
+    pitfalls:
+      - "Começar a codar sem confirmar empates, duplicatas e dados fora de ordem."
+      - "Esquecer que chaves duplicadas nos dois lados multiplicam a saída de um join."
+    exercises: [py.revenue-join, py.merge-intervals, py.sessionize, py.merge-join-iterators, py.event-windows, py.friend-recs]
+    decks: []
+    tags: [hash join, sorting, intervals, streaming, grouping]
+    references:
+      - {ref: hettinger-idiomatic, where: "Loops, dicionários e iteração idiomáticos"}
+      - {ref: py-sorting-howto, where: "Ordenar e varrer com key functions"}
+      - {ref: fluent-python, where: "Capítulos de sequências e dicionários"}
+      - {ref: neetcode, where: "Padrões de algoritmos organizados para praticar"}
+
+  - id: python.robust-parsing
+    track: python
+    title: Parsing defensivo e validação
+    minutes: 10
+    summary: Como ler dados sujos sem derrubar o pipeline, validar tipos e lidar com schema drift e JSON aninhado.
+    body: |
+      ## Regra de ouro: uma linha ruim não derruba o job
+
+      Em produção, dados chegam truncados, com campos a mais, tipos errados e encodings estranhos. O código de ingestão deve **separar** o que é válido do que não é, contar os inválidos e mandá-los para uma quarentena (dead letter), nunca levantar exceção no primeiro erro.
+
+      ```python
+      validos, invalidos = [], []
+      for n, linha in enumerate(linhas):
+          try:
+              validos.append(parse(linha))
+          except ValueError as e:
+              invalidos.append((n, linha, str(e)))
+      ```
+
+      ## Validação de tipos em Python tem pegadinhas
+
+      - `isinstance(True, int)` é `True`: `bool` é subclasse de `int`. Trate bool antes.
+      - `int("12")` funciona, `int("12.0")` não. Decida o contrato.
+      - `float("nan")` é um float válido que quebra comparações.
+      - Strings vazias e `None` costumam significar "ausente"; normalize cedo.
+
+      ## Schema drift
+
+      Fontes mudam: campos renomeados, novos campos, tipos que viram string. Estratégias:
+
+      - Mapa de renomeação (`userId -> user_id`) aplicado antes da validação.
+      - Campos desconhecidos guardados num `_extra` em vez de descartados em silêncio.
+      - Cast tolerante com registro do problema (campo, valor bruto).
+
+      ## JSON aninhado
+
+      Achatar (`flatten`) com prefixo por caminho (`user.geo.country`) facilita carregar em tabela. Listas viram índice no caminho ou linhas separadas (o `explode` do Spark). Decida se containers vazios viram valor ou somem.
+
+      ## Datas e fusos
+
+      Use `datetime.fromisoformat` para ISO 8601 e mantenha tudo em UTC internamente. Datas "ingênuas" (sem fuso) misturadas com datas com fuso geram erro de comparação e bugs de fim de dia.
+
+      ## Como isso aparece na entrevista
+
+      Perguntas de "parse este log", "valide estes registros" ou "achate este JSON" testam se você pensa em borda. Diga: "linha inválida vai para a lista de erros com o motivo; no pipeline real isso seria uma dead letter queue com alerta".
+    examples:
+      - title: Validação que separa válidos e inválidos
+        engine: python
+        code: |
+          schema = {"id": int, "preco": float, "ativo": bool}
+
+          def valida(reg):
+              erros = []
+              for campo, tipo in schema.items():
+                  v = reg.get(campo)
+                  if v is None:
+                      erros.append((campo, "ausente"))
+                  elif tipo is not bool and isinstance(v, bool):
+                      erros.append((campo, "bool não vale como número"))
+                  elif tipo is float and isinstance(v, int):
+                      continue
+                  elif not isinstance(v, tipo):
+                      erros.append((campo, f"tipo {type(v).__name__}"))
+              return erros
+
+          registros = [{"id": 1, "preco": 9.9, "ativo": True}, {"id": True, "preco": 3, "ativo": False}, {"id": 3, "ativo": "sim"}]
+          for r in registros:
+              print(r, "->", valida(r) or "ok")
+      - title: Achatar JSON aninhado
+        engine: python
+        code: |
+          import json
+
+          def achatar(obj, prefixo=""):
+              saida = {}
+              if isinstance(obj, dict) and obj:
+                  for k, v in obj.items():
+                      saida.update(achatar(v, f"{prefixo}.{k}" if prefixo else k))
+              elif isinstance(obj, list) and obj:
+                  for i, v in enumerate(obj):
+                      saida.update(achatar(v, f"{prefixo}.{i}"))
+              else:
+                  saida[prefixo] = obj
+              return saida
+
+          evento = json.loads('{"user": {"id": 7, "geo": {"cc": "BR"}}, "items": [{"sku": "A"}, {"sku": "B"}]}')
+          print(achatar(evento))
+    takeaways:
+      - Separe válidos de inválidos e conte os inválidos; nunca pare no primeiro erro.
+      - bool é int em Python; trate antes de validar números.
+      - Schema drift pede mapa de renomeação, cast tolerante e campo _extra.
+      - Guarde datas em UTC e com fuso explícito.
+    pitfalls:
+      - "Descartar silenciosamente registros inválidos sem contar nem registrar o motivo."
+      - "Aceitar True como id numérico."
+      - "Comparar datetimes com e sem fuso."
+    exercises: [py.parse-logs, py.validate-schema, py.flatten-json, etl.schema-drift, py.parse-csv-lines, py.schema-diff]
+    decks: [pipelines]
+    tags: [parsing, validation, data quality, semi-structured, json]
+    references:
+      - {ref: ddia, where: "Designing Data-Intensive Applications, 1ª ed., cap. 4 (Encoding and Evolution): compatibilidade e evolução de schema"}
+      - {ref: datacontract-spec, where: "Contrato de dados: schema e regras de qualidade combinados com o produtor"}
+      - {ref: fluent-python, where: "Modelo de dados do Python: tipos, igualdade e hashing"}
+
+  - id: python.large-data
+    track: python
+    title: Python com dados grandes
+    minutes: 9
+    summary: Generators, processamento em streaming e o momento certo de trocar o Python puro por DuckDB ou Spark.
+    body: |
+      ## Não carregue tudo na memória
+
+      Uma lista com 100 milhões de dicts não cabe na memória de um laptop. Generators produzem um item por vez:
+
+      ```python
+      def linhas(caminho):
+          with open(caminho, encoding="utf-8") as f:
+              for linha in f:          # o arquivo é lido sob demanda
+                  yield linha.rstrip("\n")
+      ```
+
+      Encadeie etapas como um pipeline: `parse(filtra(linhas(arquivo)))`. Cada item atravessa todas as etapas antes do próximo entrar, e a memória fica constante.
+
+      ## itertools e agregação em fluxo
+
+      - `itertools.islice` pega os primeiros N sem materializar.
+      - `itertools.groupby` agrupa itens **consecutivos** com a mesma chave (o dado precisa estar ordenado pela chave).
+      - Agregações como soma, contagem e mínimo cabem em streaming; mediana exata não (precisa de todos os valores ou de um sketch aproximado).
+
+      ## Quando sair do Python puro
+
+      | Situação | Ferramenta |
+      |---|---|
+      | Alguns GB em um arquivo, consulta analítica | DuckDB (SQL direto em CSV/Parquet) |
+      | Transformação tabular em memória | pandas/Polars |
+      | Dezenas de GB a TB, cluster | Spark |
+      | Processamento contínuo | Kafka + Flink/Spark Streaming |
+
+      Saber dizer "isso em produção eu faria com DuckDB/Spark, mas aqui vou escrever em Python puro como o enunciado pede" mostra senioridade.
+
+      ## Código testável
+
+      Funções puras (entrada -> saída, sem I/O escondido) são fáceis de testar com `pytest`. Injete dependências, como a função `sleep` num retry, para testar sem esperar. Nomeie casos de teste pelo comportamento: `test_empate_fica_com_o_ultimo`.
+
+      ## Como isso aparece na entrevista
+
+      Follow-up clássico depois de qualquer exercício de Python: "e se o arquivo tiver 1 TB?". A resposta boa fala de streaming (generator), de particionar por chave para processar em paralelo e de quando migrar para um motor distribuído.
+    examples:
+      - title: Pipeline de generators com memória constante
+        engine: python
+        code: |
+          import itertools
+
+          def gera_eventos(n):
+              for i in range(n):
+                  yield {"user": i % 97, "valor": (i * 37) % 101}
+
+          def filtra(eventos):
+              return (e for e in eventos if e["valor"] > 50)
+
+          total = sum(e["valor"] for e in filtra(gera_eventos(1_000_000)))
+          print("soma:", total)
+          print("primeiros 3:", list(itertools.islice(filtra(gera_eventos(10)), 3)))
+      - title: groupby exige dados ordenados pela chave
+        engine: python
+        code: |
+          import itertools
+
+          dados = [("b", 1), ("a", 2), ("b", 3), ("a", 4)]
+          print("sem ordenar:", [(k, [v for _, v in g]) for k, g in itertools.groupby(dados, key=lambda x: x[0])])
+          dados.sort(key=lambda x: x[0])
+          print("ordenado:  ", [(k, [v for _, v in g]) for k, g in itertools.groupby(dados, key=lambda x: x[0])])
+    takeaways:
+      - Generators processam item a item com memória constante.
+      - itertools.groupby só agrupa itens consecutivos; ordene antes.
+      - Saiba o limite do Python puro e quando usar DuckDB ou Spark.
+      - Funções puras e dependências injetadas deixam o código testável.
+    pitfalls:
+      - "Montar uma lista gigante só para somar os valores."
+      - "Usar itertools.groupby sem ordenar e obter grupos repetidos."
+    exercises: [py.mapreduce, py.event-windows, etl.retry-backoff, py.top-k-frequent]
+    decks: [pipelines]
+    tags: [generators, streaming, memory, testing]
+    references:
+      - {ref: py-functional-howto, where: "Iteradores, generators e itertools em profundidade"}
+      - {ref: py-itertools, where: "Referência de islice, groupby e chain"}
+      - {ref: fluent-python, where: "Capítulo de iteradores e generators"}
+      - {ref: duckdb-tool, where: "Quando o volume pede SQL local sobre Parquet/CSV"}
+      - {ref: paper-mapreduce, where: "Quando um processo não basta: particionar e distribuir"}

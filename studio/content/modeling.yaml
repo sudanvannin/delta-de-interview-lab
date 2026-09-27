@@ -1,0 +1,919 @@
+exercises:
+  - id: model.star-bookings
+    title: Build a booking star schema
+    level: hard
+    engine: sql
+    companies: [Airbnb, Amazon, Meta]
+    tags: [star schema, surrogate keys, snapshot date]
+    minutes: 30
+    tables: [listings, hosts, bookings]
+    prompt: |
+      Build a small star schema for the stays domain from `listings`, `hosts`, and `bookings`.
+
+      Create these tables:
+
+      - `dim_listing(listing_key, listing_id, city, room_type, host_id, is_superhost)`. `listing_key` must be a deterministic surrogate key: `ROW_NUMBER() OVER (ORDER BY listing_id)`.
+      - `dim_date(date_key, date, year, month, day_of_week, is_weekend)` for every day from 2025-01-01 through 2026-07-31 inclusive. `date_key` is the integer `yyyymmdd`; `day_of_week` is ISO Monday=1 through Sunday=7; `is_weekend` is true for Saturday and Sunday.
+      - `fct_bookings(booking_id, listing_key, guest_id, checkin_date_key, checkout_date_key, nights, total_amount, is_cancelled)`, with exactly one row per source booking. `nights` is the date difference between checkout and checkin, and `is_cancelled` is true only when the source status is `cancelled`.
+
+      Use `CREATE OR REPLACE TABLE` so that rerunning the script is safe. Do not change the source views.
+
+      **Output:** The script must create all three tables. The grader will inspect both their rows and an analytical query joining the fact to the two dimensions.
+    starter: |
+      -- Create the three tables with deterministic keys and the correct grains.
+      -- The source tables are read-only views.
+      SELECT 'build dim_listing, dim_date, and fct_bookings' AS next_step;
+    solution: |
+      CREATE OR REPLACE TABLE dim_listing AS
+      SELECT ROW_NUMBER() OVER (ORDER BY l.listing_id) AS listing_key,
+             l.listing_id,
+             l.city,
+             l.room_type,
+             l.host_id,
+             h.is_superhost
+      FROM listings AS l
+      JOIN hosts AS h ON h.host_id = l.host_id;
+
+      CREATE OR REPLACE TABLE dim_date AS
+      WITH calendar AS (
+          SELECT gs::DATE AS date
+          FROM generate_series(DATE '2025-01-01', DATE '2026-07-31', INTERVAL '1 day') AS t(gs)
+      )
+      SELECT CAST(strftime(date, '%Y%m%d') AS INTEGER) AS date_key,
+             date,
+             EXTRACT(YEAR FROM date)::INTEGER AS year,
+             EXTRACT(MONTH FROM date)::INTEGER AS month,
+             EXTRACT(ISODOW FROM date)::INTEGER AS day_of_week,
+             EXTRACT(ISODOW FROM date) IN (6, 7) AS is_weekend
+      FROM calendar;
+
+      CREATE OR REPLACE TABLE fct_bookings AS
+      SELECT b.booking_id,
+             d.listing_key,
+             b.guest_id,
+             CAST(strftime(b.checkin, '%Y%m%d') AS INTEGER) AS checkin_date_key,
+             CAST(strftime(b.checkout, '%Y%m%d') AS INTEGER) AS checkout_date_key,
+             b.checkout - b.checkin AS nights,
+             b.total_amount,
+             b.status = 'cancelled' AS is_cancelled
+      FROM bookings AS b
+      JOIN dim_listing AS d ON d.listing_id = b.listing_id;
+    check:
+      mode: state
+      ordered: true
+      runs: 2
+      labels: [dim_listing, dim_date, fct_bookings, confirmed_nights_by_city_and_weekend]
+      queries:
+        - |
+          SELECT listing_key, listing_id, city, room_type, host_id, is_superhost
+          FROM dim_listing
+          ORDER BY listing_key;
+        - |
+          SELECT COUNT(*), MIN(date_key), MAX(date_key), SUM(is_weekend::INT)
+          FROM dim_date;
+        - |
+          SELECT booking_id, listing_key, guest_id, checkin_date_key, checkout_date_key, nights, total_amount, is_cancelled
+          FROM fct_bookings
+          ORDER BY booking_id;
+        - |
+          SELECT l.city,
+                 d.is_weekend AS checkin_is_weekend,
+                 SUM(CASE WHEN f.is_cancelled = FALSE THEN f.nights ELSE 0 END) AS confirmed_nights
+          FROM fct_bookings AS f
+          JOIN dim_listing AS l ON l.listing_key = f.listing_key
+          JOIN dim_date AS d ON d.date_key = f.checkin_date_key
+          GROUP BY l.city, d.is_weekend
+          ORDER BY l.city, d.is_weekend;
+    hints:
+      - "Comece pelas dimensoes e use a chave natural apenas para procurar a chave substituta no fato."
+      - "Gere o calendario com generate_series e derive yyyymmdd com strftime; nao dependa de dias existentes nas reservas."
+      - "O fato deve manter reservas canceladas e marcar o status como uma flag, porque uma tabela de fatos nao deve perder o evento original."
+    explain: |
+      O grao de cada tabela e a decisao central. `dim_listing` tem uma linha por anuncio, `dim_date` uma linha por dia
+      e `fct_bookings` uma linha por reserva. A chave do anuncio e criada uma vez na dimensao e reutilizada no fato.
+      O calendario e independente da atividade e por isso inclui dias sem reservas. A verificacao roda o script duas
+      vezes para revelar chaves instaveis ou tabelas que acumulam linhas. Um follow-up comum e perguntar como tratar
+      mudancas historicas de cidade ou de superhost: nesse caso a dimensao precisaria de SCD2 e o fato usaria a versao
+      vigente na data relevante.
+
+  - id: model.fanout-trap
+    title: Fix a fan-out revenue query
+    level: medium
+    engine: sql
+    companies: [Amazon, Airbnb, Google]
+    tags: [fan-out, grain, pre-aggregation]
+    minutes: 20
+    tables: [orders, order_items, payments]
+    prompt: |
+      The starter query is a plausible but buggy report. It joins both child tables directly to `orders`, so an order
+      with three items and two payment rows becomes six joined rows.
+
+      For orders placed in June 2026, return one row per customer. An item contributes to revenue only when
+      `quantity > 0 AND unit_price > 0`. Payments means the number of payment rows, regardless of payment status.
+
+      **Output:** `customer_id`, `orders` (distinct orders), `items_revenue` (valid item quantity times unit price,
+      rounded to 2 decimals), and `payments` (payment row count). Order by `customer_id`.
+
+      Explain the fan-out in your approach and fix it by aggregating each child table to the order grain before joining.
+    starter: |
+      SELECT o.customer_id,
+             COUNT(DISTINCT o.order_id) AS orders,
+             ROUND(SUM(CASE WHEN oi.quantity > 0 AND oi.unit_price > 0
+                            THEN oi.quantity * oi.unit_price ELSE 0 END), 2) AS items_revenue,
+             COUNT(p.payment_id) AS payments
+      FROM orders AS o
+      JOIN order_items AS oi ON oi.order_id = o.order_id
+      JOIN payments AS p ON p.order_id = o.order_id
+      WHERE o.order_ts >= TIMESTAMP '2026-06-01'
+        AND o.order_ts < TIMESTAMP '2026-07-01'
+      GROUP BY o.customer_id
+      ORDER BY o.customer_id;
+    solution: |
+      WITH june_orders AS (
+          SELECT order_id, customer_id
+          FROM orders
+          WHERE order_ts >= TIMESTAMP '2026-06-01'
+            AND order_ts < TIMESTAMP '2026-07-01'
+      ), item_by_order AS (
+          SELECT order_id,
+                 SUM(CASE WHEN quantity > 0 AND unit_price > 0
+                          THEN quantity * unit_price ELSE 0 END) AS items_revenue
+          FROM order_items
+          GROUP BY order_id
+      ), payment_by_order AS (
+          SELECT order_id, COUNT(*) AS payments
+          FROM payments
+          GROUP BY order_id
+      )
+      SELECT jo.customer_id,
+             COUNT(DISTINCT jo.order_id) AS orders,
+             ROUND(COALESCE(SUM(ibo.items_revenue), 0), 2) AS items_revenue,
+             COALESCE(SUM(pbo.payments), 0) AS payments
+      FROM june_orders AS jo
+      LEFT JOIN item_by_order AS ibo ON ibo.order_id = jo.order_id
+      LEFT JOIN payment_by_order AS pbo ON pbo.order_id = jo.order_id
+      GROUP BY jo.customer_id
+      ORDER BY jo.customer_id;
+    hints:
+      - "Escreva o grao de cada CTE no comentario: orders fica em order_id, order_items fica em order_id e payments fica em order_id."
+      - "Agregue cada filho antes do join; COUNT(DISTINCT) sozinho nao corrige uma soma que ja foi multiplicada."
+      - "Use LEFT JOIN a partir dos pedidos para nao remover pedidos sem item ou sem pagamento."
+    explain: |
+      O problema nao e apenas contar pedidos. O join de dois relacionamentos 1:N cria o produto entre os filhos no
+      grao do pedido: cada item aparece uma vez para cada pagamento. Por isso a receita e o numero de pagamentos ficam
+      inflados, mesmo que `COUNT(DISTINCT order_id)` pareca correto. As CTEs reduzem os dois filhos para uma linha por
+      order_id antes de combinar os resultados. O mesmo principio vale para fatos em um star schema: nunca some medidas
+      de dois fatos de graos diferentes sem declarar como eles se relacionam.
+
+  - id: model.bridge-amenities
+    title: Model a many-to-many amenity bridge
+    level: medium
+    engine: sql
+    companies: [Airbnb, Meta]
+    tags: [bridge table, many-to-many, surrogate keys]
+    minutes: 20
+    tables: [listings, listing_amenities]
+    prompt: |
+      Normalize the many-to-many listing-to-amenity relationship.
+
+      Create `dim_amenity(amenity_key, amenity)` with one row per distinct amenity and
+      `amenity_key = ROW_NUMBER() OVER (ORDER BY amenity)`. Create
+      `bridge_listing_amenity(listing_id, amenity_key)` with one row per distinct listing-amenity pair.
+
+      Use `CREATE OR REPLACE TABLE` so the script is idempotent.
+
+      **Output:** The script must create both tables. The grader will also run a query through the bridge to count,
+      by city, listings that have both `pool` and `hot_tub`.
+    starter: |
+      -- Build a dimension and a bridge at their stated grains.
+      SELECT 'create dim_amenity and bridge_listing_amenity' AS next_step;
+    solution: |
+      CREATE OR REPLACE TABLE dim_amenity AS
+      SELECT ROW_NUMBER() OVER (ORDER BY amenity) AS amenity_key,
+             amenity
+      FROM (
+          SELECT DISTINCT amenity
+          FROM listing_amenities
+      ) AS distinct_amenities;
+
+      CREATE OR REPLACE TABLE bridge_listing_amenity AS
+      SELECT DISTINCT la.listing_id,
+                      da.amenity_key
+      FROM listing_amenities AS la
+      JOIN dim_amenity AS da ON da.amenity = la.amenity;
+    check:
+      mode: state
+      ordered: true
+      runs: 2
+      labels: [dim_amenity, bridge_listing_amenity, listings_with_pool_and_hot_tub]
+      queries:
+        - |
+          SELECT amenity_key, amenity
+          FROM dim_amenity
+          ORDER BY amenity_key;
+        - |
+          SELECT listing_id, amenity_key
+          FROM bridge_listing_amenity
+          ORDER BY listing_id, amenity_key;
+        - |
+          SELECT l.city, COUNT(*) AS listings
+          FROM (
+              SELECT b.listing_id
+              FROM bridge_listing_amenity AS b
+              JOIN dim_amenity AS a ON a.amenity_key = b.amenity_key
+              WHERE a.amenity IN ('pool', 'hot_tub')
+              GROUP BY b.listing_id
+              HAVING COUNT(DISTINCT a.amenity) = 2
+          ) AS both_amenities
+          JOIN listings AS l ON l.listing_id = both_amenities.listing_id
+          GROUP BY l.city
+          ORDER BY l.city;
+    hints:
+      - "A dimensao deve ter uma linha por nome distinto; a bridge deve ter uma linha por par listing-amenity."
+      - "Crie a chave da dimensao depois de deduplicar os nomes, e depois faca o join pelo nome para popular a bridge."
+      - "Para exigir duas comodidades, filtre os dois nomes e use HAVING COUNT(DISTINCT amenity) = 2 no listing_id."
+    explain: |
+      Uma bridge table representa o relacionamento, nao uma medida. O anuncio pode ter varias comodidades e cada
+      comodidade pode aparecer em muitos anuncios. A chave substituta torna a dimensao compacta e protege o fato de
+      que o texto da comodidade pode mudar. A consulta de verificacao testa a navegacao completa
+      listing -> bridge -> amenity -> listing, em vez de aceitar uma tabela auxiliar que por acaso tenha as contagens
+      certas.
+
+  - id: model.accumulating-snapshot
+    title: Build an accumulating order snapshot
+    level: medium
+    engine: sql
+    companies: [Amazon, Uber]
+    tags: [accumulating snapshot, lifecycle, conditional aggregation]
+    minutes: 20
+    tables: [order_status_events]
+    prompt: |
+      Build an accumulating snapshot from `order_status_events`, with one row per order that has a `paid` event.
+      Orders with no `paid` event must be excluded.
+
+      **Output:** `order_id`, `placed_at`, `paid_at`, `shipped_at`, `delivered_at`, `hours_to_ship`, and
+      `days_to_deliver`. Use the event timestamp for each lifecycle milestone. `hours_to_ship` is the elapsed time
+      from paid to shipped in hours, rounded to 2 decimals, and NULL when the order has not shipped. `days_to_deliver`
+      is the elapsed time from shipped to delivered in days, rounded to 2 decimals, and NULL when the order has not
+      been delivered. Order by `order_id`.
+    starter: |
+      SELECT order_id, status, event_ts
+      FROM order_status_events
+      ORDER BY order_id, event_ts;
+    solution: |
+      WITH snapshot AS (
+          SELECT order_id,
+                 MIN(CASE WHEN status = 'placed' THEN event_ts END) AS placed_at,
+                 MIN(CASE WHEN status = 'paid' THEN event_ts END) AS paid_at,
+                 MIN(CASE WHEN status = 'shipped' THEN event_ts END) AS shipped_at,
+                 MIN(CASE WHEN status = 'delivered' THEN event_ts END) AS delivered_at
+          FROM order_status_events
+          GROUP BY order_id
+          HAVING COUNT(*) FILTER (WHERE status = 'paid') > 0
+      )
+      SELECT order_id,
+             placed_at,
+             paid_at,
+             shipped_at,
+             delivered_at,
+             ROUND(EXTRACT(EPOCH FROM (shipped_at - paid_at)) / 3600.0, 2) AS hours_to_ship,
+             ROUND(EXTRACT(EPOCH FROM (delivered_at - shipped_at)) / 86400.0, 2) AS days_to_deliver
+      FROM snapshot
+      ORDER BY order_id;
+    hints:
+      - "Pivot status para colunas com MIN(CASE WHEN status = ... THEN event_ts END)."
+      - "Use HAVING no grupo para manter somente pedidos que possuem o evento paid."
+      - "Subtracao de timestamps vira segundos com EXTRACT(EPOCH FROM intervalo); deixe a aritmetica operar sobre NULL quando faltar uma etapa."
+    explain: |
+      O accumulating snapshot e adequado quando a mesma entidade avanca por milestones previsiveis. Cada atualizacao
+      preenche uma coluna da linha do pedido, em vez de criar uma nova linha por evento. O `HAVING` e importante porque
+      placed sozinho nao torna um pedido elegivel. `MIN` e defensivo contra reprocessamento ou eventos duplicados; em
+      uma fonte com correcao de eventos, a regra poderia ser escolher o evento valido mais recente. Follow-up: como
+      medir tempo de cancelamento? Adicione uma coluna de milestone sem misturar cancelados com pedidos pagos.
+
+  - id: model.periodic-snapshot
+    title: Build a daily inventory snapshot
+    level: hard
+    engine: sql
+    companies: [Airbnb, Amazon]
+    tags: [periodic snapshot, calendar, occupancy]
+    minutes: 30
+    tables: [listings, bookings]
+    prompt: |
+      Build a daily inventory snapshot for every day in June 2026 and every city in `listings`.
+
+      A listing is live on a day when `created_at <= day`. A listing is booked for that night when it has a
+      `confirmed` booking with `checkin <= day AND day < checkout`. Count each listing at most once per city and day.
+
+      **Output:** `day`, `city`, `live_listings`, `booked_listings`, and `occupancy_pct`, where
+      `occupancy_pct = 100 * booked_listings / live_listings`, rounded to 2 decimals. Include zero-live rows if they
+      occur and return rows ordered by `day`, then `city`. Use a generated calendar rather than relying on booking rows.
+    starter: |
+      SELECT checkin AS day, COUNT(*) AS bookings
+      FROM bookings
+      WHERE status = 'confirmed'
+      GROUP BY checkin
+      ORDER BY day;
+    solution: |
+      WITH calendar AS (
+          SELECT gs::DATE AS day
+          FROM generate_series(DATE '2026-06-01', DATE '2026-06-30', INTERVAL '1 day') AS t(gs)
+      ),
+      cities AS (
+          SELECT DISTINCT city
+          FROM listings
+      ),
+      grid AS (
+          SELECT c.day, ci.city
+          FROM calendar AS c
+          CROSS JOIN cities AS ci
+      )
+      SELECT g.day,
+             g.city,
+             COUNT(DISTINCT CASE
+                 WHEN l.created_at <= g.day THEN l.listing_id
+             END) AS live_listings,
+             COUNT(DISTINCT CASE
+                 WHEN l.created_at <= g.day
+                  AND b.status = 'confirmed'
+                  AND b.checkin <= g.day
+                  AND g.day < b.checkout
+                 THEN l.listing_id
+             END) AS booked_listings,
+             ROUND(
+                 100.0 * COUNT(DISTINCT CASE
+                     WHEN l.created_at <= g.day
+                      AND b.status = 'confirmed'
+                      AND b.checkin <= g.day
+                      AND g.day < b.checkout
+                     THEN l.listing_id
+                 END)
+                 / NULLIF(COUNT(DISTINCT CASE
+                     WHEN l.created_at <= g.day THEN l.listing_id
+                 END), 0),
+                 2
+             ) AS occupancy_pct
+      FROM grid AS g
+      LEFT JOIN listings AS l ON l.city = g.city
+      LEFT JOIN bookings AS b ON b.listing_id = l.listing_id
+      GROUP BY g.day, g.city
+      ORDER BY g.day, g.city;
+    hints:
+      - "Construa primeiro o produto calendario x cidades para garantir uma linha mesmo sem reservas."
+      - "O intervalo da noite e semiaberto: checkin <= day e day < checkout."
+      - "Use COUNT(DISTINCT listing_id) porque a tabela de bookings esta em grao de reserva, enquanto a metrica pede anuncios."
+    explain: |
+      Um periodic snapshot materializa o estado em pontos regulares do tempo. Aqui o grao e cidade-dia, e nao
+      reserva-dia. O calendario e essencial para dias sem atividade; o produto com cidades garante que a ausencia de
+      reservas apareca como zero. A divisao usa anuncios ao vivo como denominador, e a janela semiaberta evita contar
+      a noite do checkout. Em escala, a equipe poderia particionar o snapshot por dia e manter uma tabela incremental,
+      recalculando apenas dias afetados por novos bookings ou correcoes.
+
+  - id: model.design-engagement
+    title: Design a social engagement warehouse
+    level: medium
+    engine: text
+    companies: [Meta, Google]
+    tags: [star schema, engagement, SCD, aggregates]
+    minutes: 30
+    tables: [users, posts, reactions, events]
+    prompt: |
+      Design an analytics data model for a Meta-like social product with posts, reactions, comments, and shares.
+      The model must support daily active users, engagement rate by post type, creator-level metrics, and drill-down
+      from a metric to the underlying events. State the event-time and deduplication assumptions, how late events are
+      handled, and how you would prevent a post with many reactions from inflating creator metrics.
+
+      In the interview, describe the model at warehouse level rather than implementing it. Be explicit about the grain
+      of every fact and dimension, the keys, history requirements, and which aggregates are derived versus canonical.
+    template: |
+      ## Business questions
+
+      ## Grain
+
+      ## Facts
+
+      ## Dimensions
+
+      ## SCD choices
+
+      ## Keys
+
+      ## Aggregates
+
+      ## Trade-offs
+    rubric:
+      - "Defines DAU as distinct users with at least one qualifying event in a calendar day and names the timezone."
+      - "Defines engagement rate precisely, including the denominator and treatment of impressions or views."
+      - "Uses a canonical post-event fact at one row per deduplicated reaction, comment, or share."
+      - "Separates post creation from engagement events and states how deletes or moderation are represented."
+      - "Includes a creator and post dimension with usable attributes such as post type, creator, and creation time."
+      - "Chooses an explicit SCD strategy for user and creator attributes and explains when history matters."
+      - "Uses surrogate keys plus stable source identifiers and declares uniqueness or idempotency rules."
+      - "Explains daily and creator aggregates, their refresh or late-arriving strategy, and how to drill back to facts."
+      - "Addresses fan-out, bot or self-engagement filtering, privacy, and the cost of distinct-user metrics."
+    reference: |
+      ## Business questions
+
+      I would first lock the definitions. DAU is the distinct count of eligible users with at least one deduplicated
+      product event in a reporting timezone. Engagement rate by post type is
+      `engaged posts / eligible posts`, where an engaged post has at least one qualifying reaction, comment, or share
+      during the measurement window. I would publish both post-level rate and user-level engagement metrics so that the
+      denominator is never ambiguous. Creator metrics include posts published, unique engaged users, reactions,
+      comments, shares, and median time from post creation to first engagement.
+
+      ## Grain
+
+      The canonical event fact is one row per deduplicated user action on a post: one reaction, comment, or share. A
+      separate app-event fact is one row per deduplicated user event for DAU, including opens and views. A post is one
+      row in `dim_post`, and a user is one row per version in the historized user dimension. I would not join the two
+      facts directly; both roll up through dimensions or purpose-built aggregates.
+
+      ## Facts
+
+      - `fct_post_engagement`: `engagement_event_key`, `event_id`, `event_ts`, `event_date_key`, `post_key`,
+        `actor_user_key`, `creator_user_key`, `event_type`, `reaction_type`, `comment_id`, `share_id`, `is_self_event`,
+        `source_received_at`, `is_deleted`.
+      - `fct_app_event`: `app_event_key`, `event_id`, `event_ts`, `event_date_key`, `user_key`, `event_name`,
+        `platform`, `session_id`, `source_received_at`, `is_bot`.
+      - `fct_post`: `post_key`, `post_id`, `creator_user_key`, `created_at`, `created_date_key`, `post_type`,
+        `visibility`, `is_deleted`. This is a transaction fact at post creation grain and supplies the denominator.
+
+      Events arrive with a stable source ID. I would deduplicate by source ID, retain the raw payload for replay, and
+      apply tombstones for deleted comments, reactions, or posts instead of silently deleting history.
+
+      ## Dimensions
+
+      - `dim_user`: `user_key`, `user_id`, `country`, `age_group`, `is_verified`, `effective_from`, `effective_to`,
+        `is_current`, `record_source`.
+      - `dim_post`: `post_key`, `post_id`, `creator_user_key`, `post_type`, `created_at`, `created_date_key`,
+        `visibility`, `language`, `is_deleted`.
+      - `dim_date`: `date_key`, `date`, `week`, `month`, `quarter`, `year`, `day_of_week`, `is_weekend`.
+      - Small controlled dimensions such as `dim_event_type` or `dim_platform` are optional; stable codes can remain
+        on the facts if they are genuinely low cardinality.
+
+      ## SCD choices
+
+      I would use SCD2 for user attributes used in historical segmentation, such as country, age group, and verified
+      status. The fact stores the user version key resolved at event time. For mutable post moderation state, I would
+      retain the current state on `dim_post` and record delete or moderation changes in an audit stream; if historical
+      visibility is a reporting requirement, version `dim_post` as SCD2 as well. Creator identity is the stable user
+      ID, not a copied display name.
+
+      ## Keys
+
+      Warehouse keys are integer or bigint surrogate keys generated by the warehouse. `user_id`, `post_id`, and source
+      event IDs remain stable natural identifiers. Enforce uniqueness on `fct_post_engagement.event_id` and on the
+      `(post_id, actor_user_id)` pair for reaction types where product rules allow only one current reaction. Use a
+      date key for partitioning and retain event timestamps for ordering and latency analysis.
+
+      ## Aggregates
+
+      - `agg_daily_dau`: `date_key`, `platform`, `country`, `dau`, and optionally `new_dau`; compute distinct users from
+        the app-event fact after bot and test-account filters.
+      - `agg_daily_post_engagement`: `date_key`, `post_type`, `posts_created`, `posts_with_engagement`, `engaged_users`,
+        `reactions`, `comments`, `shares`, and `engagement_rate`.
+      - `agg_creator_day`: `date_key`, `creator_user_key`, `posts_created`, `unique_engaged_users`, `reactions`,
+        `comments`, `shares`, and `engaged_post_rate`.
+
+      These are derived, rebuildable tables. Reprocess a watermark plus a lateness window, then replace affected date
+      partitions. Keep the canonical facts so any metric can be audited back to event IDs.
+
+      ## Trade-offs
+
+      A single wide event fact is simpler for exploration, but separate app and post-event facts make grain and access
+      control clearer. Exact DAU is expensive at scale, so I would offer a daily exact aggregate and approximate sketches
+      for exploratory dashboards, with the error bound documented. Streaming ingestion gives fresh counts but needs
+      idempotency and late-event correction; a batch backfill remains the source of truth. I would exclude self-engagement,
+      bot traffic, and private or deleted content according to a versioned metric policy, and restrict actor-level data
+      with privacy controls.
+
+  - id: model.design-rides-marketplace
+    title: Design an Uber marketplace model
+    level: hard
+    engine: text
+    companies: [Uber, Lyft]
+    tags: [marketplace, lifecycle, SCD2, supply and demand]
+    minutes: 45
+    tables: [drivers, trips]
+    prompt: |
+      Design the analytics data model for a ride-hailing marketplace such as Uber. It must support trip lifecycle
+      reporting, driver and vehicle history, surge pricing, rider and driver cancellations, marketplace supply hours,
+      dispatch funnel analysis, and city-hour operational dashboards.
+
+      Cover event-time versus processing-time, retries and duplicate lifecycle events, trips with no driver, overlapping
+      driver availability intervals, currency and fare adjustments, and how historical driver attributes are preserved.
+      Explain how the model supports both an operational near-real-time view and trustworthy financial reporting.
+    template: |
+      ## Business questions
+
+      ## Grain
+
+      ## Facts
+
+      ## Dimensions
+
+      ## SCD choices
+
+      ## Keys
+
+      ## Aggregates
+
+      ## Trade-offs
+    rubric:
+      - "Defines the trip grain and distinguishes requested, dispatched, matched, pickup, dropoff, completed, and cancelled states."
+      - "Models lifecycle events separately from the current trip state and provides an ordering or version rule."
+      - "Includes driver, vehicle, rider, city, zone, date, and service type dimensions with relevant attributes."
+      - "Uses SCD2 for driver attributes that affect historical analysis, including vehicle, city, and rating."
+      - "Represents surge or quote pricing at a stated grain and preserves quoted, charged, and adjusted amounts."
+      - "Separates rider cancellations, driver cancellations, no-driver outcomes, and operational failure reasons."
+      - "Defines supply hours from non-overlapping driver availability or online intervals and explains interval repair."
+      - "Uses stable event IDs, trip IDs, surrogate keys, idempotent ingestion, and event-time watermarks."
+      - "Provides city-hour aggregates for requests, matches, ETAs, completion, wait time, utilization, and earnings."
+      - "Discusses reconciliation to payments, currency, privacy, late data, and the latency versus correctness trade-off."
+    reference: |
+      ## Business questions
+
+      I would define the primary metrics before drawing tables: request-to-match rate, match-to-completion rate,
+      rider and driver cancellation rates, pickup ETA accuracy, median wait time, utilization, gross bookings, driver
+      earnings, and contribution margin. Every metric needs a population and an event-time window. A trip with no driver
+      is a valid demand outcome, not a missing trip.
+
+      ## Grain
+
+      The core trip fact has one row per rider trip request. It stores the current lifecycle outcome and immutable
+      request identifiers. A separate lifecycle event fact has one row per `(trip_id, lifecycle_event_id)` and captures
+      all state transitions. A pricing fact has one row per quote or repricing attempt, and a supply interval fact has
+      one row per repaired driver online interval. I would never infer supply hours from completed trips.
+
+      ## Facts
+
+      - `fct_trip`: `trip_key`, `trip_id`, `rider_key`, `requested_driver_key`, `matched_driver_key`, `city_key`,
+        `service_type_key`, `request_ts`, `match_ts`, `pickup_ts`, `dropoff_ts`, `completed_ts`, `cancelled_ts`,
+        `status`, `cancel_reason_key`, `distance_km`, `duration_seconds`, `quoted_fare_local`, `charged_fare_local`,
+        `currency_key`, `surge_quote_key`, `source_updated_at`.
+      - `fct_trip_lifecycle_event`: `lifecycle_event_key`, `event_id`, `trip_key`, `event_type`, `event_ts`,
+        `received_at`, `driver_key`, `city_key`, `sequence_number`, `reason_key`, `raw_status`.
+      - `fct_pricing_quote`: `quote_key`, `quote_id`, `trip_key`, `quoted_at`, `city_key`, `service_type_key`,
+        `base_fare`, `surge_multiplier`, `estimated_fare`, `currency_key`, `is_final_quote`.
+      - `fct_driver_supply_interval`: `interval_key`, `driver_key`, `city_key`, `zone_key`, `online_start_ts`,
+        `online_end_ts`, `source_interval_id`, `overlap_repair_version`.
+      - `fct_payment`: `payment_key`, `trip_key`, `payment_id`, `charged_at`, `gross_amount`, `tax_amount`,
+        `refund_amount`, `currency_key`, `payment_status`, `settlement_date_key`.
+
+      Lifecycle events are append-only and deduplicated by event ID. The trip snapshot is rebuilt from the ordered event
+      stream using a state machine. Invalid transitions are quarantined instead of being silently accepted.
+
+      ## Dimensions
+
+      - `dim_driver`: `driver_key`, `driver_id`, `vehicle_key`, `city_key`, `rating`, `driver_status`, `effective_from`,
+        `effective_to`, `is_current`.
+      - `dim_vehicle`: `vehicle_key`, `vehicle_id`, `vehicle_type`, `make`, `model`, `year`, `effective_from`,
+        `effective_to`, `is_current`.
+      - `dim_rider`: `rider_key`, `rider_id`, `signup_date_key`, `home_city_key`, `risk_segment`.
+      - `dim_city`: `city_key`, `city_id`, `city_name`, `country`, `timezone`, `effective_from`, `effective_to`,
+        `is_current`.
+      - `dim_zone`: `zone_key`, `zone_id`, `city_key`, `zone_name`, `geometry_version`.
+      - `dim_service_type`: `service_type_key`, `service_type`, `vehicle_class`, `commission_rule`.
+      - `dim_cancel_reason`, `dim_currency`, and `dim_date` for controlled reason codes, money conversion, and calendar
+        reporting.
+
+      ## SCD choices
+
+      Driver, vehicle, city assignment, and rating are SCD2 attributes when they affect historical supply or quality
+      analysis. The trip stores the driver version active at match time and the city version active at request time. A
+      current driver view can be a Type 1 projection for operations, while the warehouse keeps the full versions. Ratings
+      may also be modeled as a time-varying fact if every rating observation matters rather than only the value on a
+      driver version.
+
+      ## Keys
+
+      Use warehouse surrogate keys for dimensions and stable source IDs for trip, driver, event, quote, payment, and
+      interval identifiers. Enforce uniqueness on source event IDs and quote IDs. Store both UTC timestamps and the
+      reporting timezone through `dim_city`; derive local date and hour only after resolving the city. Money is stored as
+      decimal in its original currency and converted with an effective-dated FX dimension for finance reporting.
+
+      ## Aggregates
+
+      - `agg_city_hour_marketplace`: city, local hour, service type, requests, matched trips, completed trips,
+        rider cancellations, driver cancellations, no-driver trips, match rate, completion rate, median pickup ETA,
+        median wait, online supply hours, engaged supply hours, utilization, and surge distribution.
+      - `agg_driver_day`: driver version, day, online hours, engaged hours, trips, cancellations, earnings, distance,
+        and rating observations.
+      - `agg_finance_day`: completed trips, gross bookings, commissions, refunds, taxes, and settled cash by currency.
+
+      Compute supply hours from normalized, non-overlapping intervals per driver and local hour. Cap or flag impossible
+      overlaps instead of double-counting them. Rebuild recent partitions when late events arrive, and publish a frozen
+      finance view only after payment reconciliation closes.
+
+      ## Trade-offs
+
+      The event fact preserves auditability and supports new metrics, but it costs more storage and requires a state
+      machine. The trip snapshot makes dashboards fast and easy to consume. A streaming layer can expose provisional
+      city-hour metrics within seconds; a batch correction layer handles late events, refunds, and event reordering.
+      Keeping quote and payment facts separate avoids confusing a forecast with a charge. Privacy controls should limit
+      rider and driver identifiers, and retention should be shorter for precise location data than for aggregate finance
+      facts.
+
+  - id: model.airbnb-star-whiteboard
+    title: Airbnb booking, search, and review star schema
+    level: hard
+    engine: text
+    companies: [Airbnb, Amazon, Google]
+    tags: [star schema, whiteboard, search funnel, reviews]
+    minutes: 60
+    tables: [hosts, listings, bookings, reviews, listing_amenities]
+    prompt: |
+      This is an Airbnb signature round: design a star schema from a blank page in 60 minutes for bookings, search, and
+      reviews, then write three analytical queries against your model.
+
+      The model must support booking conversion by search, listing occupancy and revenue, host performance, cancellation
+      analysis, review outcomes, and amenity-level slicing. State the grain of every fact, how a search is connected to a
+      later booking without inventing attribution, how you handle slowly changing listing and host attributes, and which
+      metrics require a calendar snapshot.
+
+      In the final ten minutes, provide DDL or precise table definitions and write three queries: monthly confirmed
+      bookings and revenue by city, search-to-booking conversion by month, and average review rating by room type. Make
+      the assumptions and attribution window explicit.
+    template: |
+      ## Business questions
+
+      ## Grain
+
+      ## Facts
+
+      ## Dimensions
+
+      ## SCD choices
+
+      ## Keys
+
+      ## Aggregates
+
+      ## Trade-offs
+
+      ## DDL
+
+      ## Query 1
+
+      ## Query 2
+
+      ## Query 3
+    rubric:
+      - "States a precise grain for booking, search, review, listing snapshot, and any bridge or event fact."
+      - "Separates confirmed, cancelled, and attempted bookings and defines which status counts for revenue and occupancy."
+      - "Models search impressions or sessions well enough to calculate conversion without joining searches directly to all bookings."
+      - "Defines an explicit attribution key and window, with an honest treatment of unattributed bookings."
+      - "Includes listing, host, guest, date, city, room type, and amenity dimensions or bridges."
+      - "Uses SCD2 or an equivalent effective-dated strategy for listing and host attributes that affect historical facts."
+      - "Uses surrogate keys, stable source IDs, uniqueness constraints, and idempotent loading rules."
+      - "Explains occupancy as a night-level metric and identifies when a periodic inventory snapshot is needed."
+      - "Writes three correct queries with stated filters, joins, denominators, and rounding."
+      - "Discusses late reviews, booking corrections, search scale, privacy, and the trade-off between flexibility and performance."
+    reference: |
+      ## Business questions
+
+      The model should answer confirmed booking and revenue trends, occupancy by listing and city, search funnel
+      conversion, cancellation rates, host quality, and review outcomes. I define a booking as confirmed only after the
+      booking service emits a confirmed event. Revenue is the final charged booking amount, while occupancy is confirmed
+      listing-nights. A search converts when a confirmed booking for a listing is created within 30 days of the search
+      session and the listing was shown in that session. Bookings without a trustworthy search token remain in an
+      unattributed bucket rather than being forced into a search.
+
+      ## Grain
+
+      - `fct_booking` is one row per booking, with one current outcome and immutable booking ID.
+      - `fct_booking_status_event` is one row per booking status event for audit and lifecycle analysis.
+      - `fct_search_session` is one row per search session; `bridge_search_listing` is one row per listing impression in
+        that session, including position and whether it was clicked.
+      - `fct_review` is one row per booking review.
+      - `fct_listing_night_snapshot` is one row per listing per date and is built only when daily inventory metrics are
+        required. It records live, booked, blocked, and available states.
+      - `bridge_listing_amenity` is one row per listing-amenity pair.
+
+      ## Facts
+
+      - `fct_booking(booking_key, booking_id, listing_key, host_key, guest_key, booked_at, checkin_date_key,
+        checkout_date_key, nights, status_key, total_amount, currency_key, cancellation_reason_key, search_session_key)`
+      - `fct_booking_status_event(booking_event_key, event_id, booking_key, status_key, event_ts, received_at)`
+      - `fct_search_session(search_session_key, search_id, guest_key, searched_at, checkin_date_key, checkout_date_key,
+        guests, city_key, device_key, attribution_eligible_until)`
+      - `bridge_search_listing(search_session_key, listing_key, impression_position, shown_at, clicked_at, rank_model)
+      - `fct_review(review_key, review_id, booking_key, listing_key, host_key, guest_key, review_date_key, rating,
+        cleanliness_rating, communication_rating, is_published)`
+      - `fct_listing_night_snapshot(date_key, listing_key, city_key, is_live, is_booked, is_blocked, is_available)`
+
+      Search facts are append-only and deduplicated by search ID and impression event ID. A booking can point to at most
+      one attributed search session. A separate status-event fact prevents a late cancellation or correction from
+      overwriting the lifecycle history.
+
+      ## Dimensions
+
+      - `dim_listing(listing_key, listing_id, host_key, city_key, room_type_key, nightly_price, effective_from,
+        effective_to, is_current)`
+      - `dim_host(host_key, host_id, host_type, country, is_superhost, effective_from, effective_to, is_current)`
+      - `dim_guest(guest_key, guest_id, country, signup_date_key, effective_from, effective_to, is_current)`
+      - `dim_city(city_key, city_id, city_name, country, timezone)`
+      - `dim_room_type(room_type_key, room_type)`
+      - `dim_amenity(amenity_key, amenity)` plus `bridge_listing_amenity(listing_key, amenity_key)`
+      - `dim_date(date_key, date, year, month, week, day_of_week, is_weekend)`
+      - `dim_status`, `dim_cancellation_reason`, and `dim_device` for controlled reporting values.
+
+      ## SCD choices
+
+      Listing city, room type, host assignment, nightly price, and host superhost status are SCD2 attributes when the
+      business wants historical metrics to reflect what was true at booking time. The booking stores the listing and host
+      version keys resolved at booking time. A current operational listing view can expose only `is_current = true`.
+      Reviews are late-arriving facts and should use the review publication timestamp for reporting availability while
+      retaining the stay dates from the booking.
+
+      ## Keys
+
+      Generate surrogate integer keys for dimensions and retain `listing_id`, `host_id`, `booking_id`, `search_id`, and
+      `review_id` as stable source identifiers. Enforce one canonical review per review ID and one booking per booking
+      ID. Dates use integer `yyyymmdd` keys; timestamps remain available for attribution windows and latency analysis.
+      Currency and exchange-rate keys keep local amounts auditable.
+
+      ## Aggregates
+
+      `agg_city_month_booking` stores confirmed bookings, booked nights, gross revenue, cancellations, and average
+      nightly amount by city and month. `agg_search_month` stores search sessions, listing impressions, attributed
+      booking sessions, and conversion rate by city, device, and month. `agg_host_month` stores active listings, booked
+      nights, revenue, review count, average rating, and cancellation rate. Occupancy comes from the night snapshot or an
+      equivalent generated calendar joined to confirmed bookings; booking rows alone cannot represent zero-inventory or
+      empty nights.
+
+      ## Trade-offs
+
+      Keeping raw search impressions gives flexible funnel analysis but is high volume, so retain detailed data at a
+      controlled horizon and publish aggregates for long-term reporting. SCD2 preserves historical truth but makes current
+      joins more complex. Search attribution is useful for product analysis but is not a finance-grade causal measure;
+      publish the attribution rule and the unattributed population. Snapshots cost storage and recomputation, but they
+      make occupancy and availability definitions stable and fast.
+
+      ## DDL
+
+      ```sql
+      CREATE TABLE dim_date (
+          date_key INTEGER PRIMARY KEY,
+          date DATE NOT NULL,
+          year INTEGER NOT NULL,
+          month INTEGER NOT NULL,
+          week INTEGER NOT NULL,
+          day_of_week INTEGER NOT NULL,
+          is_weekend BOOLEAN NOT NULL
+      );
+
+      CREATE TABLE dim_city (
+          city_key BIGINT PRIMARY KEY,
+          city_id VARCHAR NOT NULL,
+          city_name VARCHAR NOT NULL,
+          country VARCHAR NOT NULL,
+          timezone VARCHAR NOT NULL
+      );
+
+      CREATE TABLE dim_listing (
+          listing_key BIGINT PRIMARY KEY,
+          listing_id BIGINT NOT NULL,
+          host_key BIGINT NOT NULL,
+          city_key BIGINT NOT NULL,
+          room_type_key BIGINT NOT NULL,
+          nightly_price DECIMAL(12, 2),
+          effective_from TIMESTAMP NOT NULL,
+          effective_to TIMESTAMP,
+          is_current BOOLEAN NOT NULL
+      );
+
+      CREATE TABLE dim_host (
+          host_key BIGINT PRIMARY KEY,
+          host_id BIGINT NOT NULL,
+          host_type VARCHAR,
+          country VARCHAR,
+          is_superhost BOOLEAN,
+          effective_from TIMESTAMP NOT NULL,
+          effective_to TIMESTAMP,
+          is_current BOOLEAN NOT NULL
+      );
+
+      CREATE TABLE fct_booking (
+          booking_key BIGINT PRIMARY KEY,
+          booking_id BIGINT NOT NULL,
+          listing_key BIGINT NOT NULL,
+          host_key BIGINT NOT NULL,
+          guest_key BIGINT NOT NULL,
+          booked_at TIMESTAMP NOT NULL,
+          checkin_date_key INTEGER NOT NULL,
+          checkout_date_key INTEGER NOT NULL,
+          nights INTEGER NOT NULL,
+          status_key BIGINT NOT NULL,
+          total_amount DECIMAL(14, 2),
+          currency_key BIGINT,
+          cancellation_reason_key BIGINT,
+          search_session_key BIGINT
+      );
+
+      CREATE TABLE fct_search_session (
+          search_session_key BIGINT PRIMARY KEY,
+          search_id VARCHAR NOT NULL,
+          guest_key BIGINT,
+          searched_at TIMESTAMP NOT NULL,
+          checkin_date_key INTEGER,
+          checkout_date_key INTEGER,
+          guests INTEGER,
+          city_key BIGINT,
+          device_key BIGINT,
+          attribution_eligible_until TIMESTAMP
+      );
+
+      CREATE TABLE bridge_search_listing (
+          search_session_key BIGINT NOT NULL,
+          listing_key BIGINT NOT NULL,
+          impression_position INTEGER,
+          shown_at TIMESTAMP NOT NULL,
+          clicked_at TIMESTAMP,
+          rank_model VARCHAR,
+          PRIMARY KEY (search_session_key, listing_key, shown_at)
+      );
+
+      CREATE TABLE fct_review (
+          review_key BIGINT PRIMARY KEY,
+          review_id BIGINT NOT NULL,
+          booking_key BIGINT NOT NULL,
+          listing_key BIGINT NOT NULL,
+          host_key BIGINT NOT NULL,
+          guest_key BIGINT NOT NULL,
+          review_date_key INTEGER NOT NULL,
+          rating DECIMAL(3, 2),
+          cleanliness_rating DECIMAL(3, 2),
+          communication_rating DECIMAL(3, 2),
+          is_published BOOLEAN NOT NULL
+      );
+      ```
+
+      ## Query 1
+
+      Confirmed bookings and revenue by city and calendar month:
+
+      ```sql
+      SELECT d.year,
+             d.month,
+             c.city_name AS city,
+             COUNT(*) AS confirmed_bookings,
+             ROUND(SUM(b.total_amount), 2) AS revenue
+      FROM fct_booking AS b
+      JOIN dim_listing AS l ON l.listing_key = b.listing_key
+      JOIN dim_city AS c ON c.city_key = l.city_key
+      JOIN dim_date AS d ON d.date_key = b.checkin_date_key
+      JOIN dim_status AS s ON s.status_key = b.status_key
+      WHERE s.status = 'confirmed'
+      GROUP BY d.year, d.month, c.city_name
+      ORDER BY d.year, d.month, c.city_name;
+      ```
+
+      ## Query 2
+
+      Search-to-booking conversion by month, using a 30-day attribution window and counting distinct sessions:
+
+      ```sql
+      SELECT DATE_TRUNC('month', s.searched_at)::DATE AS month,
+             COUNT(DISTINCT s.search_session_key) AS searches,
+             COUNT(DISTINCT CASE WHEN b.booking_key IS NOT NULL THEN s.search_session_key END) AS converted_searches,
+             ROUND(
+                 100.0 * COUNT(DISTINCT CASE WHEN b.booking_key IS NOT NULL THEN s.search_session_key END)
+                 / NULLIF(COUNT(DISTINCT s.search_session_key), 0),
+                 2
+             ) AS conversion_pct
+      FROM fct_search_session AS s
+      LEFT JOIN fct_booking AS b
+        ON b.search_session_key = s.search_session_key
+       AND b.booked_at >= s.searched_at
+       AND b.booked_at < s.searched_at + INTERVAL '30 days'
+      GROUP BY 1
+      ORDER BY 1;
+      ```
+
+      ## Query 3
+
+      Average published review rating by room type, with review rows counted once:
+
+      ```sql
+      SELECT rt.room_type,
+             COUNT(*) AS reviews,
+             ROUND(AVG(r.rating), 2) AS avg_rating
+      FROM fct_review AS r
+      JOIN dim_listing AS l ON l.listing_key = r.listing_key
+      JOIN dim_room_type AS rt ON rt.room_type_key = l.room_type_key
+      WHERE r.is_published
+      GROUP BY rt.room_type
+      ORDER BY rt.room_type;
+      ```
+    hints:
+      - "Comece declarando o grao em uma frase para cada fato; isso evita que search impressions e bookings sejam misturados."
+      - "Ocupacao e uma metrica por noite, entao um calendario ou snapshot diario e necessario para representar noites vazias."
+      - "Para conversao, escolha uma janela e uma chave de atribuicao; bookings sem token de busca devem ficar sem atribuicao."
+    explain: |
+      Esta rodada avalia comunicacao e modelagem tanto quanto SQL. Diga o grao antes das tabelas e diferencie fatos de
+      processo, como booking e review, de fatos de evento, como search impression e booking status. O ponto mais comum
+      de erro e conectar todas as impresses a todos os bookings e criar uma conversao artificial. Uma janela explicita,
+      uma chave de sessao e uma regra para casos sem atribuicao tornam o resultado defensavel. Para ocupacao, explique
+      por que checkin/checkout precisam ser expandidos para noites ou comparados a um snapshot; uma contagem de reservas
+      por mes nao mede inventario.

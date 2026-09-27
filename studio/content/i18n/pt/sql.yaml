@@ -1,0 +1,344 @@
+exercises:
+  sql.monthly-revenue:
+    title: Receita mensal
+    prompt: |
+      Financeiro quer um relatório de receita mensal para **2025**.
+
+      Considere apenas pedidos com status `delivered` ou `shipped`, e apenas itens de linha válidos
+      (`quantity > 0` e `unit_price > 0`). A receita de um item de linha é `quantity * unit_price`.
+
+      **Saída:** `month` (primeiro dia do mês, DATE), `orders` (quantidade de pedidos distintos),
+      `revenue` (arredondada para 2 casas decimais). Uma linha por mês, ordenada por mês.
+  sql.dup-emails:
+    title: E-mails duplicados
+    prompt: |
+      O marketing suspeita que o mesmo e-mail foi usado para criar mais de uma conta.
+      Dois e-mails são iguais quando coincidem depois de remover espaços e converter para minúsculas.
+
+      **Saída:** `email` (normalizado), `accounts` (quantidade de clientes que o utilizam). Apenas e-mails usados por
+      mais de um cliente. Ignore clientes sem e-mail. Ordene por `accounts` desc e depois por `email`.
+  sql.customers-no-orders:
+    title: Clientes que nunca fizeram um pedido
+    prompt: |
+      Liste os clientes que **nunca fizeram um pedido** (de qualquer status).
+
+      **Saída:** `customer_id`, `name`, `country`. Ordene por `customer_id`.
+  sql.acceptance-rate:
+    title: Taxa de aceitação de solicitações de amizade
+    prompt: |
+      Para solicitações de amizade **enviadas** entre 2026-06-01 e 2026-06-07 (inclusive), calcule a taxa diária
+      de aceitação. Uma solicitação é aceita quando `accepted_at` não é nulo (independentemente de quando foi aceita).
+
+      **Saída:** `sent_date`, `requests`, `accepted`, `acceptance_rate` (accepted / requests, arredondada para 2).
+      Ordene por `sent_date`.
+  sql.ctr-by-ad:
+    title: Taxa de cliques por anúncio
+    prompt: |
+      Calcule o CTR de cada anúncio em junho de 2026. CTR = cliques / impressões.
+      Considere apenas anúncios com **pelo menos 100 impressões**.
+
+      **Saída:** `ad_id`, `advertiser`, `impressions`, `clicks`, `ctr_pct` (100 * clicks / impressions,
+      arredondado para 2). Ordene por `ctr_pct` desc.
+  sql.second-salary:
+    title: Segundo maior salário por departamento
+    prompt: |
+      Para **cada departamento**, retorne o segundo maior salário **distinto**.
+      Departamentos com menos de dois salários distintos ainda devem aparecer, com NULL.
+
+      **Saída:** `dept_name`, `second_highest_salary`. Ordene por `dept_name`.
+  sql.top3-products:
+    title: 3 principais produtos por categoria
+    prompt: |
+      Para cada categoria, encontre os 3 principais produtos por **receita de 2025** em pedidos `delivered`
+      (apenas itens válidos: `quantity > 0 AND unit_price > 0`). Se houver empate entre produtos, eles compartilham a posição.
+
+      **Saída:** `category`, `product_name`, `revenue` (arredondada para 2), `rnk` (1..3, densa).
+      Ordene por `category`, `rnk`.
+  sql.dau-rolling:
+    title: DAU com média móvel de 7 dias
+    prompt: |
+      Calcule os **usuários ativos diários** (usuários distintos com qualquer evento) para cada dia de **junho de 2026** e
+      a média móvel de DAU de 7 dias (o próprio dia mais os 6 dias anteriores).
+      A janela móvel de 1º de junho deve usar os últimos dias de maio.
+
+      **Saída:** `day`, `dau`, `dau_7d_avg` (arredondada para 2). Ordene por `day`.
+  sql.cancel-rate-city:
+    title: Taxa de cancelamento por cidade
+    prompt: |
+      Para viagens **solicitadas no Q2 de 2026** (abril a junho), calcule por cidade:
+      o total de viagens solicitadas, o percentual de cancelamento (canceladas pelo passageiro **ou** pelo motorista) e a
+      tarifa média das viagens concluídas.
+
+      **Saída:** `city`, `trips`, `cancel_pct` (arredondado para 2), `avg_completed_fare` (arredondado para 2).
+      Ordene por `cancel_pct` desc.
+  sql.fare-percentiles:
+    title: Tarifa mediana e p90 por cidade
+    prompt: |
+      Para viagens **concluídas** solicitadas em junho de 2026, calcule por cidade a tarifa mediana e o percentil 90
+      da tarifa (percentil contínuo/interpolado).
+
+      **Saída:** `city`, `median_fare`, `p90_fare` (ambas arredondadas para 2). Ordene por `city`.
+  sql.crossed-1000:
+    title: Quando cada cliente ultrapassou $1,000?
+    prompt: |
+      O valor do pedido = soma de `quantity * unit_price` dos seus itens válidos (`quantity > 0 AND unit_price > 0`).
+      Considere apenas pedidos `delivered`, em ordem cronológica (`order_ts`, depois `order_id`).
+
+      Para cada cliente cujo **gasto acumulado atinge pelo menos 1000**, retorne a data do pedido
+      que fez o gasto acumulado ultrapassar 1000 e quantos pedidos entregues foram necessários.
+
+      **Saída:** `customer_id`, `crossed_on` (DATE), `orders_to_cross`. Ordene por `customer_id`.
+  sql.yoy-bookings:
+    title: Reservas ano a ano
+    prompt: |
+      Compare a quantidade de reservas (qualquer status) por **mês de check-in** entre o primeiro semestre de 2025
+      e o primeiro semestre de 2026.
+
+      **Saída:** `month_num` (1..6), `bookings_2025`, `bookings_2026`, `yoy_pct`
+      (100 * (2026 - 2025) / 2025, arredondado para 2). Ordene por `month_num`.
+  sql.top-host-ratings:
+    title: Hosts mais bem avaliados
+    prompt: |
+      Encontre hosts com **pelo menos 20 avaliações** em todos os seus anúncios e com **nota média >= 4.5**.
+
+      **Saída:** `host_id`, `host_name`, `is_superhost`, `reviews`, `avg_rating` (arredondada para 2).
+      Ordene por `avg_rating` desc e `host_id`.
+  sql.genre-top-title:
+    title: Título principal por gênero e sua participação
+    prompt: |
+      Usando todas as visualizações, encontre para cada gênero o título com o maior total de minutos assistidos e a
+      participação que ele representa nos minutos do gênero. Em caso de empate, escolha o menor `title_id`.
+
+      **Saída:** `genre`, `title`, `minutes`, `share_pct` (100 * minutos do título / minutos do gênero, arredondado para 2).
+      Ordene por `genre`.
+  sql.movie-completion:
+    title: Taxa de conclusão de filmes por gênero
+    prompt: |
+      Uma visualização de um **filme** é *concluída* quando `minutes_watched >= 0.9 * runtime_min`.
+      Calcule por gênero (apenas filmes) a quantidade de visualizações e o percentual de conclusão.
+
+      **Saída:** `genre`, `views`, `completion_pct` (arredondado para 2). Ordene por `completion_pct` desc.
+  sql.cross-platform:
+    title: Usuários multiplataforma apenas no mobile
+    prompt: |
+      Encontre os usuários que, em **junho de 2026**, usaram **tanto** `ios` quanto `android`, mas **nunca** `web`.
+
+      **Saída:** `user_id`. Ordene por `user_id`.
+  sql.new-user-retention:
+    title: Retenção D1 e D7 de novos usuários
+    prompt: |
+      As coortes são formadas pelos usuários por `signup_date`, para cadastros entre **2026-06-01 e 2026-06-20**.
+      Um usuário tem retenção *D1* se tiver algum evento em `signup_date + 1 day`, e retenção *D7* se tiver
+      algum evento em `signup_date + 7 days`.
+
+      **Saída:** `signup_date`, `new_users`, `d1_pct`, `d7_pct` (percentuais arredondados para 2).
+      Ordene por `signup_date`.
+  sql.cohort-matrix:
+    title: Matriz mensal de retenção por coorte
+    prompt: |
+      A coorte de um cliente é o mês do seu **primeiro pedido não cancelado**. Para coortes de 2025
+      (janeiro a dezembro), calcule o percentual da coorte que fez um pedido não cancelado
+      1, 2 e 3 meses depois do mês da coorte.
+
+      **Saída:** `cohort_month` (DATE, primeiro dia), `cohort_size`, `m1_pct`, `m2_pct`, `m3_pct`
+      (arredondados para 2). Ordene por `cohort_month`.
+  sql.sessionize:
+    title: Criar sessões no clickstream
+    prompt: |
+      Usando eventos de **2026-06-01 a 2026-06-07** (inclusive), divida a atividade de cada usuário em sessões:
+      uma nova sessão começa no primeiro evento do usuário ou quando passam mais de **30 minutos** desde o evento
+      anterior. A duração da sessão = último evento - primeiro evento da sessão, em minutos.
+
+      **Saída:** `user_id`, `sessions`, `avg_session_minutes` (arredondada para 2), apenas para usuários com
+      **pelo menos 3 sessões**. Ordene por `user_id`.
+  sql.consecutive-days:
+    title: Clientes com 3+ dias consecutivos de pedidos
+    prompt: |
+      Encontre clientes que fizeram pedidos não cancelados em **pelo menos 3 dias consecutivos do calendário**.
+      Informe a **maior** sequência de cada cliente (se duas sequências empatarem, escolha a mais antiga).
+
+      **Saída:** `customer_id`, `streak_start` (DATE), `streak_days`. Ordene por `customer_id`.
+  sql.org-headcount:
+    title: Total de subordinados de cada gestor
+    prompt: |
+      Para cada funcionário que gerencia pelo menos uma pessoa, retorne quantos subordinados diretos ele tem e o
+      **total** de pessoas abaixo dele na hierarquia (diretas e indiretas).
+
+      **Saída:** `emp_id`, `name`, `direct_reports`, `total_reports`. Ordene por `total_reports` desc, `emp_id`.
+  sql.max-concurrent-trips:
+    title: Pico de viagens simultâneas
+    prompt: |
+      Considere viagens **concluídas** cujo `pickup_at` esteja em **junho de 2026**. Cada viagem está em andamento de
+      `pickup_at` (inclusive) a `dropoff_at` (exclusive): uma viagem que termina no mesmo instante em que outra começa
+      não se sobrepõe a ela.
+
+      **Saída:** `city`, `max_concurrent` (a quantidade máxima de viagens em andamento ao mesmo tempo) e
+      `first_peak_at` (o primeiro instante em que o máximo foi atingido). Ordene por `city`.
+  sql.occupancy:
+    title: Taxa de ocupação de junho por cidade
+    prompt: |
+      Ocupação de junho de 2026 por cidade. Apenas anúncios criados **antes de 2026-06-01** contam como disponíveis
+      (todos os dias de junho: 30 noites cada). Uma reserva **confirmada** ocupa as noites de `checkin`
+      (inclusive) a `checkout` (exclusive); conte apenas as noites que caem dentro de junho.
+
+      **Saída:** `city`, `listings`, `booked_nights`, `occupancy_pct` (100 * booked_nights / (listings * 30),
+      arredondado para 2). Ordene por `city`.
+  sql.mutual-friends:
+    title: Pessoas que você talvez conheça
+    prompt: |
+      Amizade = uma solicitação de amizade **aceita** (em qualquer direção). Recomende ao **usuário 7**
+      as 5 pessoas que não são suas amigas (e não são o usuário 7) com o maior número de **amigos em comum**.
+      Em caso de empate, use o menor ID de usuário.
+
+      **Saída:** `candidate_id`, `mutual_friends`, nessa ordem de classificação (a ordem é verificada).
+  sql.channel-revenue-share:
+    title: Participação da receita por canal
+    prompt: |
+      Financeiro quer a participação da receita de pedidos atendidos gerada por cada canal no **primeiro semestre de 2026**.
+
+      Inclua apenas pedidos com status `delivered` ou `shipped`, e apenas itens de linha com `quantity > 0` e
+      `unit_price > 0`. A receita do item de linha é `quantity * unit_price`; agregue as linhas dos pedidos por canal antes
+      de calcular o percentual do total geral.
+
+      **Saída:** `channel`, `revenue` (arredondada para 2 casas decimais), `revenue_pct` (100 * receita do canal / receita
+      total incluída, arredondado para 2 casas decimais). Retorne uma linha por canal, ordenada por `revenue_pct` desc,
+      depois por `channel` asc.
+  sql.platform-funnel:
+    title: Funil de eventos por plataforma
+    prompt: |
+      Construa um funil de usuários para **junho de 2026**, separadamente para cada plataforma.
+
+      Um usuário `opened` tem um `app_open`. Um usuário `viewed` tem um `view_post` posterior ao seu primeiro `app_open`
+      na mesma plataforma. Um usuário `engaged` tem um `like` ou `comment` posterior ao seu primeiro `view_post` qualificado,
+      novamente na mesma plataforma. Conte cada usuário uma vez por etapa.
+
+      **Saída:** `platform`, `opened_users`, `viewed_users`, `engaged_users`, `view_rate_pct` (viewed / opened,
+      arredondado para 2 casas decimais) e `engaged_rate_pct` (engaged / viewed, arredondado para 2 casas decimais).
+      Ordene por `platform`.
+  sql.trip-distance-buckets:
+    title: Histograma de distância das viagens
+    prompt: |
+      Para viagens solicitadas em **junho de 2026**, construa um histograma de distância independentemente do status da viagem.
+
+      Use estes intervalos semiabertos: `0-<5 km`, `5-<10 km`, `10-<20 km`, `20-<30 km` e `30+ km`. Para cada intervalo,
+      conte todas as viagens, conte as viagens concluídas e calcule o percentual de conclusão.
+
+      **Saída:** `distance_bucket`, `trips`, `completed_trips`, `completion_pct` (100 * viagens concluídas / viagens,
+      arredondado para 2 casas decimais). Inclua todos os intervalos que tenham dados e ordene do menor para o maior.
+  sql.above-company-average:
+    title: Funcionários acima da média da empresa
+    prompt: |
+      Encontre todos os funcionários cujo salário seja estritamente acima do salário médio de toda a empresa. A média deve incluir
+      todos os funcionários, inclusive o CEO; o CEO não tem departamento e, portanto, deve ter `dept_name` NULL.
+
+      **Saída:** `emp_id`, `name`, `dept_name`, `salary`, `company_avg_salary` (arredondado para 2 casas decimais). Ordene por
+      `salary` desc e depois por `emp_id` asc.
+  sql.monthly-trip-growth:
+    title: Receita de viagens mês a mês
+    prompt: |
+      Para viagens concluídas solicitadas no **Q2 de 2026**, calcule o volume mensal de viagens e a receita das tarifas, além do
+      crescimento da receita mês a mês.
+
+      **Saída:** `month` (primeiro dia do mês, DATE), `completed_trips`, `revenue` (arredondada para 2 casas decimais) e
+      `mom_pct` (100 * (receita atual - receita anterior) / receita anterior, arredondado para 2 casas decimais). O `mom_pct`
+      do primeiro mês deve ser NULL porque não existe mês anterior. Ordene por `month`.
+  sql.first-latest-order-channel:
+    title: Canal do primeiro e do último pedido
+    prompt: |
+      Considere os pedidos não cancelados de cada cliente em **2026**. Para clientes com pelo menos dois desses pedidos, retorne
+      o canal do primeiro pedido e o canal do pedido mais recente.
+
+      Ordene os eventos por `order_ts`, usando `order_id` crescente para desempatar o primeiro valor e decrescente para desempatar
+      o último valor. O cálculo de `LAST_VALUE` deve abranger a partição inteira, não apenas o frame padrão.
+
+      **Saída:** `customer_id`, `order_count`, `first_channel`, `latest_channel`, `first_order_date` (DATE) e
+      `latest_order_date` (DATE). Ordene por `customer_id`.
+  sql.median-order-gap:
+    title: Tempo mediano entre pedidos
+    prompt: |
+      Para cada cliente com pelo menos três pedidos não cancelados em **2026**, meça o tempo decorrido entre cada par de pedidos
+      consecutivos. Ordene os pedidos por `order_ts`, usando `order_id` para desempatar, e informe o intervalo mediano em dias
+      fracionários.
+
+      **Saída:** `customer_id`, `orders`, `median_gap_days` (arredondado para 2 casas decimais). Ordene por `customer_id`.
+  sql.activity-drop:
+    title: Usuários cuja atividade caiu
+    prompt: |
+      Compare a atividade dos usuários na primeira metade de **junho de 2026** (1º a 14 de junho) com a segunda metade
+      (15 a 30 de junho). Atividade é a quantidade de dias distintos do calendário em que o usuário gerou algum evento.
+
+      Retorne apenas usuários cuja quantidade de dias ativos na segunda metade seja menor que na primeira metade.
+
+      **Saída:** `user_id`, `first_half_days`, `second_half_days`, `drop_days` (primeira metade menos segunda) e `drop_pct`
+      (100 * drop_days / first_half_days, arredondado para 2 casas decimais). Ordene por `drop_days` desc e depois `user_id`.
+  sql.top-listings-by-city:
+    title: Principais anúncios por cidade, com empates
+    prompt: |
+      Para reservas confirmadas com check-in no **Q2 de 2026**, conte as reservas por anúncio e classifique os anúncios dentro de
+      cada cidade. Retorne os anúncios nas **duas primeiras posições de competição**, incluindo todos os empates; portanto, uma
+      cidade pode retornar mais de duas linhas. Anúncios sem reserva qualificada não são classificados.
+
+      **Saída:** `city`, `listing_id`, `confirmed_bookings`, `rnk`. Ordene por `city`, `rnk` e depois `listing_id`.
+  sql.reaction-pivot:
+    title: Pivot de reações por tipo de publicação
+    prompt: |
+      Produza uma linha de resumo de reações para cada tipo de publicação. Faça o pivot das linhas de reação nestas colunas:
+      `like`, `love`, `haha`, `wow`, `sad` e `angry`. Inclua tipos de publicação mesmo que não tenham linhas de reação.
+
+      **Saída:** `post_type`, `like_count`, `love_count`, `haha_count`, `wow_count`, `sad_count`, `angry_count`,
+      `total_reactions` e `like_pct` (100 * like_count / total_reactions, arredondado para 2 casas decimais; use 0 quando o
+      total for zero). Ordene por `post_type`.
+  sql.cumulative-new-users:
+    title: Usuários distintos acumulados por dia
+    prompt: |
+      Para cada dia do calendário em **junho de 2026**, calcule quantos usuários apareceram pela primeira vez durante junho e
+      o número acumulado de usuários distintos de junho vistos até esse dia. O primeiro dia de um usuário é a data do seu evento
+      mais antigo em junho; eventos anteriores a junho não afetam essa coorte de junho.
+
+      **Saída:** `day` (DATE), `new_users` e `cumulative_users`. Inclua dias sem novos usuários e ordene por `day`.
+  sql.order-date-gaps:
+    title: Dias sem pedidos
+    prompt: |
+      Retorne todas as datas do calendário em **2025** nas quais a tabela `orders` não tem nenhum pedido, independentemente do
+      status do pedido. Datas com vários pedidos não são gaps.
+
+      **Saída:** `day` (DATE), uma linha por data ausente, ordenada por `day` ascendente.
+  sql.booking-overlap-pairs:
+    title: Reservas canceladas sobrepostas a estadias confirmadas
+    prompt: |
+      Encontre cada par de reservas do mesmo anúncio em que uma reserva **cancelada** se sobrepõe a uma reserva **confirmada**.
+      Trate as estadias como intervalos semiabertos: `[checkin, checkout)`. Duas reservas se sobrepõem quando o check-in da
+      reserva cancelada é anterior ao checkout da confirmada e o checkout da cancelada é posterior ao check-in da confirmada.
+
+      **Saída:** `listing_id`, `city`, `cancelled_booking_id`, `confirmed_booking_id`, `overlap_start` (DATE),
+      `overlap_end` (DATE) e `overlap_nights`. Use a interseção dos dois intervalos para as datas de sobreposição.
+      Ordene por `listing_id`, `cancelled_booking_id` e depois `confirmed_booking_id`.
+  sql.power-user-streaks:
+    title: Power users e sequências de atividade
+    prompt: |
+      Um usuário está ativo em um dia do calendário se gerar pelo menos um evento. Em **junho de 2026**, considere um usuário
+      um power user quando ele esteve ativo em pelo menos **20 dias distintos**.
+
+      Para cada power user, informe sua maior sequência de dias consecutivos de atividade. Se um usuário tiver várias sequências
+      máximas, escolha a que tiver a data de início mais antiga.
+
+      **Saída:** `user_id`, `active_days`, `streak_start` (DATE) e `longest_streak`. Ordene por `user_id`.
+  sql.latest-order-status:
+    title: Status mais recente por pedido
+    prompt: |
+      A tabela `order_status_events` contém vários eventos do ciclo de vida por pedido. Mantenha apenas o evento mais recente de
+      cada pedido. O evento mais recente é o de maior `event_ts`; se os timestamps empatarem, escolha o `status` lexicograficamente
+      maior.
+
+      **Saída:** `order_id`, `latest_status`, `latest_event_ts`. Retorne exatamente uma linha por pedido e ordene por
+      `order_id`.
+  sql.ad-last-touch:
+    title: Última impressão antes de um clique
+    prompt: |
+      Atribua cada clique em anúncio de junho de 2026 à impressão mais recente do mesmo `ad_id` e `user_id` que tenha ocorrido
+      no máximo no instante do clique e dentro das **24 horas** anteriores, inclusive. Se várias impressões elegíveis tiverem o
+      mesmo timestamp, escolha o maior `event_id` da impressão. Exclua cliques sem impressão elegível.
+
+      **Saída:** `click_id`, `ad_id`, `user_id`, `click_ts`, `impression_id`, `impression_ts` e
+      `seconds_since_impression` (arredondado para 2 casas decimais). Retorne uma linha por clique atribuído, ordenada por
+      `click_ts` e depois `click_id`.

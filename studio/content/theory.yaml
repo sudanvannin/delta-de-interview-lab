@@ -1,0 +1,578 @@
+decks:
+  - id: spark
+    title: Spark internals
+    questions:
+      - id: spark.q01
+        q: |
+          While executing `df.collect()` on a DataFrame with 1 billion rows, which statement is most accurate?
+        options: ["The DataFrame is automatically broadcast to every executor before any row is returned.", "The driver streams each row directly to the next executor, so driver memory is not involved.", "Executors process partitions, then the driver materializes the returned rows; the driver can run out of memory.", "Spark writes the result to executor disk and returns only a file path to the driver."]
+        answer: 2
+        explain: |
+          Os executors processam as particoes, mas `collect()` envia todas as linhas para a memoria do driver, podendo causar OOM. A pegadinha e confundir o retorno para o driver com broadcast automatico; broadcast so ocorre quando o plano ou o usuario o solicita.
+
+      - id: spark.q02
+        q: |
+          After `df.filter(...).select(...)` is defined but before an action, what does Spark normally do?
+        options: ["It scans the input immediately and caches the selected rows in executor memory.", "It sends the complete DataFrame to the driver for plan validation.", "It performs a shuffle for every transformation so later actions can reuse it.", "It records a logical plan and normally launches no tasks until an action is called."]
+        answer: 3
+        explain: |
+          Transformacoes sao lazy: Spark monta e otimiza o plano, mas nao inicia tasks ate uma action como `count`, `show` ou `write`. A alternativa do cache confunde a definicao do plano com materializacao, que so ocorre quando uma action executa o plano.
+
+      - id: spark.q03
+        q: |
+          Which operation creates a wide dependency and normally requires a shuffle?
+        options: ["`map`", "`filter`", "`groupByKey`", "`mapPartitions`"]
+        answer: 2
+        explain: |
+          `groupByKey` precisa reunir a mesma chave que pode estar em muitas particoes, entao cria uma dependencia wide e move dados pela rede. `map`, `filter` e `mapPartitions` sao narrow porque cada particao de saida depende de uma particao de entrada.
+
+      - id: spark.q04
+        q: |
+          Assume no stage reuse and no AQE. A pipeline has two shuffle boundaries. How many stages does Spark create for that job?
+        options: ["1", "2", "4", "3"]
+        answer: 3
+        explain: |
+          Cada fronteira de shuffle separa stages; duas fronteiras produzem tres stages, incluindo o stage final. Dentro de cada stage existem tasks, normalmente uma por particao daquela etapa, por isso stage e task nao sao sinonimos.
+
+      - id: spark.q05
+        q: |
+          With AQE disabled and `spark.sql.shuffle.partitions=200`, what is the default number of reduce partitions for a DataFrame `groupBy` shuffle?
+        options: ["200, regardless of how many input partitions fed the shuffle.", "The number of input partitions, because `groupBy` preserves partition count.", "One partition per executor, based on current cluster size.", "It is chosen from the number of distinct grouping keys at runtime."]
+        answer: 0
+        explain: |
+          A configuracao define 200 particoes de reduce para shuffles SQL quando AQE esta desligado, e isso gera ate 200 tasks nessa etapa. A quantidade de particoes de entrada e o numero de executors nao substituem esse valor.
+
+      - id: spark.q06
+        q: |
+          An adaptive query has 10,000 tiny post-shuffle partitions. Which AQE behavior can reduce overhead before the next stage?
+        options: ["Repartition every input row to a new random partition.", "Coalesce adjacent post-shuffle partitions using runtime size statistics.", "Disable the shuffle and recompute the aggregate on the driver.", "Convert every wide dependency into a broadcast dependency."]
+        answer: 1
+        explain: |
+          O AQE pode coalescer particoes de shuffle pequenas e adjacentes com base no tamanho observado, reduzindo tasks vazias ou minimas. Isso nao remove o calculo para o driver nem transforma toda dependencia wide em broadcast.
+
+      - id: spark.q07
+        q: |
+          Assume an equi-join, no join hint, and `spark.sql.autoBroadcastJoinThreshold=10 MB`. The dimension is estimated at 30 MB at planning time. Which statement is correct?
+        options: ["Spark must use broadcast hash join because the dimension is the smaller side.", "Spark must use nested-loop join because 30 MB is above the broadcast threshold.", "Without AQE it will normally plan a sort-merge join; AQE may convert it if runtime size falls below its adaptive threshold.", "Spark always waits for every row before choosing a join, even when AQE is disabled."]
+        answer: 2
+        explain: |
+          Sem AQE, 30 MB excede o limite de broadcast de 10 MB, entao um equi-join tipico sera planejado como sort-merge join. Com AQE, estatisticas de runtime podem mostrar um lado menor e permitir a conversao; materializar um broadcast grande tambem pode pressionar a memoria do driver e dos executors.
+
+      - id: spark.q08
+        q: |
+          A join key has one value 100 times more frequent than the others, and AQE skew join handling is unavailable. Which manual fix is valid?
+        options: ["Increase only the number of driver cores; key frequency is unchanged.", "Cache both inputs and rely on cache to split the hot key.", "Drop rows for the hot key, because they dominate the shuffle.", "Add a deterministic salt to hot-key rows on the large side and replicate matching small-side rows across salt values."]
+        answer: 3
+        explain: |
+          Salting divide a chave quente em varias chaves artificiais e replica as linhas correspondentes do lado pequeno, espalhando o trabalho do join. Cache nao muda a distribuicao e descartar a chave quente perde dados; o salt precisa ser aplicado de forma consistente nos dois lados.
+
+      - id: spark.q09
+        q: |
+          What does `df.persist(StorageLevel.MEMORY_AND_DISK)` mean after the first action materializes it?
+        options: ["Spark keeps partitions in memory when possible and spills missing partitions to disk; it avoids recomputing cached partitions.", "Spark writes one globally sorted copy to disk and removes executor memory copies.", "Spark caches only the driver-side query result, not executor partitions.", "Spark persists the DataFrame permanently until the application is deleted."]
+        answer: 0
+        explain: |
+          Esse nivel tenta manter particoes em memoria e usa disco para as que nao cabem, evitando recomputar particoes persistidas. Persistencia e por aplicacao e pode ser removida com `unpersist`; nao e armazenamento permanente nem uma copia global ordenada.
+
+      - id: spark.q10
+        q: |
+          Which statement best describes Spark SQL's execution stack?
+        options: ["Catalyst is the disk cache; Tungsten is the query scheduler; whole-stage codegen is a join type.", "Catalyst optimizes logical and physical plans; Tungsten improves execution and memory handling; whole-stage codegen can fuse operators.", "Catalyst runs Python UDFs inside JVM bytecode with no serialization boundary.", "Tungsten guarantees every query uses columnar storage and skips physical planning."]
+        answer: 1
+        explain: |
+          Catalyst transforma e otimiza planos logicos e fisicos, enquanto as tecnicas de Tungsten melhoram uso de memoria e execucao; whole-stage codegen pode fundir operadores em codigo gerado. A presenca desses componentes nao elimina a fronteira de Python nem garante que todo plano seja columnar.
+
+      - id: spark.q11
+        q: |
+          For a row-wise calculation expressible with built-in Spark SQL functions, which choice usually gives the best optimizer visibility and performance?
+        options: ["A regular Python UDF, because Python code is always compiled into JVM bytecode.", "A pandas UDF, because Arrow removes all cross-language overhead.", "Built-in Spark SQL expressions, because Catalyst can optimize them and avoid a Python worker boundary.", "A Python UDF followed by `collect()`, because local execution is faster than distributed execution."]
+        answer: 2
+        explain: |
+          Expressoes nativas ficam visiveis ao Catalyst e evitam a serializacao para um worker Python, por isso normalmente sao a melhor opcao. Pandas UDF usa Arrow e pode ser mais eficiente que uma UDF linha a linha, mas ainda possui uma fronteira Python e nao elimina todo overhead.
+
+      - id: spark.q12
+        q: |
+          How many full shuffles are normally caused by `df.repartition(200).coalesce(10)` when AQE is not considered?
+        options: ["Two, because both operations change the partition count.", "Zero, because both operations only change metadata.", "One, because `coalesce` always performs a full redistribution.", "One, because `repartition` shuffles and `coalesce` can narrowly merge partitions."]
+        answer: 3
+        explain: |
+          `repartition(200)` redistribui dados e causa um shuffle; `coalesce(10)` normalmente reduz particoes sem shuffle completo, juntando particoes existentes. A confusao comum e achar que qualquer mudanca no numero de particoes exige uma redistribuicao total.
+
+      - id: spark.q13
+        q: |
+          A streaming job writes thousands of tiny Parquet files per hour to a lake table. Which change directly addresses the small-file problem?
+        options: ["Batch or compact writes to target larger files and avoid one file per micro-batch partition.", "Call `collect()` before each write so the driver can combine all rows.", "Add more partition columns so every task writes a smaller file.", "Disable Parquet statistics so readers must scan fewer file footers."]
+        answer: 0
+        explain: |
+          Agrupar micro-batches ou compactar arquivos reduz metadata e custo de abrir muitos arquivos pequenos, mantendo um tamanho alvo razoavel. `collect()` concentra dados no driver e mais colunas de particionamento normalmente aumentam a fragmentacao.
+
+      - id: spark.q14
+        q: |
+          In Spark 4.0, what is the default behavior of ANSI SQL mode for invalid arithmetic such as division by zero?
+        options: ["ANSI mode is off, so Spark always returns NULL and logs a warning.", "ANSI mode is on by default, so invalid arithmetic normally raises an error.", "ANSI mode applies only to Python UDFs, not Spark SQL expressions.", "ANSI mode is on only for Delta tables and off for temporary views."]
+        answer: 1
+        explain: |
+          No Spark 4.0, ANSI mode vem habilitado por padrao e operacoes invalidas como divisao por zero normalmente geram erro. A regra pertence ao SQL engine e nao depende de a fonte ser Delta ou uma view temporaria.
+
+  - id: sql
+    title: SQL for data engineers
+    questions:
+      - id: sql.q01
+        q: |
+          A table is partitioned by `order_date`. Which query uses a sargable predicate and places its filter in the logical execution phase before grouping?
+        options: ["`WHERE order_date >= DATE '2026-01-01' AND order_date < DATE '2026-02-01'`; it filters rows before `GROUP BY` and can enable partition pruning.", "`HAVING order_date >= DATE '2026-01-01'`; it filters rows before grouping and is the most sargable form.", "`WHERE DATE_TRUNC('day', order_date) = DATE '2026-01-01'`; applying a function to the column always improves pruning.", "`ORDER BY order_date`; sorting is the logical phase that prunes partitions before aggregation."]
+        answer: 0
+        explain: |
+          Um intervalo direto na coluna de particao permite ao engine eliminar particoes e, na ordem logica, `WHERE` roda antes de `GROUP BY`. Envolver a coluna em uma funcao pode impedir pruning; `HAVING` e `ORDER BY` acontecem tarde demais para esse filtro de linhas.
+
+      - id: sql.q02
+        q: |
+          Which statement correctly distinguishes `WHERE` and `HAVING`?
+        options: ["`WHERE` filters aggregate groups; `HAVING` filters base rows before joins.", "`WHERE` filters rows before grouping; `HAVING` filters groups after aggregation.", "Both are evaluated after window functions and differ only in syntax.", "`HAVING` is required whenever a query contains `GROUP BY`."]
+        answer: 1
+        explain: |
+          `WHERE` remove linhas antes da agregacao, enquanto `HAVING` testa o resultado de grupos depois do `GROUP BY`. A presenca de `GROUP BY` nao obriga `HAVING`, e filtros de agregado nao podem ser movidos para `WHERE` sem mudar a semantica.
+
+      - id: sql.q03
+        q: |
+          Rows with values 10, 10, and 20 are ordered by `score`. For `SUM(x) OVER (ORDER BY score RANGE BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW)`, what happens at score 10?
+        options: ["Exactly one physical row is included for the first score-10 row.", "Only rows with score less than 10 are included.", "All peer rows with score 10 are in the frame for each score-10 row.", "`RANGE` always behaves like `ROWS` when the order column has duplicates."]
+        answer: 2
+        explain: |
+          `RANGE` usa o valor do `ORDER BY` e inclui todas as linhas peer com score 10 no frame de cada uma delas. A alternativa de uma linha fisica descreve a intuicao de `ROWS`, que conta posicoes mesmo com empates.
+
+      - id: sql.q04
+        q: |
+          Given salaries 100, 100, and 90 ordered descending within one department, which triple `(ROW_NUMBER, RANK, DENSE_RANK)` corresponds to the two 100 rows and the 90 row?
+        options: ["(1,2),(2,2),(3,3)", "(1,1),(2,2),(3,3)", "(1,1),(1,1),(2,2)", "(1,1),(2,1),(3,2)"]
+        answer: 3
+        explain: |
+          `ROW_NUMBER` sempre da numeros unicos, `RANK` deixa um buraco depois do empate e `DENSE_RANK` nao deixa esse buraco. Por isso os dois salarios 100 recebem rank 1, o 90 recebe rank 3 em `RANK` e 2 em `DENSE_RANK`.
+
+      - id: sql.q05
+        q: |
+          `SELECT ... WHERE customer_id NOT IN (SELECT customer_id FROM orders)` returns no rows even though unmatched customers exist. The subquery contains one NULL. Why?
+        options: ["SQL's three-valued logic makes comparisons with NULL UNKNOWN, so `NOT IN` cannot be TRUE for any candidate; use `NOT EXISTS`.", "`NOT IN` compares only distinct values, so it removes all candidates.", "The optimizer rewrites `NOT IN` as an `INNER JOIN`, so unmatched rows disappear.", "NULL is treated as zero, so every candidate is found in `orders`."]
+        answer: 0
+        explain: |
+          Para um valor que nao esta na subconsulta, a comparacao com o NULL produz `UNKNOWN`, e o `WHERE` aceita apenas `TRUE`. `NOT EXISTS` compara a chave da linha correlacionada e nao sofre essa armadilha de NULL.
+
+      - id: sql.q06
+        q: |
+          Given three rows with `amount` values 10, NULL, and 20, what are `COUNT(*)` and `COUNT(amount)`?
+        options: ["(2, 2)", "(3, 2)", "(3, 3)", "(2, 3)"]
+        answer: 1
+        explain: |
+          `COUNT(*)` conta linhas, inclusive a linha cujo valor e NULL, enquanto `COUNT(amount)` ignora NULL e conta apenas valores nao nulos. Confundir os dois leva a subestimar a quantidade de registros na tabela.
+
+      - id: sql.q07
+        q: |
+          You need all customers, including those without delivered orders. Which placement preserves them?
+        options: ["`LEFT JOIN orders o ... WHERE o.status = 'delivered'`", "`INNER JOIN orders o ... AND o.status = 'delivered'`", "`LEFT JOIN orders o ON ... AND o.status = 'delivered'`", "`CROSS JOIN orders o ... WHERE o.status = 'delivered'`"]
+        answer: 2
+        explain: |
+          Colocar o filtro de status no `ON` deixa clientes sem correspondencia como linhas com NULL do lado direito. O mesmo filtro no `WHERE` rejeita essas linhas nulas e transforma o efeito do `LEFT JOIN` em inner join.
+
+      - id: sql.q08
+        q: |
+          Which query pattern is a null-safe anti-join for customers with no matching order?
+        options: ["`WHERE customer_id NOT IN (SELECT customer_id FROM orders)`", "`WHERE customer_id <> ALL (SELECT customer_id FROM orders)`", "`LEFT JOIN orders o ... WHERE o.customer_id IS NOT NULL`", "`WHERE NOT EXISTS (SELECT 1 FROM orders o WHERE o.customer_id = c.customer_id)`"]
+        answer: 3
+        explain: |
+          `NOT EXISTS` verifica a ausencia de uma linha correspondente para cada cliente e continua correto se a tabela de pedidos tiver NULL. `NOT IN` tambem parece natural, mas um NULL na subconsulta pode tornar toda comparacao UNKNOWN.
+
+      - id: sql.q09
+        q: |
+          Orders has one-to-many items and one-to-many payments. You join all three and then `SUM(item_amount)` by customer. What is the safe fix?
+        options: ["Pre-aggregate items and payments to order grain before joining them to orders.", "Use `DISTINCT` on all selected columns after the join.", "Move `SUM` into `HAVING` so duplicate items are removed.", "Join payments on `customer_id` instead of `order_id` to reduce row count."]
+        answer: 0
+        explain: |
+          Juntar duas relacoes 1:N multiplica itens por pagamentos do mesmo pedido, entao a soma de itens fica inflada. Agregar cada lado para o grao de pedido antes do join evita o fan-out; `DISTINCT` depois nao consegue corrigir medidas numericas ja duplicadas.
+
+      - id: sql.q10
+        q: |
+          Which clause is designed to filter a window-function result without wrapping the query in a subquery, in dialects that support it?
+        options: ["`WHERE`", "`QUALIFY`", "`HAVING`", "`ON`"]
+        answer: 1
+        explain: |
+          `QUALIFY` filtra depois que as window functions foram calculadas, permitindo por exemplo `ROW_NUMBER() = 1` no mesmo nivel da consulta. `WHERE` roda antes da window, e `HAVING` e voltado para grupos agregados.
+
+      - id: sql.q11
+        q: |
+          In a PostgreSQL-style dialect where integer division truncates, which expression computes a decimal average safely when the count can be zero?
+        options: ["`SUM(value) / COUNT(*)`", "`CAST(SUM(value) AS INTEGER) / COUNT(*)`", "`SUM(value) * 1.0 / NULLIF(COUNT(*), 0)`", "`SUM(value) % NULLIF(COUNT(*), 0)`"]
+        answer: 2
+        explain: |
+          Multiplicar por `1.0` forca divisao decimal e `NULLIF` evita divisao por zero quando nao ha linhas. So fazer cast para inteiro preserva truncamento, e `%` calcula resto, nao media.
+
+      - id: sql.q12
+        q: |
+          You combine two daily extracts and must retain duplicate rows for a later deduplication step. Which set operator is correct?
+        options: ["`UNION`, because it always preserves every input row.", "`INTERSECT`, because it concatenates the inputs.", "`EXCEPT`, because it removes only exact duplicates.", "`UNION ALL`, because it concatenates without duplicate elimination."]
+        answer: 3
+        explain: |
+          `UNION ALL` concatena as duas entradas e preserva duplicatas, deixando a deduplicacao explicita para a etapa seguinte. `UNION` faz eliminacao de duplicatas e poderia apagar ocorrencias que ainda precisam ser auditadas.
+
+  - id: modeling
+    title: Data modeling
+    questions:
+      - id: modeling.q01
+        q: |
+          Which description correctly contrasts star and snowflake schemas for an analytics warehouse?
+        options: ["A star has a central fact with mostly denormalized dimensions; a snowflake normalizes dimensions into related tables.", "A star stores only one wide table; a snowflake stores only event logs.", "A star requires every dimension to be 3NF; a snowflake forbids dimension joins.", "A star is for OLTP writes; a snowflake is only for Kafka topics."]
+        answer: 0
+        explain: |
+          No star schema, uma tabela fato central se liga a dimensoes geralmente mais largas; no snowflake, dimensoes sao normalizadas em mais tabelas. A diferenca e de organizacao analitica, nao uma regra que limite star a OLTP ou snowflake a streaming.
+
+      - id: modeling.q02
+        q: |
+          Before choosing measures for `fact_order_line`, what must the modeler declare?
+        options: ["The warehouse's largest possible table size.", "The exact meaning of one row, such as one product line on one order.", "The average number of columns in each dimension.", "The name of the BI tool that will query it."]
+        answer: 1
+        explain: |
+          O grao define o que uma linha representa e determina se medidas podem ser somadas sem duplicacao. Sem declarar que e uma linha de produto por pedido, fica ambiguo se quantidade e valor estao no nivel de pedido, item ou evento.
+
+      - id: modeling.q03
+        q: |
+          A fact table stores one row per order at creation time, cannot be updated, and records order amount. Which fact type is it?
+        options: ["Periodic snapshot", "Accumulating snapshot", "Transaction fact", "Junk dimension"]
+        answer: 2
+        explain: |
+          Uma linha imutavel por evento de negocio, como a criacao do pedido, e uma fact transaction. Periodic snapshot tira fotografias regulares e accumulating snapshot atualiza uma linha ao longo de marcos do processo.
+
+      - id: modeling.q04
+        q: |
+          Which measure aggregation rule is correct?
+        options: ["Account balance is additive across time, while a ratio is additive across all dimensions.", "A row count is never additive because it is derived.", "A ratio can always be summed if every row has the same denominator.", "Revenue can usually be summed across products and dates; account balance is usually semi-additive across time."]
+        answer: 3
+        explain: |
+          Receita costuma ser aditiva em dimensoes como produto e tempo, enquanto saldo de conta pode ser somado entre contas, mas nao ao longo do tempo. Razoes e percentuais sao nao aditivos; devem ser recalculados a partir de numerador e denominador.
+
+      - id: modeling.q05
+        q: |
+          Customer country changes and analytics must preserve historical country for old orders. Which SCD behavior is appropriate?
+        options: ["Type 2: insert a new dimension version with effective dates and a current flag.", "Type 0: ignore every change.", "Type 1: overwrite the old value and discard history.", "Type 3: keep only the previous value in one extra column."]
+        answer: 0
+        explain: |
+          SCD Type 2 cria uma nova versao com vigencia, permitindo que pedidos antigos apontem para o pais historico. Type 1 sobrescreve o passado, enquanto Type 3 guarda uma janela limitada e nao toda a historia.
+
+      - id: modeling.q06
+        q: |
+          Why is a surrogate key commonly used for a warehouse dimension?
+        options: ["It guarantees the source natural key can never change.", "It decouples warehouse joins and historical versions from source key changes; the natural key remains an attribute.", "It removes the need for uniqueness checks in the source.", "It makes all fact measures additive."]
+        answer: 1
+        explain: |
+          A chave substituta e estavel dentro do warehouse e permite varias versoes SCD para a mesma chave natural. Ela nao conserta qualidade na origem nem torna medidas aditivas; a chave natural continua util para matching e auditoria.
+
+      - id: modeling.q07
+        q: |
+          Two marts use the same `dim_date` and `dim_customer` definitions. What property lets a metric compare across them?
+        options: ["Degenerate dimension", "Accumulating snapshot", "Conformed dimensions", "Snowflake normalization"]
+        answer: 2
+        explain: |
+          Dimensoes conformadas compartilham definicao, chaves e semantica entre fatos e marts, permitindo comparacoes consistentes. Uma dimensao degenerada e uma chave no fato, e snapshot descreve tipo de fato, nao compatibilidade semantica.
+
+      - id: modeling.q08
+        q: |
+          A customer can belong to many segments and a segment can contain many customers. How should a dimensional model represent this relationship?
+        options: ["Put every segment in one comma-separated dimension column.", "Duplicate the customer dimension once per segment.", "Store `segment_id` only on a transaction fact and ignore other memberships.", "Use a bridge table at customer-segment grain, optionally with allocation weights."]
+        answer: 3
+        explain: |
+          Uma bridge table representa a relacao N:N com uma linha por cliente-segmento e pode carregar peso de alocacao para evitar dupla contagem. Texto separado por virgulas e uma coluna unica perdem integridade e dificultam filtros e joins.
+
+      - id: modeling.q09
+        q: |
+          Which pair is modeled correctly?
+        options: ["A junk dimension groups low-cardinality flags; an invoice number with no attributes can be a degenerate dimension key in the fact.", "A junk dimension stores high-cardinality text; a degenerate dimension must have its own table.", "A junk dimension is a CDC log; a degenerate dimension is an SCD2 row.", "A junk dimension replaces every conformed dimension; a degenerate dimension stores measures."]
+        answer: 0
+        explain: |
+          Junk dimension agrupa indicadores de baixa cardinalidade, como flags de pagamento, e uma chave de negocio sem atributos pode ficar diretamente no fato como degenerate dimension. Nenhum dos dois conceitos substitui medidas, CDC ou todas as dimensoes conformadas.
+
+      - id: modeling.q10
+        q: |
+          Compared with a single denormalized table, what is a typical reason to choose a star schema for a BI warehouse?
+        options: ["It eliminates all joins and therefore cannot have fan-out.", "It separates reusable dimensions from facts, clarifies grain, and reduces repeated descriptive storage.", "It forces every dashboard query to scan every dimension.", "It guarantees faster queries regardless of data distribution or engine."]
+        answer: 1
+        explain: |
+          O star separa fatos de dimensoes reutilizaveis, explicita o grao e evita repetir os mesmos atributos descritivos em cada evento. Ele ainda usa joins e nao garante desempenho sem considerar engine, cardinalidade, particionamento e clustering.
+
+      - id: modeling.q11
+        q: |
+          Which mapping of Data Vault structures is correct?
+        options: ["Hub = relationship, Link = descriptive history, Satellite = business key.", "Hub = aggregate fact, Link = partition, Satellite = query cache.", "Hub = business key identity, Link = relationship, Satellite = descriptive and effective-dated attributes.", "Hub = OLTP index, Link = foreign key constraint, Satellite = Kafka offset."]
+        answer: 2
+        explain: |
+          Hub guarda a identidade da chave de negocio, Link modela relacoes entre hubs e Satellite guarda atributos e historico com contexto de origem. Data Vault nao e um nome alternativo para indice OLTP, particao ou cache.
+
+      - id: modeling.q12
+        q: |
+          Why is 3NF usually favored for an OLTP schema?
+        options: ["To maximize denormalized scan speed for star-schema aggregates.", "To make every table append-only and immutable.", "To store all attributes in one row per customer.", "To minimize update anomalies by storing each fact once and normalizing dependencies."]
+        answer: 3
+        explain: |
+          A 3NF reduz redundancia e anomalias de insercao, atualizacao e exclusao, o que favorece consistencia em cargas transacionais. Ela nao busca necessariamente a leitura analitica mais rapida; para isso um star pode aceitar denormalizacao controlada.
+
+  - id: storage
+    title: Storage, formats and distributed systems
+    questions:
+      - id: storage.q01
+        q: |
+          For an analytical query selecting 2 of 100 columns over billions of rows, why is Parquet usually better than row-oriented JSON or Avro?
+        options: ["Columnar layout reads needed columns and compresses similar values efficiently.", "It always stores one row per file, eliminating file metadata.", "It avoids all network I/O because columns live only on the driver.", "It cannot represent nested data, so it skips irrelevant rows."]
+        answer: 0
+        explain: |
+          Um formato columnar permite projection pushdown para ler apenas as colunas necessarias e favorece compressao por valores semelhantes. Parquet ainda suporta dados aninhados e continua dependendo de arquivos e rede; nao coloca colunas na memoria do driver.
+
+      - id: storage.q02
+        q: |
+          Which combination best describes how a Parquet reader can skip data?
+        options: ["Dictionary encoding sorts every row group globally and replaces partitioning.", "Row-group min/max statistics can skip groups for a predicate; dictionary encoding can reduce repeated values, and pushdown evaluates filters near the scan.", "Min/max statistics are computed only after all rows are decoded, so they cannot skip data.", "Predicate pushdown means a filter is executed on the driver before files are opened."]
+        answer: 1
+        explain: |
+          Estatisticas min/max por row group permitem descartar grupos que nao podem satisfazer o predicado, e dictionary encoding reduz valores repetidos. Predicate pushdown leva o filtro para perto da leitura; nao significa executar tudo no driver nem ordenar o dataset inteiro.
+
+      - id: storage.q03
+        q: |
+          Which use case fits Avro best?
+        options: ["Large analytical scans selecting a few columns from immutable files.", "A bitmap index for a star schema.", "Row-oriented streaming records where a schema registry supports compatible evolution.", "A query optimizer that replaces Spark Catalyst."]
+        answer: 2
+        explain: |
+          Avro e um formato orientado a registros, adequado para mensagens de streaming e evolucao de schema com compatibilidade controlada. Para scans analiticos de poucas colunas, um formato columnar como Parquet costuma ser mais apropriado.
+
+      - id: storage.q04
+        q: |
+          Which statement about common compression codecs is correct for distributed file processing?
+        options: ["Gzip is splittable by default and usually best for parallel row-file scans.", "Snappy always gives the smallest files and highest compression ratio.", "Zstd cannot be used with Parquet because it is stream-only.", "Snappy is fast with moderate compression; Zstd often compresses better; gzip streams are typically less split-friendly."]
+        answer: 3
+        explain: |
+          Snappy prioriza velocidade com compressao moderada, Zstd costuma oferecer melhor razao de compressao e gzip e menos amigavel para split paralelo. Nenhum codec garante sempre o menor arquivo, e Zstd pode ser usado em formatos columnar modernos.
+
+      - id: storage.q05
+        q: |
+          Which statement correctly distinguishes Hive-style partitioning, bucketing, and clustering?
+        options: ["Partitioning creates directory or file groups by column values; bucketing hashes rows into a fixed number of files; clustering organizes data for locality without necessarily creating one directory per value.", "Partitioning hashes every row into buckets; bucketing creates one directory per date; clustering means primary-key enforcement.", "All three are identical names for Parquet compression.", "Bucketing guarantees sorted data across the entire lake; partitioning cannot prune files."]
+        answer: 0
+        explain: |
+          Particionamento separa fisicamente por valores, bucketing distribui por hash em um numero definido de buckets e clustering organiza a localidade dos dados. Eles sao estrategias de layout, nao codecs; particionamento bem escolhido pode habilitar pruning.
+
+      - id: storage.q06
+        q: |
+          In a Delta table, which comparison between Z-order and liquid clustering is accurate?
+        options: ["Z-order and liquid clustering both require one immutable directory partition per value and cannot change layout later.", "Z-order co-locates data using multi-column space-filling ordering during compaction; liquid clustering manages clustering incrementally without requiring traditional partitions.", "Z-order is a transaction log protocol; liquid clustering is a compression codec.", "Liquid clustering only works for Kafka topics, while Z-order only works for row stores."]
+        answer: 1
+        explain: |
+          Z-order melhora a localidade de varias colunas durante uma reorganizacao, enquanto liquid clustering permite manter a organizacao incremental sem exigir particoes de diretorio tradicionais. Nenhum dos dois e um protocolo de transacao ou codec de compressao.
+
+      - id: storage.q07
+        q: |
+          How do Delta Lake and Apache Iceberg provide table-level atomicity?
+        options: ["They depend on every reader observing files in directory listing order.", "They rewrite the entire object store on every commit and use no metadata.", "They record immutable table metadata and transactions, and readers use a consistent snapshot of data files.", "They store all data inside the driver JVM so a commit is local."]
+        answer: 2
+        explain: |
+          Esses formatos mantem metadata e commits versionados para que leitores escolham um snapshot consistente dos arquivos, em vez de observar uma listagem parcial. Atomicidade nao vem da ordem do diretorio nem de armazenar os dados no driver.
+
+      - id: storage.q08
+        q: |
+          A table has snapshots or versions. What does time travel normally require?
+        options: ["Reading the newest files and guessing which rows changed.", "Replaying every query ever run against the table.", "Disabling compaction permanently so no file can be rewritten.", "Referencing a retained historical snapshot or version while its data and metadata are still available."]
+        answer: 3
+        explain: |
+          Time travel le um snapshot historico identificado por versao ou timestamp, desde que metadata e arquivos ainda estejam retidos. Compactacao nao precisa ser desabilitada, mas `VACUUM` ou politicas de retencao podem remover arquivos antigos e limitar a historia disponivel.
+
+      - id: storage.q09
+        q: |
+          Which statement correctly contrasts copy-on-write and merge-on-read for updates?
+        options: ["Copy-on-write rewrites affected data files at write time; merge-on-read records deltas and merges them when reading or compacting.", "Copy-on-write never rewrites files; merge-on-read rewrites the entire table on every read.", "Both require row-level locking and cannot use snapshots.", "Merge-on-read is only a Parquet encoding, while copy-on-write is only a Kafka setting."]
+        answer: 0
+        explain: |
+          Copy-on-write paga o custo de reescrever arquivos afetados durante a escrita, simplificando leituras; merge-on-read grava deltas e combina na leitura ou compactacao. Sao estrategias de atualizacao, nao tipos de lock obrigatorios, codec Parquet ou configuracao Kafka.
+
+      - id: storage.q10
+        q: |
+          A lake table has many small files. What is the main purpose of compaction or `OPTIMIZE`?
+        options: ["Delete all old snapshots immediately so readers cannot time travel.", "Rewrite many small files into fewer larger files, improving scan and metadata overhead while preserving table semantics.", "Convert every column into JSON so writes become row-oriented.", "Move every row to one file on the driver."]
+        answer: 1
+        explain: |
+          Compaction ou `OPTIMIZE` reescreve muitos arquivos pequenos em arquivos maiores, reduzindo custo de metadata e de abertura durante scans. Isso e diferente de `VACUUM`, que remove arquivos antigos segundo uma politica de retencao e pode afetar time travel.
+
+      - id: storage.q11
+        q: |
+          A batch may be retried after a timeout. Which sink pattern is idempotent for a logical event?
+        options: ["Always append the batch again and trust downstream dashboards to divide by two.", "Use a random ingestion timestamp as the only key for every retry.", "Use a stable event or business key with a deterministic upsert or deduplication rule, so replay converges to one result.", "Disable checkpoints so the writer cannot remember previous attempts."]
+        answer: 2
+        explain: |
+          Uma chave estavel e uma regra deterministica de upsert ou dedupe fazem uma repeticao convergir para o mesmo estado, que e a propriedade de idempotencia. Append cego e timestamp aleatorio criam duplicatas justamente quando uma tentativa falha depois de gravar.
+
+      - id: storage.q12
+        q: |
+          A distributed storage system must choose between serving a stale read and rejecting a read during a network partition. Which CAP statement applies?
+        options: ["CAP says a system can always provide consistency, availability, and partition tolerance together.", "CAP concerns compression, atomicity, and partition pruning.", "A network partition is irrelevant if replicas exist in two regions.", "When a partition occurs, a design that preserves strong consistency may sacrifice availability, while an available design may return stale or conflicting data."]
+        answer: 3
+        explain: |
+          Durante uma particao de rede, o sistema precisa escolher entre continuar respondendo e aceitar leituras potencialmente stale ou recusar algumas respostas para preservar consistencia forte. CAP nao diz que os tres atributos podem ser garantidos simultaneamente sob a particao.
+
+  - id: streaming
+    title: Streaming
+    questions:
+      - id: streaming.q01
+        q: |
+          Kafka guarantees ordering only within a partition. For all events for one account to be ordered, what should the producer do?
+        options: ["Key records by `account_id` so they are routed to the same partition; ordering is then per partition.", "Use one consumer group member per account and publish records round-robin.", "Increase replication factor, because replicas define the application order.", "Publish without a key and sort messages after consumers receive them."]
+        answer: 0
+        explain: |
+          A chave faz os eventos da mesma conta normalmente irem para a mesma particao, onde Kafka preserva a ordem de append e leitura. Consumer group e replicacao nao criam ordenacao global; publicar round-robin espalha a conta por particoes.
+
+      - id: streaming.q02
+        q: |
+          A topic has 12 partitions and a consumer group has 5 consumers. What is true?
+        options: ["Every consumer reads every partition, so the work is 60 copies.", "Each partition is assigned to at most one consumer in the group; consumers may own different numbers of partitions, and rebalances move ownership.", "Each partition is permanently pinned to one consumer across restarts.", "Consumers in different groups cannot read the same partition."]
+        answer: 1
+        explain: |
+          Dentro de um consumer group, cada particao tem no maximo um consumidor ativo, entao cinco consumidores dividem as doze particoes e alguns podem receber menos trabalho. Rebalanceamentos podem mover atribuicoes, e grupos diferentes podem ler a mesma particao independentemente.
+
+      - id: streaming.q03
+        q: |
+          A consumer processes messages 100 through 109 and crashes before committing. After restart, the last committed offset is 100, using the usual next-to-read convention. What can happen?
+        options: ["Messages 100 through 109 are permanently skipped because processing marked them read.", "Kafka rolls back offsets for every consumer in every group.", "The consumer may reprocess 100 through 109, so downstream processing must tolerate duplicates under at-least-once delivery.", "Kafka guarantees exactly-once behavior regardless of the sink."]
+        answer: 2
+        explain: |
+          O offset commit registra o ponto que o consumidor confirmou, nao cada processamento local; sem commit, a retomada pode ler novamente 100 a 109. Esse e o comportamento at-least-once e exige sink idempotente ou deduplicacao, nao garante exactly-once por si so.
+
+      - id: streaming.q04
+        q: |
+          Which combination is needed for Kafka exactly-once semantics in a read-process-write pipeline whose output is another Kafka topic?
+        options: ["`acks=0` and `enable.auto.commit=true`", "Manual commits only, with no producer idempotence", "One partition and retries disabled", "An idempotent producer plus transactions, with offsets committed as part of the transaction and `read_committed` consumers where needed"]
+        answer: 3
+        explain: |
+          Idempotencia do producer e transacoes atomicas permitem gravar a saida e confirmar offsets juntos, evitando repetir ou perder o resultado dentro do fluxo Kafka. Isso nao torna automaticamente uma escrita em banco externo exactly-once; consumidores precisam respeitar a visibilidade transacional quando aplicavel.
+
+      - id: streaming.q05
+        q: |
+          An event occurred at `event_time` yesterday but arrived now. Which statement is correct?
+        options: ["Event time supports business-time windows; processing time is when the operator received or processed the event.", "They are interchangeable if all clocks use UTC.", "Processing time is stored in the event payload while event time is assigned by the broker.", "Watermarks make late events impossible."]
+        answer: 0
+        explain: |
+          Event time vem do fato de negocio e permite agrupar pelo momento em que algo ocorreu; processing time e o momento de ingestao ou processamento. UTC resolve fuso, mas nao transforma timestamps diferentes em um unico relogio sem atraso.
+
+      - id: streaming.q06
+        q: |
+          A windowed stream uses a 10-minute event-time watermark and closes a window when the watermark passes its end. What does the watermark allow?
+        options: ["It guarantees that no late event will ever arrive after close.", "It bounds state by declaring data older than the threshold too late; handling of late updates depends on the engine and output mode.", "It converts event time into processing time.", "It commits Kafka offsets only after all future events arrive."]
+        answer: 1
+        explain: |
+          Watermark e uma suposicao operacional sobre atraso: permite limpar estado e tratar eventos mais antigos como tardios depois do limite. Ela nao impede a chegada fisica de eventos atrasados nem define sozinha se uma saida sera atualizada ou descartada.
+
+      - id: streaming.q07
+        q: |
+          Which window emits fixed, non-overlapping 5-minute intervals with no inactivity gap?
+        options: ["Session window", "Sliding window with a 5-minute size and a 1-minute slide", "Tumbling window of 5 minutes", "Unbounded global window"]
+        answer: 2
+        explain: |
+          Tumbling window tem tamanho fixo e intervalos contiguos sem sobreposicao, entao cinco minutos formam blocos independentes. Sliding se sobrepoe, e session window termina conforme um gap de inatividade.
+
+      - id: streaming.q08
+        q: |
+          Why do stateful streaming jobs need checkpointing?
+        options: ["To sort all historical rows in driver memory.", "To make Kafka partitions share one offset.", "To replace event-time timestamps.", "To persist offsets and state so the job can recover after failure and resume consistently."]
+        answer: 3
+        explain: |
+          Checkpoint guarda offsets e estado necessario para que uma tarefa reinicie sem recomputar ou perder arbitrariamente o progresso. Ele nao funde particoes Kafka nem substitui o timestamp de evento.
+
+      - id: streaming.q09
+        q: |
+          Input rate exceeds processing capacity. What does backpressure do?
+        options: ["It limits or adapts ingestion to the rate the system can process, reducing unbounded queue growth; it does not create capacity.", "It duplicates messages so lag disappears.", "It guarantees no late data by deleting slow records.", "It converts a stream into a batch permanently."]
+        answer: 0
+        explain: |
+          Backpressure controla a taxa de entrada ou o tamanho de leitura para evitar filas e memoria crescendo sem limite quando o processamento esta atrasado. Ele nao aumenta a capacidade real, apaga dados ou transforma o pipeline em batch.
+
+      - id: streaming.q10
+        q: |
+          Which distinction between Lambda and Kappa architectures is accurate?
+        options: ["Lambda uses only batch, while Kappa uses only OLTP.", "Lambda maintains batch and speed paths; Kappa aims for one streaming path with replay from a durable log for corrections.", "Lambda and Kappa are Kafka consumer group protocols.", "Kappa requires two independent copies of every transformation."]
+        answer: 1
+        explain: |
+          Lambda combina uma camada batch para recomputacao com uma camada speed para baixa latencia, enquanto Kappa tenta usar um unico caminho de streaming reprocessavel a partir de log duravel. Sao escolhas arquiteturais, nao protocolos de consumer group.
+
+  - id: pipelines
+    title: Pipelines and orchestration
+    questions:
+      - id: pipelines.q01
+        q: |
+          In Airflow, what does a DAG run's logical date and data interval primarily represent?
+        options: ["The interval of data the run is intended to process, not necessarily the wall-clock time when tasks start.", "The exact instant every task must begin, regardless of schedule.", "The time the scheduler last restarted.", "The timestamp when the final task emitted an alert."]
+        answer: 0
+        explain: |
+          Logical date e o identificador temporal do intervalo de dados, e o data interval explicita o periodo que a DAG deve processar; o scheduler pode iniciar tarefas depois. Confundir logical date com horario real de inicio leva a filtros de particao errados.
+
+      - id: pipelines.q02
+        q: |
+          A daily DAG was paused from January 1 through January 5 and has `catchup=True`. What is expected when it is unpaused, assuming no active-run limit blocks creation?
+        options: ["Only today's run is created; past intervals are discarded.", "Airflow creates runs for missed data intervals, so backfill can process January 1 through January 5.", "All historical runs are merged into one run with no interval metadata.", "Catchup changes task retry policy but not DAG run creation."]
+        answer: 1
+        explain: |
+          Com `catchup=True`, o scheduler cria DAG runs para os intervalos passados que faltaram, permitindo processar cada particao historica. Isso e diferente de retries de task e ainda pode ser limitado por `max_active_runs` ou regras de dependencias.
+
+      - id: pipelines.q03
+        q: |
+          Why use a deferrable sensor for a long wait?
+        options: ["It polls faster by occupying a worker slot for the entire wait.", "It executes Python callbacks on the scheduler process.", "It defers to the triggerer and releases the worker slot until an event occurs.", "It disables retries and SLA monitoring."]
+        answer: 2
+        explain: |
+          Um operador deferrable entrega a espera a um triggerer assincrono e libera o worker enquanto nada acontece. Ele nao executa trabalho pesado no scheduler nem remove automaticamente retries ou alertas.
+
+      - id: pipelines.q04
+        q: |
+          A task loads the same daily partition after a retry. Which design is idempotent?
+        options: ["Always append rows with `now()` and let duplicates remain.", "Generate a new random partition name for each attempt.", "Use the task try number as part of the business key.", "Write to a deterministic partition and replace or merge by a stable key, so rerunning the interval converges to the same state."]
+        answer: 3
+        explain: |
+          Escrever no mesmo destino deterministico e substituir ou fazer merge por uma chave estavel faz uma nova tentativa produzir o mesmo estado final. Append com timestamp ou chave baseada na tentativa transforma retry em duplicata.
+
+      - id: pipelines.q05
+        q: |
+          An incremental source can deliver records late. Which watermark strategy is safest for a daily load?
+        options: ["Persist a high-water mark, read with an overlap or lookback, deduplicate by key and version, and advance the mark only after a successful commit.", "Use the current clock time as the source watermark and never reread past dates.", "Advance the watermark before writing so retries cannot repeat rows.", "Read only records whose timestamp equals the previous maximum."]
+        answer: 0
+        explain: |
+          Um high-water mark persistido com lookback captura atrasos, e dedupe por chave e versao evita duplicatas no reread; o marcador so deve avancar depois do commit. Avancar antes da escrita pode perder dados se a tarefa falhar, e o relogio atual nao representa necessariamente o estado da origem.
+
+      - id: pipelines.q06
+        q: |
+          Which statement correctly compares CDC with a full snapshot?
+        options: ["CDC always contains a complete current copy; a snapshot contains only deletes.", "CDC captures inserts, updates, and deletes as changes; a full snapshot represents source state at a point in time and is simpler but heavier.", "CDC cannot represent deletes, so snapshots are the only way to remove rows.", "Snapshots are inherently ordered by LSN, while CDC has no ordering metadata."]
+        answer: 1
+        explain: |
+          CDC transmite operacoes ou mudancas, normalmente com ordem como LSN, enquanto snapshot entrega uma fotografia completa em um instante. Snapshot pode ser mais simples de aplicar, mas reler toda a fonte custa mais e nao substitui a semantica de eventos CDC.
+
+      - id: pipelines.q07
+        q: |
+          Which statement best distinguishes ELT from ETL in a cloud warehouse?
+        options: ["ELT transforms before extraction; ETL transforms only in dashboards.", "ELT forbids raw data storage; ETL requires a lakehouse.", "ELT loads raw data into the target platform then transforms there; ETL transforms before loading.", "ELT and ETL differ only in whether the source uses JSON."]
+        answer: 2
+        explain: |
+          ELT carrega dados brutos no ambiente de destino e usa sua capacidade de computacao para transformar; ETL transforma antes de carregar. A distincao nao depende de JSON nem exige que um dos modelos use lakehouse.
+
+      - id: pipelines.q08
+        q: |
+          In a dbt incremental model, what does `is_incremental()` normally indicate?
+        options: ["The target table is guaranteed empty.", "dbt will automatically infer a primary key and merge every row.", "The model is running in a full-refresh transaction only.", "The model is executing incrementally against an existing target, allowing a filter for new or changed source rows."]
+        answer: 3
+        explain: |
+          `is_incremental()` fica verdadeiro quando o modelo incremental tem uma relacao alvo existente e nao esta em full refresh, permitindo restringir a leitura de origem. Ele nao cria sozinho uma chave primaria nem escolhe automaticamente uma estrategia de merge.
+
+      - id: pipelines.q09
+        q: |
+          Which practice best combines a dbt test with a data contract?
+        options: ["Declare schema and column expectations and run tests such as `not_null`, `unique`, and accepted values at the model boundary.", "Use tests only after dashboards fail, because contracts slow ingestion.", "Treat a passing row count as proof every column has valid semantics.", "Put all validation in application logs and leave warehouse models undocumented."]
+        answer: 0
+        explain: |
+          O contrato explicita nomes, tipos e semantica esperados, e testes dbt verificam invariantes como not null, unicidade e valores aceitos na fronteira do modelo. Um row count sozinho nao detecta valores invalidos e validacao tardia aumenta o tempo ate descobrir a quebra.
+
+      - id: pipelines.q10
+        q: |
+          A transient upstream API fails repeatedly. Which orchestration policy is sound?
+        options: ["Retry immediately forever with no cap and no alert.", "Use capped exponential backoff with jitter, make retries idempotent, and alert on a defined deadline or SLA breach.", "Disable retries and silently skip the interval.", "Use a fixed zero-second retry so all workers fail together."]
+        answer: 1
+        explain: |
+          Backoff exponencial limitado reduz pressao sobre a API e jitter evita que muitos workers repitam juntos; idempotencia torna as tentativas seguras. Um deadline ou SLA com alerta impede que retries infinitos escondam atraso ou indisponibilidade.

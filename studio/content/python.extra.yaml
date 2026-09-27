@@ -1,0 +1,960 @@
+track: python
+exercises:
+  - id: py.lru-cache
+    title: Build an LRU API lookup cache
+    level: medium
+    companies: [Amazon, Meta, Uber]
+    tags: [class design, caching, hash map, linked list]
+    minutes: 20
+    prompt: |
+      Implement `LRUCache(capacity)` with methods `get(key)` and `put(key, value)` for caching API lookups.
+
+      `get` returns the cached value, or `None` when the key is absent, and marks a hit as most recently used.
+      `put` inserts or updates a value; an update also becomes most recently used. When the cache exceeds its
+      positive `capacity`, evict the least recently used key. Values in the tests are never `None`.
+
+      Each `get` and `put` must run in O(1) average time. Do not use `functools.lru_cache`. For `keys = a, b, c`:
+
+      ```python
+      cache = LRUCache(2)
+      cache.put("a", 10)
+      cache.put("b", 20)
+      cache.get("a")       # 10; a is now most recent
+      cache.put("c", 30)   # evicts b
+      cache.get("b")       # None
+      ```
+    starter: |
+      class LRUCache:
+          def __init__(self, capacity):
+              pass
+
+          def get(self, key):
+              pass
+
+          def put(self, key, value):
+              pass
+    solution: |
+      class _Node:
+          __slots__ = ("key", "value", "prev", "next")
+
+          def __init__(self, key=None, value=None):
+              self.key = key
+              self.value = value
+              self.prev = None
+              self.next = None
+
+
+      class LRUCache:
+          def __init__(self, capacity):
+              self.capacity = capacity
+              self.nodes = {}
+              self.head = _Node()
+              self.tail = _Node()
+              self.head.next = self.tail
+              self.tail.prev = self.head
+
+          def _remove(self, node):
+              node.prev.next = node.next
+              node.next.prev = node.prev
+
+          def _add_first(self, node):
+              node.prev = self.head
+              node.next = self.head.next
+              self.head.next.prev = node
+              self.head.next = node
+
+          def get(self, key):
+              node = self.nodes.get(key)
+              if node is None:
+                  return None
+              self._remove(node)
+              self._add_first(node)
+              return node.value
+
+          def put(self, key, value):
+              node = self.nodes.get(key)
+              if node is not None:
+                  node.value = value
+                  self._remove(node)
+                  self._add_first(node)
+                  return
+              node = _Node(key, value)
+              self.nodes[key] = node
+              self._add_first(node)
+              if len(self.nodes) > self.capacity:
+                  old = self.tail.prev
+                  self._remove(old)
+                  del self.nodes[old.key]
+    tests:
+      - name: basic eviction and recency
+        code: |
+          cache = LRUCache(2)
+          cache.put("a", 10)
+          cache.put("b", 20)
+          eq(cache.get("a"), 10)
+          cache.put("c", 30)
+          eq(cache.get("b"), None)
+          eq(cache.get("a"), 10)
+          eq(cache.get("c"), 30)
+      - name: update moves an existing key
+        code: |
+          cache = LRUCache(2)
+          cache.put("a", 1)
+          cache.put("b", 2)
+          cache.put("a", 9)
+          cache.put("c", 3)
+          eq(cache.get("a"), 9)
+          eq(cache.get("b"), None)
+      - name: capacity one and missing keys
+        code: |
+          cache = LRUCache(1)
+          eq(cache.get("missing"), None)
+          cache.put(7, "first")
+          cache.put(8, "second")
+          eq(cache.get(7), None)
+          eq(cache.get(8), "second")
+      - name: many operations remain bounded
+        code: |
+          cache = LRUCache(128)
+          for i in range(20_000):
+              cache.put(i, i * 2)
+          eq(cache.get(19_999), 39_998)
+          eq(cache.get(19_900), 39_800)
+          eq(cache.get(0), None)
+    hints:
+      - "Use um dict chave -> no para localizar qualquer entrada em O(1)."
+      - "Uma lista duplamente ligada mantem o mais recente perto da cabeca e o mais antigo perto da cauda."
+      - "Ao fazer get ou atualizar put, remova o no da posicao atual e coloque-o na frente."
+    explain: |
+      A combinacao hash map + lista duplamente ligada entrega O(1) medio para buscar, mover e expulsar uma chave.
+      A armadilha e esquecer que get tambem altera a ordem, ou atualizar o valor sem marcar a chave como recente.
+      Em SQL, isso se parece com uma tabela de lookup mais uma politica de expiracao; em Spark, o cache de dados
+      e distribuido e nao oferece naturalmente uma politica LRU por chave. Follow-ups: TTL, capacidade por tenant,
+      cache distribuido com Redis e o que acontece quando dois workers atualizam a mesma chave.
+
+  - id: py.top-k-frequent
+    title: Top K frequent items from a stream
+    level: medium
+    companies: [Google, Amazon, Databricks]
+    tags: [heapq, streaming, frequency counting, ranking]
+    minutes: 15
+    prompt: |
+      Implement `top_k_frequent(items, k)` for an iterable of string event names. The iterable may be a generator,
+      so consume it once. Return at most `k` `(item, count)` tuples, ordered by count descending and then item
+      alphabetically ascending. Return an empty list when `k <= 0` or the stream is empty.
+
+      The frequency map may use O(u) memory for `u` distinct items, but select the answer with a heap rather than
+      sorting every item. Target O(n + u log k) time when `k` is much smaller than `u`.
+
+      ```python
+      top_k_frequent(["read", "write", "read", "delete", "write", "read"], 2)
+      # [("read", 3), ("write", 2)]
+      ```
+    starter: |
+      def top_k_frequent(items, k):
+          pass
+    solution: |
+      import heapq
+
+
+      def top_k_frequent(items, k):
+          if k <= 0:
+              return []
+          counts = {}
+          for item in items:
+              counts[item] = counts.get(item, 0) + 1
+          chosen = heapq.nsmallest(k, counts.items(), key=lambda pair: (-pair[1], pair[0]))
+          return [(item, count) for item, count in chosen]
+    tests:
+      - name: basic ranking
+        code: |
+          items = ["read", "write", "read", "delete", "write", "read"]
+          eq(top_k_frequent(items, 2), [("read", 3), ("write", 2)])
+      - name: alphabetical tie break
+        code: |
+          eq(top_k_frequent(["z", "b", "a", "z", "b", "a", "c"], 3),
+             [("a", 2), ("b", 2), ("z", 2)])
+      - name: generator and boundary k
+        code: |
+          def stream():
+              for item in ["x", "y", "x"]:
+                  yield item
+          eq(top_k_frequent(stream(), 0), [])
+          eq(top_k_frequent(stream(), 2), [("x", 2), ("y", 1)])
+      - name: large stream with small k
+        code: |
+          data = (f"item{i % 1000}" for i in range(100_000))
+          got = top_k_frequent(data, 3)
+          eq(got, [("item0", 100), ("item1", 100), ("item10", 100)])
+    hints:
+      - "Conte as frequencias em um dict enquanto le o iteravel, sem assumir que ele tem len."
+      - "heapq.nsmallest pode ordenar pela chave (-contagem, item) e manter apenas os melhores k."
+      - "O desempate precisa fazer parte da chave: item menor e melhor quando as contagens empatam."
+    explain: |
+      O contador usa O(n) tempo e O(u) memoria; a selecao com heap evita ordenar todo o vocabulario quando k e pequeno.
+      Uma armadilha comum e usar (contagem, item) como heap de piores: nesse caso o menor nome sai primeiro, mas o
+      contrato pede expulsar o maior nome em um empate. Em SQL e Spark, a primeira fase e groupBy/count e a segunda
+      e orderBy com limit; em streaming real, o contador pode ser particionado e combinado antes do top-k global.
+      Follow-ups: contagem aproximada, heavy hitters com memoria limitada e como combinar top-k locais sem perder candidatos.
+
+  - id: py.group-incidents
+    title: Group consecutive log lines into incidents
+    level: easy
+    companies: [Amazon, Meta, Netflix]
+    tags: [sorting, log processing, sessionization, grouping]
+    minutes: 12
+    prompt: |
+      Implement `group_incidents(lines, gap_s=300)`.
+
+      Each input dict has `service` (string), `ts` (integer seconds), and `message` (string). Lines arrive in any
+      order. For each service, sort by `(ts, original input position)`. Consecutive lines belong to the same
+      incident when their timestamp gap is at most `gap_s`; a gap greater than `gap_s` starts a new incident.
+
+      Return a list of dicts with exactly these keys: `service`, `start_ts`, `end_ts`, `count`, and `messages`.
+      Messages must follow the sorted line order. Sort incidents by `service` ascending and then `start_ts` ascending.
+
+      ```python
+      group_incidents([
+          {"service": "api", "ts": 100, "message": "slow"},
+          {"service": "api", "ts": 10, "message": "timeout"},
+          {"service": "api", "ts": 500, "message": "down"},
+      ], gap_s=100)
+      # [{"service": "api", "start_ts": 10, "end_ts": 100, "count": 2,
+      #   "messages": ["timeout", "slow"]},
+      #  {"service": "api", "start_ts": 500, "end_ts": 500, "count": 1,
+      #   "messages": ["down"]}]
+      ```
+    starter: |
+      def group_incidents(lines, gap_s=300):
+          pass
+    solution: |
+      def group_incidents(lines, gap_s=300):
+          ordered = sorted(enumerate(lines), key=lambda pair: (pair[1]["service"], pair[1]["ts"], pair[0]))
+          incidents = []
+          current = None
+          for _, line in ordered:
+              service, ts, message = line["service"], line["ts"], line["message"]
+              if (current is None or current["service"] != service or
+                      ts - current["end_ts"] > gap_s):
+                  current = {"service": service, "start_ts": ts, "end_ts": ts,
+                             "count": 1, "messages": [message]}
+                  incidents.append(current)
+              else:
+                  current["end_ts"] = ts
+                  current["count"] += 1
+                  current["messages"].append(message)
+          return incidents
+    tests:
+      - name: example with two incidents
+        code: |
+          lines = [
+              {"service": "api", "ts": 100, "message": "slow"},
+              {"service": "api", "ts": 10, "message": "timeout"},
+              {"service": "api", "ts": 500, "message": "down"},
+          ]
+          eq(group_incidents(lines, gap_s=100), [
+              {"service": "api", "start_ts": 10, "end_ts": 100, "count": 2,
+               "messages": ["timeout", "slow"]},
+              {"service": "api", "start_ts": 500, "end_ts": 500, "count": 1,
+               "messages": ["down"]},
+          ])
+      - name: exact gap stays in the incident
+        code: |
+          lines = [{"service": "db", "ts": 0, "message": "a"},
+                   {"service": "db", "ts": 60, "message": "b"}]
+          eq(group_incidents(lines, gap_s=60)[0]["count"], 2)
+      - name: services and equal timestamps are deterministic
+        code: |
+          lines = [
+              {"service": "worker", "ts": 5, "message": "w1"},
+              {"service": "api", "ts": 5, "message": "a1"},
+              {"service": "worker", "ts": 5, "message": "w2"},
+              {"service": "api", "ts": 20, "message": "a2"},
+          ]
+          got = group_incidents(lines, gap_s=20)
+          eq(got[0]["service"], "api")
+          eq(got[0]["messages"], ["a1", "a2"])
+          eq(got[1]["messages"], ["w1", "w2"])
+      - name: empty input and a larger batch
+        code: |
+          eq(group_incidents([]), [])
+          lines = [{"service": f"svc{i % 5}", "ts": i * 10, "message": str(i)} for i in range(10_000)]
+          got = group_incidents(lines, gap_s=60)
+          eq(len(got), 5)
+          eq(sum(row["count"] for row in got), 10_000)
+          eq(got[-1]["end_ts"], 99_990)
+    hints:
+      - "Ordene por servico, timestamp e indice original para resolver entradas fora de ordem e empates."
+      - "Mantenha apenas o incidente atual; abra outro quando o servico mudar ou o gap exceder o limite."
+    explain: |
+      O custo e O(n log n) pela ordenacao e O(n) para agrupar; a lista de mensagens e a saida, entao nao pode ser
+      evitada neste contrato. O erro classico e agrupar linhas adjacentes da entrada sem primeiro particionar por
+      servico. Em SQL, o padrao e LAG(ts) PARTITION BY service, uma flag de quebra e uma soma acumulada; em Spark,
+      Window.partitionBy("service").orderBy("ts") com lag e sum. Follow-ups: janela de silencio, incidentes que
+      atravessam particoes e como lidar com logs atrasados em streaming.
+
+  - id: py.merge-join-iterators
+    title: Merge join two sorted iterators
+    level: hard
+    companies: [Amazon, Google, Databricks]
+    tags: [merge join, iterators, streaming, duplicate keys]
+    minutes: 25
+    prompt: |
+      Implement `merge_join(left, right)` for two iterators of `(key, value)` pairs. Each input is sorted by key
+      in non-decreasing order and may be a one-shot generator. Return an iterator of `(key, left_value, right_value)`
+      for matching keys only.
+
+      If a key appears `p` times on the left and `q` times on the right, emit all `p * q` combinations: left values
+      in input order, and for each left value right values in input order. Emit matches in ascending key order and
+      do not materialize either entire input. The merge comparisons should be O(n + m), plus the unavoidable output
+      size and memory for the current duplicate groups.
+
+      ```python
+      left = [(1, "a"), (2, "b1"), (2, "b2")]
+      right = [(2, "x"), (2, "y"), (3, "z")]
+      list(merge_join(iter(left), iter(right)))
+      # [(2, "b1", "x"), (2, "b1", "y"), (2, "b2", "x"), (2, "b2", "y")]
+      ```
+    starter: |
+      def merge_join(left, right):
+          pass
+    solution: |
+      def merge_join(left, right):
+          left = iter(left)
+          right = iter(right)
+          left_ok = right_ok = True
+          try:
+              left_item = next(left)
+          except StopIteration:
+              left_ok = False
+          try:
+              right_item = next(right)
+          except StopIteration:
+              right_ok = False
+
+          while left_ok and right_ok:
+              left_key, _ = left_item
+              right_key, _ = right_item
+              if left_key < right_key:
+                  try:
+                      left_item = next(left)
+                  except StopIteration:
+                      left_ok = False
+              elif left_key > right_key:
+                  try:
+                      right_item = next(right)
+                  except StopIteration:
+                      right_ok = False
+              else:
+                  key = left_key
+                  left_group = []
+                  while left_ok and left_item[0] == key:
+                      left_group.append(left_item)
+                      try:
+                          left_item = next(left)
+                      except StopIteration:
+                          left_ok = False
+                  right_group = []
+                  while right_ok and right_item[0] == key:
+                      right_group.append(right_item)
+                      try:
+                          right_item = next(right)
+                      except StopIteration:
+                          right_ok = False
+                  for _, left_value in left_group:
+                      for _, right_value in right_group:
+                          yield key, left_value, right_value
+    tests:
+      - name: basic merge join
+        code: |
+          left = [(1, "a"), (2, "b"), (4, "d")]
+          right = [(2, "x"), (3, "y"), (4, "z")]
+          eq(list(merge_join(iter(left), iter(right))), [(2, "b", "x"), (4, "d", "z")])
+      - name: duplicate keys produce a cartesian match
+        code: |
+          left = [(1, "a"), (2, "b1"), (2, "b2")]
+          right = [(2, "x"), (2, "y"), (3, "z")]
+          eq(list(merge_join(iter(left), iter(right))),
+             [(2, "b1", "x"), (2, "b1", "y"), (2, "b2", "x"), (2, "b2", "y")])
+      - name: one-shot generators and empty input
+        code: |
+          def source(values):
+              for value in values:
+                  yield value
+          eq(list(merge_join(source([(1, "a")]), source([]))), [])
+          eq(list(merge_join(source([(1, "a"), (3, "c")]), source([(1, "x"), (3, "z")]))),
+             [(1, "a", "x"), (3, "c", "z")])
+      - name: large sorted inputs
+        code: |
+          left = ((i, i * 2) for i in range(8_000))
+          right = ((i, i * 3) for i in range(4_000, 12_000))
+          got = list(merge_join(left, right))
+          eq(len(got), 4_000)
+          eq(got[0], (4_000, 8_000, 12_000))
+          eq(got[-1], (7_999, 15_998, 23_997))
+    hints:
+      - "Mantenha um item de lookahead de cada iterador e avance apenas o lado com a menor chave."
+      - "Quando as chaves empatam, consuma o grupo inteiro de cada lado antes de emitir o produto cartesiano."
+      - "Use yield para devolver resultados sem guardar o resultado completo; so os grupos duplicados precisam de memoria."
+    explain: |
+      Este e o sort-merge join: com entradas ordenadas, cada cursor avanca uma vez, dando O(n + m + output) e nao
+      O(n*m) para comparar chaves. Duplicatas exigem guardar os grupos atuais, e o produto cartesiano pode ser grande
+      por definicao. Em SQL, e o plano de merge join; em Spark, e o sort-merge join quando nenhum lado cabe em broadcast.
+      Follow-ups: skew de uma chave, spill dos grupos para disco, outer join e como produzir backpressure em um pipeline.
+
+  - id: py.parse-csv-lines
+    title: Parse CSV lines and report bad rows
+    level: medium
+    companies: [Amazon, Airbnb, Databricks]
+    tags: [parsing, state machine, data quality, CSV]
+    minutes: 18
+    prompt: |
+      Implement `parse_csv_lines(lines)` without importing the `csv` module. Each element is one physical CSV row;
+      embedded newlines do not occur. The delimiter is a comma. Fields may be quoted with double quotes, commas
+      inside quotes are data, and a quote inside a quoted field is escaped as `""`. Unquoted fields cannot contain
+      quotes. After a closing quote, only a comma or end-of-line is valid. Preserve all other whitespace exactly.
+
+      Return `(rows, bad_lines)`, where valid rows are lists of strings in input order and `bad_lines` contains
+      1-based input line numbers for malformed rows. An empty line is valid and becomes `['']`.
+
+      ```python
+      parse_csv_lines([
+          "id,name,note",
+          "1,Ana,\"late, retry\"",
+          "2,Bob,\"say \"\"hi\"\"\"",
+          "3,\"unterminated",
+      ])
+      # ([['id', 'name', 'note'], ['1', 'Ana', 'late, retry'],
+      #   ['2', 'Bob', 'say "hi"']], [4])
+      ```
+    starter: |
+      def parse_csv_lines(lines):
+          pass
+    solution: |
+      def _parse_csv_line(line):
+          fields = []
+          field = []
+          in_quotes = False
+          after_quote = False
+          i = 0
+          while i < len(line):
+              char = line[i]
+              if in_quotes:
+                  if char == '"':
+                      if i + 1 < len(line) and line[i + 1] == '"':
+                          field.append('"')
+                          i += 2
+                      else:
+                          in_quotes = False
+                          after_quote = True
+                          i += 1
+                  else:
+                      field.append(char)
+                      i += 1
+              elif after_quote:
+                  if char != ',':
+                      raise ValueError("characters after closing quote")
+                  fields.append(''.join(field))
+                  field = []
+                  after_quote = False
+                  i += 1
+              elif char == ',':
+                  fields.append(''.join(field))
+                  field = []
+                  i += 1
+              elif char == '"':
+                  if field:
+                      raise ValueError("quote in an unquoted field")
+                  in_quotes = True
+                  i += 1
+              else:
+                  field.append(char)
+                  i += 1
+          if in_quotes:
+              raise ValueError("unterminated quoted field")
+          fields.append(''.join(field))
+          return fields
+
+
+      def parse_csv_lines(lines):
+          rows, bad_lines = [], []
+          for line_number, line in enumerate(lines, 1):
+              try:
+                  rows.append(_parse_csv_line(line))
+              except ValueError:
+                  bad_lines.append(line_number)
+          return rows, bad_lines
+    tests:
+      - name: quoted commas and escaped quotes
+        code: |
+          lines = [
+              "id,name,note",
+              "1,Ana,\"late, retry\"",
+              "2,Bob,\"say \"\"hi\"\"\"",
+              "3,\"unterminated",
+          ]
+          eq(parse_csv_lines(lines), (
+              [["id", "name", "note"], ["1", "Ana", "late, retry"], ["2", "Bob", 'say "hi"']],
+              [4],
+          ))
+      - name: empty fields and empty line
+        code: |
+          eq(parse_csv_lines([",b,", "", '"",x']), ([['', 'b', ''], [''], ['', 'x']], []))
+      - name: malformed quote placement
+        code: |
+          lines = ["a\"b,c", '"ok"tail', '"open,x', '"good",last']
+          rows, bad = parse_csv_lines(lines)
+          eq(rows, [["good", "last"]])
+          eq(bad, [1, 2, 3])
+      - name: large valid batch
+        code: |
+          lines = [f'{i},"user {i}, BR","say ""ok"""' for i in range(5_000)]
+          rows, bad = parse_csv_lines(lines)
+          eq((len(rows), len(bad)), (5_000, 0))
+          eq(rows[4_999], ["4999", "user 4999, BR", 'say "ok"'])
+    hints:
+      - "Percorra cada linha com um estado in_quotes e acumule caracteres no campo atual."
+      - "Dentro de aspas, duas aspas seguidas viram uma; fora de aspas, uma aspa so pode iniciar um campo vazio."
+      - "Capture ValueError por linha para continuar o lote e registrar a linha ruim."
+    explain: |
+      O parser e uma maquina de estados e custa O(total de caracteres), sem depender de split(',') que quebra virgulas
+      protegidas. As armadilhas sao escapar aspas, rejeitar lixo depois da aspa final e nao perder o numero original
+      da linha ao pular registros ruins. Em SQL, engines de ingestao oferecem read_csv com modo de erro; em Spark,
+      from_csv e permissive/corrupt-record ajudam, mas a politica de quarentena precisa ser explicita. Follow-ups:
+      campos com newline, delimitador configuravel, limite de tamanho e dead-letter table.
+
+  - id: py.week-over-week-change
+    title: Compute weekly change from daily records
+    level: easy
+    companies: [Meta, Amazon, Netflix]
+    tags: [dates, aggregation, time series, missing data]
+    minutes: 12
+    prompt: |
+      Implement `weekly_change(records)` for records like `{"date": "YYYY-MM-DD", "value": number}`. Records may
+      arrive in any order and there can be multiple records on one day. Aggregate values by ISO week, whose week
+      starts on Monday, and return a list sorted by `week_start`.
+
+      Each output dict must have exactly `week_start` (`YYYY-MM-DD` for Monday), `value` (weekly sum rounded to 2),
+      and `pct_change` (current minus previous calendar week's sum, divided by the previous sum, times 100, rounded
+      to 2). If the immediately previous calendar week has no records, or its sum is zero, use `None` for
+      `pct_change`. Do not compare across a missing week.
+
+      ```python
+      weekly_change([
+          {"date": "2026-06-01", "value": 100},
+          {"date": "2026-06-03", "value": 50},
+          {"date": "2026-06-08", "value": 200},
+          {"date": "2026-06-22", "value": 100},
+      ])
+      # [{"week_start": "2026-06-01", "value": 150, "pct_change": None},
+      #  {"week_start": "2026-06-08", "value": 200, "pct_change": 33.33},
+      #  {"week_start": "2026-06-22", "value": 100, "pct_change": None}]
+      ```
+    starter: |
+      def weekly_change(records):
+          pass
+    solution: |
+      from datetime import date, timedelta
+
+
+      def weekly_change(records):
+          totals = {}
+          for record in records:
+              day = date.fromisoformat(record["date"])
+              monday = day - timedelta(days=day.weekday())
+              totals[monday] = totals.get(monday, 0) + record["value"]
+
+          result = []
+          for monday in sorted(totals):
+              current = totals[monday]
+              previous = totals.get(monday - timedelta(days=7))
+              change = None if previous is None or previous == 0 else round(100 * (current - previous) / previous, 2)
+              result.append({"week_start": monday.isoformat(), "value": round(current, 2),
+                             "pct_change": change})
+          return result
+    tests:
+      - name: example and missing week
+        code: |
+          records = [
+              {"date": "2026-06-01", "value": 100},
+              {"date": "2026-06-03", "value": 50},
+              {"date": "2026-06-08", "value": 200},
+              {"date": "2026-06-22", "value": 100},
+          ]
+          eq(weekly_change(records), [
+              {"week_start": "2026-06-01", "value": 150, "pct_change": None},
+              {"week_start": "2026-06-08", "value": 200, "pct_change": 33.33},
+              {"week_start": "2026-06-22", "value": 100, "pct_change": None},
+          ])
+      - name: unordered duplicate days and Sunday boundary
+        code: |
+          records = [
+              {"date": "2026-06-14", "value": 2.25},
+              {"date": "2026-06-07", "value": 1.1},
+              {"date": "2026-06-01", "value": 2.2},
+              {"date": "2026-06-07", "value": 0.2},
+          ]
+          got = weekly_change(records)
+          eq(got[0], {"week_start": "2026-06-01", "value": 3.5, "pct_change": None})
+          eq(got[1], {"week_start": "2026-06-08", "value": 2.25, "pct_change": -35.71})
+      - name: zero previous total
+        code: |
+          records = [{"date": "2026-01-05", "value": 0}, {"date": "2026-01-12", "value": 4}]
+          eq(weekly_change(records)[1]["pct_change"], None)
+      - name: many daily records
+        code: |
+          from datetime import date, timedelta
+          start = date(2025, 1, 1)
+          records = [{"date": (start + timedelta(days=i)).isoformat(), "value": 1} for i in range(730)]
+          got = weekly_change(records)
+          eq(len(got), 105)
+          eq(got[0]["value"], 5)
+          eq(sum(row["value"] for row in got), 730)
+    hints:
+      - "Converta a data para date e subtraia weekday() dias para obter a segunda-feira da semana."
+      - "Agregue primeiro por monday; para a variacao, procure somente monday - 7 dias."
+      - "Nao use a semana observada anterior como denominador: uma semana ausente deve gerar None."
+    explain: |
+      O algoritmo e O(n + w log w), com w semanas observadas, e trata lacunas sem fabricar uma comparacao enganosa.
+      Arredonde a soma e a porcentagem apenas na saida; o divisor zero tambem precisa virar None. Em SQL, isso e
+      date_trunc('week') + SUM + LAG depois de construir uma serie calendario; em Spark, date_trunc e Window lag.
+      Follow-ups: preencher semanas vazias com zero, feriados, timezone de uma data com timestamp e metricas de media
+      movel em vez de variacao simples.
+
+  - id: py.event-windows
+    title: Count events in tumbling and sliding windows
+    level: medium
+    companies: [Uber, Meta, Databricks]
+    tags: [windowing, streaming, aggregation, event time]
+    minutes: 20
+    prompt: |
+      Implement `window_counts(events, size_s, slide_s)` for an iterable of `(key, ts)` events, where `ts` is a
+      non-negative integer timestamp in seconds and `0 < slide_s <= size_s`. Windows are half-open intervals
+      `[start, start + size_s)`, start at 0, and only non-empty windows should be returned.
+
+      Return a dict with exactly two keys, `tumbling` and `sliding`. Each value is a list of `(window_start, key,
+      count)` tuples sorted by `window_start` and then `key`. `tumbling` uses non-overlapping windows of `size_s`.
+      `sliding` uses starts that are multiples of `slide_s`; an event belongs to every such window that contains it.
+      No window may start before 0.
+
+      ```python
+      window_counts([("a", 1), ("a", 6), ("b", 6), ("a", 11)], 10, 5)
+      # {"tumbling": [(0, "a", 2), (0, "b", 1), (10, "a", 1)],
+      #  "sliding": [(0, "a", 2), (0, "b", 1), (5, "a", 2), (5, "b", 1), (10, "a", 1)]}
+      ```
+    starter: |
+      def window_counts(events, size_s, slide_s):
+          pass
+    solution: |
+      def window_counts(events, size_s, slide_s):
+          tumbling = {}
+          sliding = {}
+          for key, ts in events:
+              tumbling_start = (ts // size_s) * size_s
+              tumbling[(tumbling_start, key)] = tumbling.get((tumbling_start, key), 0) + 1
+
+              start = (ts // slide_s) * slide_s
+              while start >= 0 and ts < start + size_s:
+                  sliding[(start, key)] = sliding.get((start, key), 0) + 1
+                  start -= slide_s
+
+          def rows(counts):
+              return [(start, key, count) for (start, key), count in sorted(counts.items())]
+
+          return {"tumbling": rows(tumbling), "sliding": rows(sliding)}
+    tests:
+      - name: basic tumbling and sliding counts
+        code: |
+          events = [("a", 1), ("a", 6), ("b", 6), ("a", 11)]
+          eq(window_counts(events, 10, 5), {
+              "tumbling": [(0, "a", 2), (0, "b", 1), (10, "a", 1)],
+              "sliding": [(0, "a", 2), (0, "b", 1), (5, "a", 2), (5, "b", 1), (10, "a", 1)],
+          })
+      - name: half open boundaries and no empty windows
+        code: |
+          got = window_counts([("x", 0), ("x", 10), ("x", 20)], 10, 10)
+          eq(got["tumbling"], [(0, "x", 1), (10, "x", 1), (20, "x", 1)])
+          eq(got["sliding"], got["tumbling"])
+      - name: multiple keys and unordered input
+        code: |
+          events = [("b", 14), ("a", 9), ("b", 1), ("a", 1)]
+          got = window_counts(events, 10, 5)
+          eq(got["tumbling"], [(0, "a", 2), (0, "b", 1), (10, "b", 1)])
+          eq(got["sliding"][0], (0, "a", 2))
+      - name: larger event stream
+        code: |
+          events = [(f"k{i % 10}", i) for i in range(5_000)]
+          got = window_counts(events, 60, 10)
+          eq(sum(count for _, _, count in got["tumbling"]), 5_000)
+          expected_sliding = sum(min(6, i // 10 + 1) for i in range(5_000))
+          eq(sum(count for _, _, count in got["sliding"]), expected_sliding)
+    hints:
+      - "Para tumbling, o inicio e (ts // size_s) * size_s; conte por (inicio, chave)."
+      - "Para sliding, comece no maior multiplo de slide_s <= ts e retroceda enquanto a janela ainda contem ts."
+      - "Use dicionarios de contagem e ordene somente a saida para obter a ordem deterministica."
+    explain: |
+      Tumbling custa O(n), enquanto sliding custa O(n * size_s/slide_s) porque um evento pode entrar em varias janelas;
+      a memoria e proporcional ao numero de pares chave-janela emitidos. A borda direita e exclusiva, entao ts igual
+      ao fim entra na proxima janela. Em SQL, tumbling usa floor(ts/size) e sliding exige gerar starts; em Spark,
+      window(event_time, windowDuration, slideDuration) implementa esse padrao. Follow-ups: watermark, eventos
+      atrasados, estado com TTL e como particionar por chave sem perder a janela.
+
+  - id: py.schema-diff
+    title: Detect schema changes
+    level: easy
+    companies: [Airbnb, Amazon, Databricks]
+    tags: [schema evolution, data quality, dictionaries]
+    minutes: 10
+    prompt: |
+      Implement `diff_schema(before, after)`, where each argument is a list of unique `(column_name, type_name)`
+      definitions. Detect added columns, removed columns, and columns whose type changed. A pure column reordering
+      is not a change.
+
+      Return a dict with exactly these keys:
+
+      - `added`: `(name, new_type)` tuples
+      - `removed`: `(name, old_type)` tuples
+      - `type_changed`: `(name, old_type, new_type)` tuples
+
+      Sort every list alphabetically by column name.
+
+      ```python
+      diff_schema([("id", "int"), ("name", "string")],
+                  [("id", "bigint"), ("created_at", "timestamp")])
+      # {"added": [("created_at", "timestamp")],
+      #  "removed": [("name", "string")],
+      #  "type_changed": [("id", "int", "bigint")]}
+      ```
+    starter: |
+      def diff_schema(before, after):
+          pass
+    solution: |
+      def diff_schema(before, after):
+          old = dict(before)
+          new = dict(after)
+          old_names, new_names = set(old), set(new)
+          return {
+              "added": [(name, new[name]) for name in sorted(new_names - old_names)],
+              "removed": [(name, old[name]) for name in sorted(old_names - new_names)],
+              "type_changed": [(name, old[name], new[name])
+                               for name in sorted(old_names & new_names) if old[name] != new[name]],
+          }
+    tests:
+      - name: added removed and changed columns
+        code: |
+          before = [("id", "int"), ("name", "string")]
+          after = [("id", "bigint"), ("created_at", "timestamp")]
+          eq(diff_schema(before, after), {
+              "added": [("created_at", "timestamp")],
+              "removed": [("name", "string")],
+              "type_changed": [("id", "int", "bigint")],
+          })
+      - name: reorder is not a change
+        code: |
+          schema = [("id", "int"), ("name", "string"), ("active", "bool")]
+          eq(diff_schema(schema, list(reversed(schema))), {"added": [], "removed": [], "type_changed": []})
+      - name: empty schemas and alphabetical output
+        code: |
+          eq(diff_schema([], [("z", "str"), ("a", "int")]), {
+              "added": [("a", "int"), ("z", "str")], "removed": [], "type_changed": []})
+          eq(diff_schema([( "a", "int")], []), {
+              "added": [], "removed": [("a", "int")], "type_changed": []})
+      - name: many columns
+        code: |
+          before = [(f"c{i:04d}", "int") for i in range(2_000)]
+          after = before[1:] + [("new_col", "string")]
+          got = diff_schema(before, after)
+          eq(got["removed"], [("c0000", "int")])
+          eq(got["added"], [("new_col", "string")])
+          eq(got["type_changed"], [])
+    hints:
+      - "Converta cada lista em dict nome -> tipo; a ordem original deixa de importar."
+      - "Use diferenca de sets para added/removed e intersecao para type_changed."
+      - "Ordene pelo nome somente na montagem da resposta para tornar o diff deterministico."
+    explain: |
+      O diff e O(c log c) por causa da ordenacao das c colunas e usa O(c) memoria. A armadilha e comparar listas
+      por indice, confundindo reorder com alteracao, ou tratar type change como coluna removida e adicionada sem
+      preservar a informacao. Em SQL, a fonte e information_schema.columns; em Spark, e a comparacao de StructType.
+      Follow-ups: tipos compativeis por widening, colunas obrigatorias, versionamento de contrato e compatibilidade
+      backward/forward antes de liberar um produtor.
+
+  - id: py.reconcile-datasets
+    title: Reconcile two datasets by key
+    level: medium
+    companies: [Amazon, Airbnb, Uber]
+    tags: [full outer join, reconciliation, data quality, hash map]
+    minutes: 18
+    prompt: |
+      Implement `reconcile(left, right, key, fields)` for two datasets represented by lists of dicts. The key is
+      unique within each dataset, and every name in `fields` is present in both records for matching keys. Return a
+      dict with exactly these keys:
+
+      - `missing_left`: keys present in `right` but not in `left`, ascending
+      - `missing_right`: keys present in `left` but not in `right`, ascending
+      - `mismatched`: `(key_value, field, left_value, right_value)` for each selected field whose values differ,
+        sorted by key value and then field name
+
+      Do not mutate either input. A `None` value is a value and must be compared normally.
+
+      ```python
+      reconcile(
+          [{"id": 1, "status": "ok", "amount": 10}, {"id": 2, "status": "new", "amount": 5}],
+          [{"id": 1, "status": "ok", "amount": 12}, {"id": 3, "status": "new", "amount": 7}],
+          "id", ["status", "amount"])
+      # {"missing_left": [3], "missing_right": [2],
+      #  "mismatched": [(1, "amount", 10, 12)]}
+      ```
+    starter: |
+      def reconcile(left, right, key, fields):
+          pass
+    solution: |
+      def reconcile(left, right, key, fields):
+          left_by_key = {record[key]: record for record in left}
+          right_by_key = {record[key]: record for record in right}
+          left_keys, right_keys = set(left_by_key), set(right_by_key)
+          mismatched = []
+          for key_value in sorted(left_keys & right_keys):
+              for field in sorted(fields):
+                  left_value = left_by_key[key_value].get(field)
+                  right_value = right_by_key[key_value].get(field)
+                  if left_value != right_value:
+                      mismatched.append((key_value, field, left_value, right_value))
+          return {
+              "missing_left": sorted(right_keys - left_keys),
+              "missing_right": sorted(left_keys - right_keys),
+              "mismatched": mismatched,
+          }
+    tests:
+      - name: missing keys and field mismatch
+        code: |
+          left = [{"id": 1, "status": "ok", "amount": 10}, {"id": 2, "status": "new", "amount": 5}]
+          right = [{"id": 1, "status": "ok", "amount": 12}, {"id": 3, "status": "new", "amount": 7}]
+          eq(reconcile(left, right, "id", ["status", "amount"]), {
+              "missing_left": [3], "missing_right": [2],
+              "mismatched": [(1, "amount", 10, 12)],
+          })
+      - name: no differences
+        code: |
+          left = [{"sku": "A", "price": None}, {"sku": "B", "price": 3.5}]
+          right = [{"sku": "B", "price": 3.5}, {"sku": "A", "price": None}]
+          eq(reconcile(left, right, "sku", ["price"]), {
+              "missing_left": [], "missing_right": [], "mismatched": []})
+      - name: multiple fields use field name tie break
+        code: |
+          left = [{"id": 2, "b": 1, "a": 10}, {"id": 1, "b": 2, "a": 20}]
+          right = [{"id": 2, "b": 9, "a": 11}, {"id": 1, "b": 2, "a": 21}]
+          eq(reconcile(left, right, "id", ["b", "a"]), {
+              "missing_left": [], "missing_right": [],
+              "mismatched": [(1, "a", 20, 21), (2, "a", 10, 11), (2, "b", 1, 9)],
+          })
+      - name: large reconciliation
+        code: |
+          left = [{"id": i, "value": i % 7, "region": "BR"} for i in range(10_000)]
+          right = [{"id": i, "value": (999 if i == 7_777 else i % 7), "region": "BR"}
+                   for i in range(1, 10_000)]
+          got = reconcile(left, right, "id", ["value", "region"])
+          eq(got["missing_left"], [])
+          eq(got["missing_right"], [0])
+          eq(got["mismatched"], [(7_777, "value", 0, 999)])
+    hints:
+      - "Construa um hash map por chave para cada lado; assim o join nao vira um loop O(n*m)."
+      - "Separe as chaves com diferenca de sets e compare somente a intersecao."
+      - "Ordene chaves e campos na saida, mesmo que a entrada venha em ordens diferentes."
+    explain: |
+      E um full outer join com uma etapa de comparacao: O(n + m + d log d), onde d e o tamanho da saida ordenada.
+      A armadilha e usar igualdade simples que confunde uma chave ausente com um campo nulo, ou comparar cada par
+      de linhas. Em SQL, use FULL OUTER JOIN, EXCEPT e IS DISTINCT FROM; em Spark, full_outer join e comparacao
+      null-safe. Follow-ups: chaves compostas, tolerancia numerica, checksums por particao e reconciliacao incremental.
+
+  - id: py.topological-sort
+    title: Topologically sort pipeline tasks
+    level: hard
+    companies: [Amazon, Google, Databricks]
+    tags: [DAG, heapq, cycle detection, orchestration]
+    minutes: 22
+    prompt: |
+      Implement `topological_order(tasks)` for a pipeline DAG. `tasks` maps each task name to an iterable of
+      prerequisite task names; a task may run only after all of its prerequisites finish. A prerequisite may appear
+      only inside a dependency list and must still appear in the output. Duplicate dependencies are ignored.
+
+      Return the lexicographically smallest valid topological order: whenever several tasks are ready, choose the
+      alphabetically smallest one. Raise `ValueError` if the graph contains a cycle, including a self-dependency.
+
+      ```python
+      topological_order({
+          "transform": ["extract"],
+          "load": ["transform"],
+          "extract": [],
+          "audit": [],
+      })
+      # ["audit", "extract", "transform", "load"]
+      ```
+    starter: |
+      def topological_order(tasks):
+          pass
+    solution: |
+      import heapq
+
+
+      def topological_order(tasks):
+          normalized = {task: set(dependencies) for task, dependencies in tasks.items()}
+          nodes = set(normalized)
+          for dependencies in normalized.values():
+              nodes.update(dependencies)
+
+          graph = {node: [] for node in nodes}
+          indegree = {node: 0 for node in nodes}
+          for task, dependencies in normalized.items():
+              for dependency in dependencies:
+                  graph[dependency].append(task)
+                  indegree[task] += 1
+
+          ready = [node for node in nodes if indegree[node] == 0]
+          heapq.heapify(ready)
+          order = []
+          while ready:
+              node = heapq.heappop(ready)
+              order.append(node)
+              for child in graph[node]:
+                  indegree[child] -= 1
+                  if indegree[child] == 0:
+                      heapq.heappush(ready, child)
+
+          if len(order) != len(nodes):
+              raise ValueError("cycle detected")
+          return order
+    tests:
+      - name: lexicographically smallest valid order
+        code: |
+          tasks = {"transform": ["extract"], "load": ["transform"], "extract": [], "audit": []}
+          eq(topological_order(tasks), ["audit", "extract", "transform", "load"])
+      - name: dependency-only node and duplicate edge
+        code: |
+          tasks = {"publish": ["build", "build"], "test": ["build"], "build": []}
+          eq(topological_order(tasks), ["build", "publish", "test"])
+      - name: cycle detection
+        code: |
+          try:
+              topological_order({"a": ["b"], "b": ["a"]})
+              result = "no error"
+          except ValueError:
+              result = "cycle"
+          eq(result, "cycle")
+      - name: large dependency chain
+        code: |
+          tasks = {f"task{i:04d}": ([] if i == 0 else [f"task{i - 1:04d}"]) for i in range(5_000)}
+          got = topological_order(tasks)
+          eq(len(got), 5_000)
+          eq(got[:3], ["task0000", "task0001", "task0002"])
+          eq(got[-1], "task4999")
+    hints:
+      - "Calcule indegree e uma lista de sucessores para cada tarefa, incluindo dependencias que nao sao chaves."
+      - "Kahn remove tarefas prontas; use um heap para escolher a menor string de forma deterministica."
+      - "Se o numero removido for menor que o numero de nos, sobrou um ciclo."
+    explain: |
+      O algoritmo de Kahn visita cada no e aresta, e o heap acrescenta O(V log V) para o desempate lexicografico.
+      Duplicar uma dependencia sem usar set aumenta indegree incorretamente; esquecer nos que aparecem so como
+      prerequisito tambem quebra a ordem. Em Airflow, isso representa upstream/downstream; em Spark, o DAG de stages
+      tem a mesma ideia, embora o planner tambem escolha paralelismo. Em SQL, uma tabela de dependencias pode ser
+      explorada com CTE recursiva, mas detectar ciclos e controlar a ordem costuma ficar no orquestrador. Follow-ups:
+      executar tarefas prontas em paralelo, caminho critico, retry idempotente e diagnostico do ciclo.
