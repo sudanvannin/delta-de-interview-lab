@@ -363,6 +363,32 @@ def save_writeup(exercise_id: str, content: str, rubric: list[int], self_score: 
            (exercise_id, content, json.dumps(rubric), self_score, int(done), now(), done_at if done else None))
 
 
+def save_review(exercise_id: str, content_hash: str, model: str, review: dict) -> None:
+    """Guarda um feedback de entrevistador (:mod:`studio.reviewers`) para uma resposta escrita.
+
+    :param exercise_id: id do exercicio.
+    :param content_hash: impressao digital da resposta avaliada.
+    :param model: revisor e modelo usados.
+    :param review: avaliacao.
+    """
+    _write("INSERT INTO writeup_reviews (exercise_id, content_hash, model, review, ts) VALUES (?, ?, ?, ?, ?)",
+           (exercise_id, content_hash, model, json.dumps(review, ensure_ascii=False), now()))
+
+
+def latest_review(exercise_id: str) -> dict | None:
+    """Feedback mais recente de uma resposta escrita.
+
+    :param exercise_id: id do exercicio.
+    :returns: ``review`` (decodificado), ``content_hash``, ``model`` e ``ts``; ou ``None``.
+    """
+    rows = _read("SELECT * FROM writeup_reviews WHERE exercise_id = ? ORDER BY id DESC LIMIT 1", (exercise_id,))
+    if not rows:
+        return None
+    r = dict(rows[0])
+    r["review"] = json.loads(r["review"])
+    return r
+
+
 # ------------------------------------------------------------------ quiz
 def record_answer(qid: str, deck: str, correct: bool) -> None:
     """Registra uma resposta do quiz.

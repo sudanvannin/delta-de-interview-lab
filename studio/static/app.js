@@ -850,11 +850,27 @@ async function viewExercise(rawId, { review = false } = {}) {
 }
 
 /* ------------------------------------------------------------------ EXERCICIO (texto: design, comportamental, modelagem conceitual) */
+/* Feedback de entrevistador (studio/reviewers.py): veredito, rubrica item a item, lacunas e follow-ups. */
+const VERDICT = { strong_hire: ['Strong hire', 'var(--ok)'], hire: ['Hire', 'var(--ok)'], lean_hire: ['Lean hire', 'var(--medium)'], lean_no_hire: ['Lean no hire', 'var(--bad)'], no_hire: ['No hire', 'var(--bad)'] };
+const MET = { yes: ['Cobriu', 'var(--ok)', 'check'], partial: ['Parcial', 'var(--medium)', 'eye'], no: ['Faltou', 'var(--bad)', 'x'] };
+function reviewHtml(last, stale) {
+  const r = last.review;
+  const [verdict, color] = VERDICT[r.verdict] || [r.verdict, 'var(--text)'];
+  const list = (title, items) => (items?.length ? `<h3>${title}</h3><ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  return `<div class="md">
+    <div class="row" style="justify-content:space-between;align-items:baseline"><h3 style="margin:0;color:${color}">${esc(verdict)} · ${r.score}/5</h3><span class="dim" style="font-size:12px">${esc(last.model)} · ${esc(ago(last.ts))}</span></div>
+    ${stale ? '<p class="dim" style="font-size:12.5px">Sua resposta mudou depois deste feedback. Peça de novo para avaliar a versão atual.</p>' : ''}
+    <p>${esc(r.summary)}</p>
+    <h3>Rubrica</h3><div class="rubric">${r.rubric.map((it) => { const [label, c, ic] = MET[it.met] || MET.no; return `<div style="display:grid;grid-template-columns:auto 1fr;gap:8px;padding:6px 0"><span title="${label}" style="color:${c}">${icon(ic)}</span><div><b style="font-weight:600">${esc(it.item)}</b><div class="dim" style="font-size:12.5px">${esc(it.comment)}</div></div></div>`; }).join('')}</div>
+    ${list('Pontos fortes', r.strengths)}${list('O que faltou', r.missing)}${list('Perguntas de follow-up (treine a resposta)', r.follow_ups)}${list('Próximos passos', r.next_steps)}
+  </div>`;
+}
+
 async function viewTextExercise(ex) {
   V.classList.add('full');
   const w = ex.writeup || {};
-  const state = { content: w.content ?? ex.template ?? '', rubric: new Set(w.rubric || []), score: w.self_score || null, done: !!w.done, mode: 'edit' };
-  const tabs = [['prompt', 'Enunciado'], ['rubric', 'Rubrica', ex.rubric.length], ['hints', 'Dicas', ex.hints.length], ...studyTab(ex), ['solution', 'Resposta modelo']];
+  const state = { content: w.content ?? ex.template ?? '', rubric: new Set(w.rubric || []), score: w.self_score || null, done: !!w.done, mode: 'edit', tab: 'prompt', poll: null };
+  const tabs = [['prompt', 'Enunciado'], ['rubric', 'Rubrica', ex.rubric.length], ['hints', 'Dicas', ex.hints.length], ...studyTab(ex), ['feedback', 'Feedback'], ['solution', 'Resposta modelo']];
   V.innerHTML = `<div class="ex-layout" id="exl">${problemPane(ex, tabs)}<div class="gutter" id="gut"></div>
     <section class="pane" id="ide" style="display:grid;grid-template-rows:auto minmax(0,1fr) auto">
       <div class="toolbar">
@@ -864,6 +880,7 @@ async function viewTextExercise(ex) {
         <span class="dim mono" id="saved" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0"></span>
         ${ex.prev ? `<a class="btn ghost sm" href="#/ex/${encodeURIComponent(ex.prev)}">${icon('left')}</a>` : ''}${ex.next ? `<a class="btn ghost sm" href="#/ex/${encodeURIComponent(ex.next)}">${icon('right')}</a>` : ''}
         <button class="btn sm" id="b-timer">${icon('mocks')} ${ex.minutes} min</button>
+        <button class="btn sm" id="b-review" title="Feedback de entrevistador pelo Codex (1 a 3 min)">${icon('study')}<span class="lbl">Pedir feedback</span></button>
         <button class="btn primary" id="b-done" title="Marcar como feito">${icon('check')}<span class="lbl">${state.done ? 'Feito' : 'Marcar como feito'}</span></button>
       </div>
       <div style="position:relative;min-height:0"><div class="editor-host" id="editor" style="position:absolute;inset:0"></div><div class="preview md" id="preview" hidden style="position:absolute;inset:0"></div></div>
@@ -880,7 +897,24 @@ async function viewTextExercise(ex) {
     $('#saved').textContent = `salvo ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
   }, 900);
   const rubCount = () => { $('#rub-count').textContent = `rubrica ${state.rubric.size}/${ex.rubric.length}`; };
+  const feedbackUrl = `/api/writeup/${encodeURIComponent(ex.id)}/review`;
+  const renderFeedback = async () => {
+    clearTimeout(state.poll);
+    const st = await api.get(feedbackUrl);
+    if (state.tab !== 'feedback') return;
+    if (st.status === 'running') {
+      pbody.innerHTML = `<div class="warmup">${spinner(`O entrevistador está lendo sua resposta... ${Math.round(Date.now() / 1000 - st.started)}s`)}<span class="dim" style="font-size:12.5px">${esc(st.reviewer)}. Leva de 1 a 3 minutos; pode continuar escrevendo.</span></div>`;
+      state.poll = setTimeout(renderFeedback, 3000);
+      return;
+    }
+    const error = st.status === 'error' ? `<pre class="out err">${esc(st.error)}</pre>` : '';
+    if (st.last) { pbody.innerHTML = error + reviewHtml(st.last, st.stale); return; }
+    pbody.innerHTML = `${error}<div class="reveal">${icon('study').replace('<svg', '<svg style="width:28px;height:28px;color:var(--accent)"')}<div><b>Feedback de entrevistador</b><br><span class="dim">${st.available ? `Escreva sua resposta e clique em <b>Pedir feedback</b>. ${esc(st.reviewer)} avalia cada item da rubrica, aponta o que faltou e faz perguntas de follow-up.` : esc(st.reviewer)}</span></div></div>`;
+  };
+  onCleanup(() => clearTimeout(state.poll));
   const renderTab = (t) => {
+    state.tab = t;
+    if (t === 'feedback') { renderFeedback(); return; }
     if (t === 'rubric') {
       pbody.innerHTML = `<p class="dim" style="margin-top:0">O que o entrevistador procura. Marque o que a sua resposta cobre.</p><div class="rubric">${ex.rubric.map((r, i) => `<label class="${state.rubric.has(i) ? 'on' : ''}"><input type="checkbox" data-i="${i}" ${state.rubric.has(i) ? 'checked' : ''}><span>${esc(r)}</span></label>`).join('')}</div>`;
       $$('input', pbody).forEach((cb) => cb.onchange = () => { const i = +cb.dataset.i; cb.checked ? state.rubric.add(i) : state.rubric.delete(i); cb.parentElement.classList.toggle('on', cb.checked); rubCount(); save(); });
@@ -918,6 +952,13 @@ async function viewTextExercise(ex) {
   };
   $$('.score button').forEach((b) => b.onclick = () => { state.score = +b.dataset.s; $$('.score button').forEach((x) => x.classList.toggle('on', x === b)); save(); });
   $('#b-timer').onclick = () => Timer.start(ex.minutes * 60, ex.title.slice(0, 24));
+  $('#b-review').onclick = async () => {
+    try {
+      await api.put(`/api/writeup/${encodeURIComponent(ex.id)}`, { content: state.content, rubric: [...state.rubric], self_score: state.score, done: state.done });
+      await api.post(feedbackUrl, { content: state.content });
+      $('#ptabs [data-t="feedback"]').click();
+    } catch (e) { toast(esc(e.message), 'err'); }
+  };
   $('#b-done').onclick = async () => {
     state.done = !state.done;
     $('#b-done span').textContent = state.done ? 'Feito' : 'Marcar como feito';

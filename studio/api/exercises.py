@@ -4,9 +4,9 @@ Execucao e correcao nao conhecem os motores: pedem a estrategia a :mod:`studio.e
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, Body
+from fastapi import APIRouter, Body, HTTPException
 
-from studio import content, engines, store
+from studio import content, engines, reviewers, store
 from studio.api.deps import catalog, ex_or_404, ex_state, lib_public, render, schema, tr
 
 router = APIRouter(prefix="/api")
@@ -118,6 +118,44 @@ def get_writeup(eid: str):
     """Resposta escrita salva (system design, comportamental)."""
     ex_or_404(eid)
     return store.get_writeup(eid) or {}
+
+
+def _reviewer() -> reviewers.WriteupReviewer:
+    """Revisor configurado (Codex por padrao)."""
+    return reviewers.default_reviewer(store.get_setting)
+
+
+@router.get("/writeup/{eid}/review")
+def get_review(eid: str):
+    """Feedback de entrevistador mais recente, estado da avaliacao em andamento e se o revisor esta disponivel."""
+    ex_or_404(eid)
+    ok, label = _reviewer().available()
+    last = store.latest_review(eid)
+    current = (store.get_writeup(eid) or {}).get("content") or ""
+    return {**reviewers.jobs.status(eid), "available": ok, "reviewer": label, "last": last,
+            "stale": bool(last) and last["content_hash"] != reviewers.content_hash(current)}
+
+
+@router.post("/writeup/{eid}/review")
+def request_review(eid: str, body: dict = Body(default={})):
+    """Pede o feedback do revisor para a resposta salva (ou a enviada em ``content``); roda em segundo plano."""
+    ex = ex_or_404(eid)
+    if engines.get(ex["engine"]).executes_code:
+        raise HTTPException(400, "feedback de entrevistador e para exercicios de texto")
+    answer = body.get("content") or (store.get_writeup(eid) or {}).get("content") or ""
+    if len(answer.strip()) < 200:
+        raise HTTPException(400, "escreva pelo menos alguns paragrafos antes de pedir feedback")
+    reviewer = _reviewer()
+    ok, why = reviewer.available()
+    if not ok:
+        raise HTTPException(400, why)
+    label = why
+
+    def work() -> None:
+        store.save_review(eid, reviewers.content_hash(answer), label, reviewer.review(ex, answer))
+
+    started = reviewers.jobs.start(eid, work)
+    return {**reviewers.jobs.status(eid), "started": started}
 
 
 @router.put("/writeup/{eid}")

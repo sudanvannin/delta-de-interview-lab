@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 _TEST_DIR = Path(tempfile.mkdtemp(prefix="onsite-tests-"))
 os.environ["ONSITE_STORE_DB"] = str(_TEST_DIR / "onsite.db")
 
-from studio import content, engines, insights, plan_items, planner, server, spaced, store  # noqa: E402
+from studio import content, engines, insights, plan_items, planner, reviewers, server, spaced, store  # noqa: E402
 from studio.runners import py_runner, sql_runner  # noqa: E402
 from studio.runners.common import compare  # noqa: E402
 from studio.validate_content import check_exercise  # noqa: E402
@@ -516,3 +516,59 @@ def test_api_progress_has_weak_topics_and_reviews(api_client: TestClient) -> Non
     data = api_client.get("/api/progress").json()
     assert isinstance(data["weak_topics"], list)
     assert isinstance(data["reviews_due"], int)
+
+
+
+def _fake_review(rubric_size: int) -> dict:
+    return {"verdict": "lean_hire", "score": 7, "summary": "Boa base, faltou falhas.",
+            "rubric": [{"item": f"item {i}", "met": "partial", "comment": "ok"} for i in range(rubric_size)],
+            "strengths": ["clareza"], "missing": ["backfill"], "follow_ups": ["E se o Kafka cair?"],
+            "next_steps": ["quantifique o volume"]}
+
+
+def test_review_prompt_and_validation() -> None:
+    ex = next(e for e in CATALOG.exercises.values() if e["track"] == "design")
+    prompt = reviewers.build_prompt(ex, "minha resposta unica")
+    assert "minha resposta unica" in prompt and ex["rubric"][0] in prompt
+    review = reviewers.validate_review(_fake_review(len(ex["rubric"])), len(ex["rubric"]))
+    assert review["score"] == 5  # normalizado para 1..5
+    with pytest.raises(reviewers.ReviewError):
+        reviewers.validate_review(_fake_review(1), len(ex["rubric"]) + 1)
+    with pytest.raises(reviewers.ReviewError):
+        reviewers.UnavailableReviewer("sem codex").review(ex, "x")
+
+
+def test_api_writeup_review_flow(api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from studio.api import exercises as exercises_api
+
+    class FakeReviewer(reviewers.WriteupReviewer):
+        name = "fake"
+
+        def available(self):
+            return True, "fake"
+
+        def review(self, ex, answer):
+            return reviewers.validate_review(_fake_review(len(ex["rubric"])), len(ex["rubric"]))
+
+    monkeypatch.setattr(exercises_api, "_reviewer", FakeReviewer)
+    eid = next(eid for eid, ex in CATALOG.exercises.items() if ex["track"] == "design")
+    answer = "Arquitetura com Kafka, Spark e Delta. " * 10
+    api_client.put(f"/api/writeup/{eid}", json={"content": answer})
+
+    assert api_client.post(f"/api/writeup/{eid}/review", json={"content": "curto"}).status_code == 400
+    code_id = next(i for i, e in CATALOG.exercises.items() if e["engine"] == "sql")
+    assert api_client.post(f"/api/writeup/{code_id}/review", json={"content": answer}).status_code == 400
+
+    assert api_client.post(f"/api/writeup/{eid}/review", json={}).json()["status"] == "running"
+    for _ in range(100):
+        state = api_client.get(f"/api/writeup/{eid}/review").json()
+        if state["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert state["status"] == "done", state
+    assert state["last"]["review"]["verdict"] == "lean_hire" and state["stale"] is False
+
+    api_client.put(f"/api/writeup/{eid}", json={"content": answer + " Nova secao sobre backfill."})
+    assert api_client.get(f"/api/writeup/{eid}/review").json()["stale"] is True
