@@ -2,7 +2,7 @@
 
 # Catálogo de exercícios
 
-121 exercícios em 7 trilhas. Os enunciados estão em inglês, como na entrevista, com tradução para português no app (botão PT). Cada exercício tem solução de referência, dicas e a explicação "Como pensar".
+129 exercícios em 8 trilhas. Os enunciados estão em inglês, como na entrevista, com tradução para português no app (botão PT). Cada exercício tem solução de referência, dicas e a explicação "Como pensar".
 
 
 ## SQL (40)
@@ -111,6 +111,22 @@ Fácil 4 · Médio 12 · Difícil 4
 | `spark.delta-merge`<br>Upsert into Delta with MERGE<br><sub>Fazer upsert no Delta com MERGE</sub> | Difícil | PySpark | Databricks, Airbnb | 20 | Delta Lake, MERGE, upsert, lakehouse |
 | `spark.salted-city-join`<br>Salt a skewed city join<br><sub>Adicionar salt a um join de cidade com skew</sub> | Difícil | PySpark | Uber, Databricks | 22 | salting, skew, join, AQE |
 | `spark.delta-scd2-merge`<br>Maintain a Delta SCD2 dimension with MERGE<br><sub>Manter uma dimensão Delta SCD2 com MERGE</sub> | Difícil | PySpark | Databricks, Airbnb | 25 | Delta Lake, MERGE, SCD2, slowly changing dimension |
+
+## Streaming (8)
+
+Structured Streaming: janelas, watermark, dados atrasados, dedupe e sinks idempotentes. Spark local.  
+Fácil 2 · Médio 4 · Difícil 2
+
+| Exercício | Nível | Motor | Empresas | Min | Assuntos |
+|---|---|---|---|---|---|
+| `streaming.file-to-delta`<br>Land valid events in Delta<br><sub>Grave eventos válidos no Delta</sub> | Fácil | PySpark | Amazon, Databricks | 15 | streaming, json, filter, delta lake |
+| `streaming.enrich-users`<br>Enrich a stream with a user dimension<br><sub>Enriqueça um stream com uma dimensão de usuários</sub> | Fácil | PySpark | Meta, Amazon | 20 | streaming, join, aggregation, delta lake |
+| `streaming.tumbling-counts`<br>Publish closed event-time windows<br><sub>Publique janelas de event time encerradas</sub> | Médio | PySpark | Netflix, Meta | 20 | streaming, window, watermark, event time |
+| `streaming.late-data`<br>Prove that an expired event is dropped<br><sub>Comprove o descarte de um evento expirado</sub> | Médio | PySpark | Uber, Netflix | 25 | streaming, watermark, late arriving data, window |
+| `streaming.deduplicate-events`<br>Deduplicate retries across micro-batches<br><sub>Remova reenvios duplicados entre micro-batches</sub> | Médio | PySpark | Meta, Airbnb | 20 | streaming, watermark, deduplication, idempotency |
+| `streaming.checkpoint-restart`<br>Resume a file stream from its checkpoint<br><sub>Retome um stream de arquivos pelo checkpoint</sub> | Médio | PySpark | Amazon, Databricks | 25 | streaming, reliability, incremental loads, delta lake |
+| `streaming.merge-upserts`<br>Make foreachBatch upserts replay-safe<br><sub>Torne upserts em foreachBatch seguros para replay</sub> | Difícil | PySpark | Databricks, Uber | 35 | streaming, merge, upsert, idempotency, delta lake |
+| `streaming.session-windows`<br>Merge sessions across micro-batches<br><sub>Una sessões entre micro-batches</sub> | Difícil | PySpark | Netflix, Airbnb | 35 | streaming, sessionization, window, watermark |
 
 ## ETL / ELT (10)
 

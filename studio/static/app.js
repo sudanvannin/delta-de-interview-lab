@@ -63,7 +63,7 @@ const engineOf = (name) => ENGINES[name] || ENGINES.sql;
 const ENGINE_LABEL = Object.fromEntries(Object.entries(ENGINES).map(([k, e]) => [k, e.label]));
 /** HTML de espera enquanto o motor trabalha: o do proprio motor (Spark mostra a subida da JVM) ou um spinner. */
 const waitHtml = (engine, label) => engineOf(engine).waitHtml?.() ?? `<div class="empty">${spinner(label)}</div>`;
-const TRACK_ICON = { sql: 'sql', python: 'python', spark: 'spark', etl: 'etl', modeling: 'modeling', design: 'design', behavioral: 'behavioral' };
+const TRACK_ICON = { sql: 'sql', python: 'python', spark: 'spark', streaming: 'mocks', etl: 'etl', modeling: 'modeling', design: 'design', behavioral: 'behavioral' };
 
 /* ------------------------------------------------------------------ icones (24x24, traco) */
 const ICONS = {

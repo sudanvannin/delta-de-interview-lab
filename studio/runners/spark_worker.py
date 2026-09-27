@@ -19,6 +19,7 @@ import time
 import traceback
 import uuid
 from abc import ABC, abstractmethod
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from multiprocessing.connection import Client
 from pathlib import Path
@@ -66,6 +67,22 @@ def short_error(e: BaseException, sources: dict | None = None) -> str:
     where = "".join(f"\n  {'seu codigo' if f.filename == 'solution.py' else 'setup'}, linha {f.lineno}: {line(f)}"
                     for f in frames[-3:])
     return f"{type(e).__name__}: {msg}{where}"
+
+
+def _as_utc(value):
+    """Timestamp coletado de volta para UTC, o fuso da sessao Spark.
+
+    O ``collect()`` do PySpark converte ``TimestampType`` para o fuso local da maquina (ex.: UTC-3), o que mostraria
+    horarios diferentes dos do DuckDB e dos enunciados. Datas, textos e numeros passam intactos.
+
+    :param value: valor de uma celula.
+    :returns: o valor, com datetimes ingenuos convertidos de local para UTC (tambem dentro de listas).
+    """
+    if isinstance(value, datetime) and value.tzinfo is None:
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+    if isinstance(value, list):
+        return [_as_utc(v) for v in value]
+    return value
 
 
 def failure(message: str, **extra) -> dict:
@@ -353,7 +370,7 @@ class Worker:
         rows = df.limit(MAX_ROWS + 1).collect()
         if len(rows) > MAX_ROWS:
             raise UserCodeError(f"O resultado tem mais de {MAX_ROWS:,} linhas.")
-        return list(df.columns), [tuple(r) for r in rows]
+        return list(df.columns), [tuple(_as_utc(v) for v in r) for r in rows]
 
     @staticmethod
     def plan(df) -> str:
@@ -396,6 +413,9 @@ class Worker:
                 self.spark.conf.set(k, str(v))
             yield work, ref_work
         finally:
+            for query in self.spark.streams.active:  # stream esquecido rodando nao pode vazar para o proximo job
+                with contextlib.suppress(Exception):
+                    query.stop()
             for k, v in saved.items():
                 if v is None:
                     self.spark.conf.unset(k)

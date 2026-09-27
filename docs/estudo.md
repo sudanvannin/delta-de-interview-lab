@@ -645,7 +645,7 @@ Por que o horário do evento importa mais que o do processamento, e como waterma
 - Janela emite quando a watermark passa do seu fim; o estado é liberado.
 - Tolerância maior dá completude e custa latência e memória.
 
-**Pratique:** `spark.event-time-tumbling-10m`, `py.event-windows`, `py.sessionize`, `spark.sessionize`
+**Pratique:** `spark.event-time-tumbling-10m`, `py.event-windows`, `py.sessionize`, `spark.sessionize`, `streaming.tumbling-counts`, `streaming.late-data`, `streaming.deduplicate-events`, `streaming.session-windows`
 
 **Referências:**
 
@@ -667,7 +667,7 @@ O que cada garantia significa de verdade e por que idempotência é o que torna 
 - Dedupe por id precisa de watermark para limitar estado.
 - Checkpoints guardam offsets e estado para retomar após falha.
 
-**Pratique:** `etl.dedupe-payments`, `spark.dedupe-payments`, `py.dedupe-latest`, `etl.retry-backoff`
+**Pratique:** `etl.dedupe-payments`, `spark.dedupe-payments`, `py.dedupe-latest`, `etl.retry-backoff`, `streaming.deduplicate-events`, `streaming.merge-upserts`, `streaming.checkpoint-restart`
 
 **Referências:**
 
@@ -690,7 +690,7 @@ Lambda, Kappa, micro-batch, Flink x Spark, e quando NÃO usar streaming.
 - Spark micro-batch para lakehouse; Flink para latência de milissegundos.
 - Reconciliação batch continua valendo para dinheiro.
 
-**Pratique:** `design.ride-metrics-streaming`, `design.ad-click-aggregation`, `design.netflix-viewing-history`
+**Pratique:** `design.ride-metrics-streaming`, `design.ad-click-aggregation`, `design.netflix-viewing-history`, `streaming.file-to-delta`, `streaming.enrich-users`, `streaming.checkpoint-restart`
 
 **Referências:**
 

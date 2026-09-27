@@ -21,6 +21,8 @@ TRACKS = [
      "blurb": "Manipulacao de dados sem pandas, estilo phone screen da Meta/Amazon."},
     {"id": "spark", "title": "Spark", "short": "SPK", "engine": "spark",
      "blurb": "PySpark DataFrame API, windows, joins, planos fisicos, Delta. Roda num Spark local de verdade."},
+    {"id": "streaming", "title": "Streaming", "short": "STR", "engine": "spark",
+     "blurb": "Structured Streaming: janelas, watermark, dados atrasados, dedupe e sinks idempotentes. Spark local."},
     {"id": "etl", "title": "ETL / ELT", "short": "ETL", "engine": None,
      "blurb": "Dedupe, MERGE, SCD2, CDC, idempotencia, cargas incrementais e qualidade de dados."},
     {"id": "modeling", "title": "Modelagem", "short": "MOD", "engine": None,
