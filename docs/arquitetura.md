@@ -33,9 +33,12 @@ flowchart LR
 | `studio/runners/spark_runner.py` | sobe o worker em segundo plano, reinicia se cair ou travar e mata a árvore de processos (Python + JVM) no timeout |
 | `studio/runners/common.py` | normalização e comparação de resultados (tolerância numérica, ordem opcional) |
 | `studio/content.py` | carrega e valida o conteúdo (trilhas, extras `*.extra.yaml`, traduções, guias, biblioteca); regras específicas de cada motor ficam no motor |
-| `studio/planner.py` | fases de 4 semanas, geração do plano e escolha do guia do dia |
+| `studio/planner.py` | fases de 4 semanas, geração do plano (com as revisões vencidas) e escolha do guia do dia |
 | `studio/plan_items.py` | tipos de item do plano (Strategy): criar, dizer se foi cumprido e completar para a tela |
-| `studio/store.py` | SQLite com tentativas, rascunhos, textos, respostas do quiz, plano do dia, leituras de guias e simulados |
+| `studio/spaced.py` | revisão espaçada: quando cada exercício aprovado volta (3, 7, 21 e 60 dias; recaída no dia seguinte) |
+| `studio/insights.py` | pontos fracos: taxa de acerto das tentativas por assunto (tag) |
+| `studio/reviewers.py` | feedback de entrevistador para respostas escritas (Strategy): `CodexReviewer` chama o Codex CLI local com saída em JSON Schema; roda em segundo plano |
+| `studio/store.py` | SQLite com tentativas, rascunhos, textos, feedbacks, respostas do quiz, plano do dia, leituras de guias e simulados; schema versionado (`PRAGMA user_version` + `MIGRATIONS`), backup diário e exportar/importar |
 | `studio/datagen.py` | gera os dados mockados com seed fixa em DuckDB e Parquet |
 | `studio/validate_content.py` | validação do conteúdo (ver [Conteúdo e qualidade](conteudo.md)) |
 | `studio/docs.py` | gera os catálogos desta pasta |
@@ -52,8 +55,9 @@ o método; adicionar um tipo novo é escrever uma classe e registrá-la, sem toc
 | `sql_runner` | `check.mode` | `collect`, `explain_error`, `explain_mismatch` | `ResultMode`, `StateMode` |
 | `spark_worker` | `mode` do job | `respond` | `RunJob`, `CheckJob` |
 | `spark_worker` | `check.mode` | `evaluate` (as que comparam DataFrame usam *Template Method* em `DataFrameCheck.target`) | `ResultCheck`, `StateCheck`, `AssertCheck`, mais `PlanRule` para exigir ou proibir operadores do plano físico |
-| `plan_items` | `kind` do item | `make`, `is_done`, `decorate` | `ExerciseItem`, `QuizItem`, `GuideItem`, `MockItem`, `SparkLabItem`, `DataCampItem` |
-| `planner` | ordem de prioridade | `candidates` (cadeia: a primeira fonte com guia não lido vence) | `RecentFailures`, `WrongQuizDecks`, `PhaseStudy` |
+| `plan_items` | `kind` do item | `make`, `is_done`, `decorate` | `ExerciseItem`, `ReviewItem`, `QuizItem`, `GuideItem`, `MockItem`, `SparkLabItem`, `DataCampItem` |
+| `planner` | ordem de prioridade | `candidates` (cadeia: a primeira fonte com guia não lido vence) | `RecentFailures`, `WrongQuizDecks`, `WeakTopics`, `PhaseStudy` |
+| `reviewers` | disponibilidade do Codex | `available`, `review` | `CodexReviewer`, `UnavailableReviewer` |
 | `api/quiz` | deck pedido | função de seleção | `review`, `mix`, deck |
 | `validate_content` | flag da CLI | `(Options) -> int` | exercícios, `--guides`, `--i18n` |
 | `app.js` | `engine` / `kind` | mapas `ENGINES` e `PLAN_KINDS` (espelham os do servidor) | rótulo, linguagem do editor, nota, espera; rótulo, detalhes e destino do item |
@@ -63,6 +67,20 @@ validação completa deles só roda com `--spark`. Operações que um motor não
 `EngineError`, que a API devolve como HTTP 400.
 
 As docstrings seguem **reStructuredText** (estilo Sphinx: `:param:`, `:returns:`, `:raises:`, `:ivar:`, `:cvar:`).
+
+## Progresso do aluno
+
+O `onsite.db` guarda o progresso e nunca vai para o git. O schema é versionado: cada item de `store.MIGRATIONS` leva
+o banco para a versão seguinte e roda uma única vez (`PRAGMA user_version`); uma mudança de schema entra como migração
+nova no fim da lista, nunca editando as anteriores. Na subida do servidor e ao abrir a tela Hoje, `store.backup()`
+guarda uma cópia do dia em `data/studio/backups/` (API de backup do SQLite, 14 dias). `GET /api/export` e
+`POST /api/import` levam tudo em JSON; a importação guarda antes uma cópia do banco atual.
+
+## Integração contínua
+
+`.github/workflows/ci.yml` roda a cada push na `main` e em PRs: ruff (sintaxe e pyflakes), `node --check`, dados
+mockados, testes do app, os três validadores de conteúdo e a checagem de que `docs/` está em dia com o conteúdo. A
+validação num Spark real (exercícios de Spark e Streaming) é um job sob demanda (*Run workflow* com `spark`).
 
 ## Como a correção funciona
 
@@ -74,8 +92,11 @@ As docstrings seguem **reStructuredText** (estilo Sphinx: `:param:`, `:returns:`
 - **Python**: testes escondidos; `eq(recebido, esperado)` mostra o diff.
 - **Spark**: compara o DataFrame `result` com o da referência e, quando o exercício pede, inspeciona o **plano físico**
   (por exemplo, exige `BroadcastHashJoin` ou proíbe `BatchEvalPython`). Há também os modos estado (tabelas Delta) e
-  asserções (arquivos escritos, número de partições).
-- **Texto** (system design, comportamental): autoavaliação pela rubrica e resposta modelo.
+  asserções (arquivos escritos, número de partições). Os exercícios de **Streaming** rodam Structured Streaming de
+  verdade com `trigger(availableNow=True)` sobre arquivos gerados no setup e são corrigidos pelo estado final do sink.
+  Ao fim de cada job o worker para qualquer stream que tenha ficado ativo.
+- **Texto** (system design, comportamental): autoavaliação pela rubrica, resposta modelo e, sob demanda, feedback de
+  entrevistador pelo Codex (`studio/reviewers.py`).
 
 As referências de correção ficam em cache: a primeira verificação calcula, as seguintes comparam direto. Na subida
 do servidor, os motores leves aquecem esse cache em segundo plano (`ExecutionEngine.warm`).

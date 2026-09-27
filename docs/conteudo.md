@@ -4,8 +4,8 @@
 
 | Conteúdo | Quantidade |
 |---|---|
-| Exercícios | 121: SQL 40, Python 23, Spark 20, ETL/ELT 10, Modelagem 8, System Design 8, Comportamental 12 |
-| Traduções para português | 121 exercícios e 70 perguntas |
+| Exercícios | 129: SQL 40, Python 23, Spark 20, Streaming 8, ETL/ELT 10, Modelagem 8, System Design 8, Comportamental 12 |
+| Traduções para português | 129 exercícios e 70 perguntas |
 | Guias de estudo | 40, com 64 exemplos executáveis e 175 referências |
 | Biblioteca | 127 recursos, todos com link verificado |
 | Quiz de teoria | 70 perguntas em 6 decks |
@@ -32,7 +32,7 @@ Tudo é YAML em `studio/content/`. O formato completo está em [studio/content/R
 Nenhum conteúdo entra sem passar pelo validador (`python -m studio.validate_content`) e pelos testes (`pytest`):
 
 1. **Exercícios**: a solução de referência passa na própria correção **e o código inicial não passa**, para cada um
-   dos 121 (os de Spark rodam num Spark real com `--spark`). Uma solução que retorna zero linhas é rejeitada.
+   dos 129 (os de Spark e Streaming rodam num Spark real com `--spark`). Uma solução que retorna zero linhas é rejeitada.
 2. **Traduções**: todo trecho entre crases (tabelas, colunas, valores) e todo bloco de código precisa ficar idêntico ao
    original; listas (rubricas, alternativas) mantêm tamanho e ordem.
 3. **Guias**: todo exemplo roda (SQL precisa devolver linhas); exercícios citados precisam existir; no mínimo três
@@ -59,8 +59,8 @@ O conteúdo foi escrito por modelos de IA e verificado por máquina e por revis�
 - **Claude** (Anthropic): arquitetura, motores de execução, correção, interface, trilhas de SQL, Python e Spark, os 40
   guias, a biblioteca e todas as validações.
 - **Codex** (OpenAI; modelos `gpt-5.6-luna` e `gpt-6-astra`), em paralelo: exercícios extras de SQL, Python e Spark,
-  trilhas de ETL, modelagem, system design e comportamental, quiz, traduções, testes, telas secundárias e o restyle
-  da interface.
+  a trilha de Streaming, trilhas de ETL, modelagem, system design e comportamental, quiz, traduções, testes, telas
+  secundárias e o restyle da interface.
 - Tudo passou pelos validadores acima. Um lote do quiz foi rejeitado por ter sido gerado a partir de um template e
   refeito à mão.
 
