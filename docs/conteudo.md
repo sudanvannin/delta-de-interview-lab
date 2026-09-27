@@ -40,7 +40,7 @@ Nenhum conteúdo entra sem passar pelo validador (`python -m studio.validate_con
 4. **Biblioteca**: cada URL é testada por HTTP (status 200 após redirecionamentos) e o título da página é conferido
    antes de entrar. Sites que bloqueiam acesso automatizado (como a O'Reilly) são substituídos por outra página
    oficial do mesmo recurso ou descartados.
-5. **Testes**: 96 testes cobrem runners, API, fluxo do quiz, simulados, estudo e a ligação entre exercícios e guias.
+5. **Testes**: 100 testes cobrem motores, runners, API, fluxo do quiz, simulados, plano do dia, estudo e a ligação entre exercícios e guias.
 
 ## Critérios editoriais
 
