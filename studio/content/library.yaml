@@ -14,7 +14,7 @@ items:
   - row_number
   - dense_rank
   - lag
-  url: https://duckdb.org/docs/stable/sql/functions/window_functions
+  url: https://duckdb.org/docs/current/sql/functions/window_functions
   why: Referência objetiva de ranking, LAG/LEAD e frames, no mesmo dialeto dos exercícios do app.
   author: DuckDB Labs
 - id: duckdb-qualify
@@ -28,7 +28,7 @@ items:
   - qualify
   - top-n per group
   - row_number
-  url: https://duckdb.org/docs/stable/sql/query_syntax/qualify
+  url: https://duckdb.org/docs/current/sql/query_syntax/qualify
   why: O atalho para filtrar por window function que Snowflake, Databricks e BigQuery também têm.
   author: DuckDB Labs
 - id: duckdb-asof
@@ -43,7 +43,7 @@ items:
   - asof join
   - join
   - fx
-  url: https://duckdb.org/docs/stable/guides/sql_features/asof_join
+  url: https://duckdb.org/docs/current/guides/sql_features/asof_join
   why: Explica o join 'valor vigente na data', comum em conversão de moeda e preços.
   author: DuckDB Labs
 - id: pg-window-tutorial
@@ -1410,6 +1410,7 @@ items:
   - sql
   topics:
   - explain
+  - execution plan
   - performance
   url: https://use-the-index-luke.com/sql/explain-plan
   why: Como ler o plano de execução em cada banco.

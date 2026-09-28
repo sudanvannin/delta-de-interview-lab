@@ -652,4 +652,7 @@ def test_weblinks_title_parsing_without_network() -> None:
     assert weblinks.title_matches(item, "Spec - Apache Iceberg")
     assert not weblinks.title_matches(item, "Domain for sale")
     assert weblinks.title_matches(item, "")  # PDF ou pagina sem titulo nao reprova
+    assert not weblinks.title_matches({"title": "Structured interviewing", "url": "https://x.dev/structured"}, "404",
+                                      "https://x.dev/structured")  # a URL do item nao conta como prova
+    assert weblinks.SOFT_404.search("404") and weblinks.SOFT_404.search("Page not found")
     assert "--links" in __import__("studio.validate_content", fromlist=["MODES"]).MODES

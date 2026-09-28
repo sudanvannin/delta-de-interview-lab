@@ -12,6 +12,7 @@ import html
 import re
 import unicodedata
 import urllib.error
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ USER_AGENT = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHT
               "Chrome/128.0 Safari/537.36")
 TITLE = re.compile(r"<title[^>]*>(.*?)</title>", re.I | re.S)
 WORD = re.compile(r"[a-z0-9]{4,}")
+SOFT_404 = re.compile(r"\b(404|not found|page not found|pagina nao encontrada|no longer available)\b", re.I)
+META_REFRESH = re.compile(r"<meta[^>]+http-equiv=[\"']?refresh[^>]+url=([^\"'>\s]+)", re.I)
 STOPWORDS = {"with", "from", "that", "this", "your", "what", "into", "home", "page", "docs", "documentation", "guide",
              "blog", "https", "html", "index", "www", "com", "org"}
 
@@ -52,9 +55,10 @@ class LinkResult:
 
 
 def _words(text: str) -> set[str]:
-    """Palavras significativas (4+ letras, sem acento, sem as genericas)."""
+    """Radicais das palavras significativas: 4+ letras, sem acento, sem as genericas, cortadas em 6 letras
+    (``incrementais`` e ``incremental`` casam, o que ajuda com titulos em portugues de paginas em ingles)."""
     plain = unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().lower()
-    return set(WORD.findall(plain)) - STOPWORDS
+    return {w[:6] for w in set(WORD.findall(plain)) - STOPWORDS}
 
 
 def page_title(body: str) -> str:
@@ -70,39 +74,56 @@ def page_title(body: str) -> str:
 def title_matches(item: dict, title: str, final_url: str = "") -> bool:
     """Se a pagina parece ser a do item.
 
-    :param item: item da biblioteca (``title``, ``author``, ``url``).
+    Compara o titulo e o autor do item com o titulo e o endereco final da pagina (a URL do proprio item nao entra
+    do lado esperado, senao tudo casaria consigo mesmo).
+
+    :param item: item da biblioteca (``title``, ``author``).
     :param title: titulo da pagina.
-    :param final_url: URL final, que tambem conta (PDFs nao tem titulo).
-    :returns: ``True`` quando ha ao menos uma palavra em comum, ou quando a pagina nao tem titulo.
+    :param final_url: URL final (ajuda quando o titulo e generico).
+    :returns: ``True`` quando ha ao menos uma palavra em comum, ou quando a pagina nao tem titulo (ex.: PDF).
     """
     if not title:
         return True
-    expected = _words(item.get("title", "")) | _words(item.get("author", "")) | _words(item.get("url", ""))
-    return bool(expected & (_words(title) | _words(final_url)))
+    expected = _words(" ".join([item.get("title", ""), item.get("author") or "", *(item.get("topics") or [])]))
+    redirected = _words(final_url) if final_url and final_url.rstrip("/") != item.get("url", "").rstrip("/") else set()
+    return bool(expected & (_words(title) | redirected))
+
+
+def _open(url: str, timeout: float) -> tuple[int, str, str]:
+    """Abre a URL e devolve ``(status, url final, html)`` (o corpo so quando for HTML)."""
+    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,*/*;q=0.8",
+                                               "Accept-Language": "en-US,en;q=0.9"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        body = resp.read(300_000).decode("utf-8", "replace") if "html" in resp.headers.get("Content-Type", "") else ""
+        return resp.status, resp.geturl(), body
 
 
 def check(item: dict, timeout: float = 25) -> LinkResult:
-    """Abre o link do item e le o titulo.
+    """Abre o link do item (seguindo tambem redirecionamentos por ``<meta refresh>``) e le o titulo.
+
+    Um redirecionamento por HTML conta como aviso de URL desatualizada: ``final_url`` mostra o endereco novo.
 
     :param item: item da biblioteca.
     :param timeout: segundos ate desistir.
     :returns: resultado da checagem.
     """
     url = item.get("url", "")
-    req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "text/html,*/*;q=0.8",
-                                               "Accept-Language": "en-US,en;q=0.9"})
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            status, final = resp.status, resp.geturl()
-            ctype = resp.headers.get("Content-Type", "")
-            body = resp.read(300_000).decode("utf-8", "replace") if "html" in ctype else ""
+        status, final, body = _open(url, timeout)
+        for _ in range(2):
+            refresh = META_REFRESH.search(body[:5000])
+            if status != 200 or not refresh:
+                break
+            status, final, body = _open(urllib.parse.urljoin(final, html.unescape(refresh.group(1))), timeout)
     except urllib.error.HTTPError as e:
         return LinkResult(item["id"], url, e.code, url, "", f"HTTP {e.code}", False)
     except Exception as e:  # noqa: BLE001  (DNS, TLS, timeout: tudo vira falha legivel)
         return LinkResult(item["id"], url, None, url, "", f"{type(e).__name__}: {e}"[:200], False)
     title = page_title(body)
-    return LinkResult(item["id"], url, status, final, title, None if status == 200 else f"HTTP {status}",
-                      title_matches(item, title, final))
+    error = None if status == 200 else f"HTTP {status}"
+    if not error and SOFT_404.search(title):
+        error = f"pagina de erro com HTTP 200 (soft 404): {title[:60]}"
+    return LinkResult(item["id"], url, status, final, title, error, title_matches(item, title, final))
 
 
 def check_all(items: list[dict], workers: int = 8) -> list[LinkResult]:

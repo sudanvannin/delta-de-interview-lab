@@ -74,9 +74,9 @@
 | [Debezium: documentação](https://debezium.io/documentation/reference/stable/index.html) | Debezium (Red Hat) | ETL / ELT, Streaming | CDC por log de verdade: snapshot inicial, deletes e evolução de schema. |
 | [Delta Lake: leituras, escritas e time travel](https://docs.delta.io/latest/delta-batch.html) | Delta Lake (Linux Foundation) | Spark, ETL / ELT | Time travel, schema enforcement e evolução de schema. |
 | [Delta Lake: updates, deletes e MERGE](https://docs.delta.io/latest/delta-update.html) **essencial** | Delta Lake (Linux Foundation) | Spark, ETL / ELT | MERGE, SCD2 e deduplicação em Delta, com exemplos em Python e SQL. |
-| [DuckDB: ASOF JOIN](https://duckdb.org/docs/stable/guides/sql_features/asof_join) | DuckDB Labs | SQL, ETL / ELT | Explica o join 'valor vigente na data', comum em conversão de moeda e preços. |
-| [DuckDB: QUALIFY](https://duckdb.org/docs/stable/sql/query_syntax/qualify) | DuckDB Labs | SQL | O atalho para filtrar por window function que Snowflake, Databricks e BigQuery também têm. |
-| [DuckDB: window functions](https://duckdb.org/docs/stable/sql/functions/window_functions) **essencial** | DuckDB Labs | SQL | Referência objetiva de ranking, LAG/LEAD e frames, no mesmo dialeto dos exercícios do app. |
+| [DuckDB: ASOF JOIN](https://duckdb.org/docs/current/guides/sql_features/asof_join) | DuckDB Labs | SQL, ETL / ELT | Explica o join 'valor vigente na data', comum em conversão de moeda e preços. |
+| [DuckDB: QUALIFY](https://duckdb.org/docs/current/sql/query_syntax/qualify) | DuckDB Labs | SQL | O atalho para filtrar por window function que Snowflake, Databricks e BigQuery também têm. |
+| [DuckDB: window functions](https://duckdb.org/docs/current/sql/functions/window_functions) **essencial** | DuckDB Labs | SQL | Referência objetiva de ranking, LAG/LEAD e frames, no mesmo dialeto dos exercícios do app. |
 | [Medallion architecture](https://www.databricks.com/glossary/medallion-architecture) | Databricks | ETL / ELT, System Design | Bronze, silver e gold explicados pela Databricks. |
 | [PostgreSQL: expressões de subconsulta (IN, EXISTS, NOT IN)](https://www.postgresql.org/docs/current/functions-subquery.html) | PostgreSQL Global Development Group | SQL | Documenta por que NOT IN com NULL devolve vazio, uma pegadinha clássica. |
 | [PostgreSQL: funções de janela](https://www.postgresql.org/docs/current/functions-window.html) | PostgreSQL Global Development Group | SQL | Lista completa das funções de janela e do comportamento do frame padrão. |

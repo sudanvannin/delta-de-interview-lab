@@ -50,7 +50,7 @@ Ranking, frames ROWS x RANGE, LAG/LEAD e top-N por grupo, o bloco mais cobrado d
 
 1. [PostgreSQL: tutorial de window functions](https://www.postgresql.org/docs/current/tutorial-window.html) — PostgreSQL Global Development Group. Tutorial 3.5 (Window Functions): o melhor ponto de partida
 2. [PostgreSQL: funções de janela](https://www.postgresql.org/docs/current/functions-window.html) — PostgreSQL Global Development Group. Tabela de funções de janela e a nota sobre o frame padrão
-3. [DuckDB: window functions](https://duckdb.org/docs/stable/sql/functions/window_functions) — DuckDB Labs. Framing com ROWS, RANGE e GROUPS
+3. [DuckDB: window functions](https://duckdb.org/docs/current/sql/functions/window_functions) — DuckDB Labs. Framing com ROWS, RANGE e GROUPS
 4. [Modern SQL: QUALIFY](https://modern-sql.com/caniuse/qualify) — Markus Winand. Quais bancos têm QUALIFY e a alternativa portátil
 5. [DataLemur](https://datalemur.com/) — Nick Singh. Prática: perguntas de window functions por empresa
 
@@ -94,7 +94,7 @@ Três padrões que resolvem sequências consecutivas, sessionização de cliques
 **Referências:**
 
 1. [PostgreSQL: funções de janela](https://www.postgresql.org/docs/current/functions-window.html) — PostgreSQL Global Development Group. LAG, LEAD e ROW_NUMBER, as peças dos três padrões
-2. [DuckDB: window functions](https://duckdb.org/docs/stable/sql/functions/window_functions) — DuckDB Labs. Frames ROWS para somas acumuladas
+2. [DuckDB: window functions](https://duckdb.org/docs/current/sql/functions/window_functions) — DuckDB Labs. Frames ROWS para somas acumuladas
 3. [The Dataflow Model](https://www.vldb.org/pvldb/vol8/p1792-Akidau.pdf) — Tyler Akidau et al. (VLDB 2015). Session windows: a mesma sessionização formalizada para streaming
 4. [DataLemur](https://datalemur.com/) — Nick Singh. Prática: sequências, streaks e sessões
 
