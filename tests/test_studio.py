@@ -642,3 +642,14 @@ def test_api_codex_tab_and_reviewer_settings(api_client: TestClient, scratch: Pa
     assert saved == {"model": "gpt-6-astra", "effort": "high"}
     assert store.get_setting("review_effort") == "high"
     store.set_setting("review_effort", reviewers.DEFAULT_EFFORT)
+
+
+def test_weblinks_title_parsing_without_network() -> None:
+    from studio import weblinks
+
+    assert weblinks.page_title("<html><head><title> Apache Iceberg &amp; Spec </title></head>") == "Apache Iceberg & Spec"
+    item = {"title": "Apache Iceberg table spec", "url": "https://iceberg.apache.org/spec/"}
+    assert weblinks.title_matches(item, "Spec - Apache Iceberg")
+    assert not weblinks.title_matches(item, "Domain for sale")
+    assert weblinks.title_matches(item, "")  # PDF ou pagina sem titulo nao reprova
+    assert "--links" in __import__("studio.validate_content", fromlist=["MODES"]).MODES

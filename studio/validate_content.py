@@ -8,6 +8,7 @@ Uso::
     python -m studio.validate_content -v sql          # mostra as primeiras linhas de cada resultado
     python -m studio.validate_content --guides        # guias (roda cada exemplo) e biblioteca
     python -m studio.validate_content --i18n          # traducoes
+    python -m studio.validate_content --links         # links da biblioteca testados na web (HTTP 200 + titulo)
 
 Cada modo e uma funcao com a mesma assinatura (:data:`MODES`); o que muda entre motores fica nas estrategias de
 :mod:`studio.engines` (:meth:`~studio.engines.base.ExecutionEngine.self_check` e
@@ -156,8 +157,36 @@ def validate_i18n(opts: Options) -> int:
     return _report(errs, summary)
 
 
+def validate_links(opts: Options) -> int:
+    """Valida na web os links da biblioteca: HTTP 200 e titulo da pagina coerente com o item.
+
+    Precisa de internet. Titulo sem palavra em comum com o item vira aviso (o link pode ter mudado de conteudo),
+    nao erro.
+
+    :param opts: opcoes; ``targets`` filtram itens por id ou prefixo de id.
+    :returns: codigo de saida (1 se algum link falhar).
+    """
+    from studio import weblinks
+
+    cat = content.load()
+    items = [it for iid, it in cat.library.items() if not opts.targets or any(iid.startswith(t) for t in opts.targets)]
+    results = weblinks.check_all(items)
+    problems, warnings = [], []
+    for r in results:
+        mark = "ok   " if r.ok and r.title_matches else ("WARN " if r.ok else "FAIL ")
+        print(f"{mark}{r.item_id:34s} {r.status or '---'}  {r.page_title[:70] or r.error or ''}")
+        if not r.ok:
+            problems.append(f"biblioteca {r.item_id}: {r.error} ({r.url})")
+        elif not r.title_matches:
+            warnings.append(f"biblioteca {r.item_id}: titulo da pagina '{r.page_title[:80]}' nao lembra o item")
+    for w in warnings:
+        print(" ~", w)
+    return _report(problems, f"{len(results)} link(s) testados na web, {len(warnings)} aviso(s)")
+
+
 #: Modo selecionado pela flag; sem flag, :func:`validate_exercises`.
-MODES: dict[str, Callable[[Options], int]] = {"--guides": validate_guides, "--i18n": validate_i18n}
+MODES: dict[str, Callable[[Options], int]] = {"--guides": validate_guides, "--i18n": validate_i18n,
+                                              "--links": validate_links}
 
 
 def main(argv: list[str]) -> int:
