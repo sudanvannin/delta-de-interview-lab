@@ -2,7 +2,7 @@
 
 # Guias de estudo
 
-40 guias em português, 64 exemplos executáveis e 175 referências a autores e fontes primárias. No app, cada guia fica em **Estudo**, com botão *Rodar aqui* nos exemplos e ligação com os exercícios.
+45 guias em português, 71 exemplos executáveis e 204 referências a autores e fontes primárias. No app, cada guia fica em **Estudo**, com botão *Rodar aqui* nos exemplos e ligação com os exercícios.
 
 
 ## SQL
@@ -50,7 +50,7 @@ Ranking, frames ROWS x RANGE, LAG/LEAD e top-N por grupo, o bloco mais cobrado d
 
 1. [PostgreSQL: tutorial de window functions](https://www.postgresql.org/docs/current/tutorial-window.html) — PostgreSQL Global Development Group. Tutorial 3.5 (Window Functions): o melhor ponto de partida
 2. [PostgreSQL: funções de janela](https://www.postgresql.org/docs/current/functions-window.html) — PostgreSQL Global Development Group. Tabela de funções de janela e a nota sobre o frame padrão
-3. [DuckDB: window functions](https://duckdb.org/docs/stable/sql/functions/window_functions) — DuckDB Labs. Framing com ROWS, RANGE e GROUPS
+3. [DuckDB: window functions](https://duckdb.org/docs/current/sql/functions/window_functions) — DuckDB Labs. Framing com ROWS, RANGE e GROUPS
 4. [Modern SQL: QUALIFY](https://modern-sql.com/caniuse/qualify) — Markus Winand. Quais bancos têm QUALIFY e a alternativa portátil
 5. [DataLemur](https://datalemur.com/) — Nick Singh. Prática: perguntas de window functions por empresa
 
@@ -94,7 +94,7 @@ Três padrões que resolvem sequências consecutivas, sessionização de cliques
 **Referências:**
 
 1. [PostgreSQL: funções de janela](https://www.postgresql.org/docs/current/functions-window.html) — PostgreSQL Global Development Group. LAG, LEAD e ROW_NUMBER, as peças dos três padrões
-2. [DuckDB: window functions](https://duckdb.org/docs/stable/sql/functions/window_functions) — DuckDB Labs. Frames ROWS para somas acumuladas
+2. [DuckDB: window functions](https://duckdb.org/docs/current/sql/functions/window_functions) — DuckDB Labs. Frames ROWS para somas acumuladas
 3. [The Dataflow Model](https://www.vldb.org/pvldb/vol8/p1792-Akidau.pdf) — Tyler Akidau et al. (VLDB 2015). Session windows: a mesma sessionização formalizada para streaming
 4. [DataLemur](https://datalemur.com/) — Nick Singh. Prática: sequências, streaks e sessões
 
@@ -132,7 +132,7 @@ EXPLAIN, predicados sargable, pruning e o que muda entre um banco de linhas e um
 - Comece pelo plano (EXPLAIN / EXPLAIN ANALYZE), não por palpite.
 - Não envolva a coluna filtrada em função; filtre por intervalos.
 - Em colunar, leia só as colunas e partições necessárias.
-- {'Otimize na ordem': 'dado lido, joins, agregações, depois índices e materialização.'}
+- Otimize na ordem: dado lido, joins, agregações, depois índices e materialização.
 
 **Pratique:** `sql.monthly-revenue`, `sql.cancel-rate-city`
 
@@ -178,7 +178,7 @@ Hash join, ordenar e varrer, intervalos, streaming com estado e como narrar a so
 
 **Leve para a entrevista:**
 
-- {'Tabela pequena num dict, grande percorrida uma vez': 'hash join.'}
+- Tabela pequena num dict, grande percorrida uma vez: hash join.
 - Ordenar e varrer transforma muitos problemas em O(n log n).
 - Streaming exige decidir o estado mínimo a guardar.
 - Narre entrada, bordas, abordagem e complexidade antes de codar.
@@ -389,9 +389,9 @@ O princípio que separa pipelines que você dorme tranquilo de pipelines que dup
 - Idempotente = rodar N vezes dá o mesmo estado que rodar uma.
 - Cada execução reconstrói a sua partição inteira.
 - Receba o intervalo como parâmetro; nunca dependa de 'hoje'.
-- {'Planeje backfill': 'parâmetro de data, lotes, custo e troca atômica.'}
+- Planeje backfill: parâmetro de data, lotes, custo e troca atômica.
 
-**Pratique:** `etl.idempotent-partition`, `etl.incremental-watermark`
+**Pratique:** `etl.idempotent-partition`, `etl.incremental-watermark`, `design.batch-orchestration`
 
 **Referências:**
 
@@ -456,10 +456,10 @@ Os testes que todo pipeline deveria ter, contratos com produtores e o que fazer 
 
 - Cheque freshness, volume, schema e conteúdo.
 - Cada teste é uma query que conta violações.
-- {'Decida por severidade': 'bloquear, quarentenar ou alertar.'}
+- Decida por severidade: bloquear, quarentenar ou alertar.
 - Contratos de dados tornam mudanças de schema explícitas e versionadas.
 
-**Pratique:** `etl.data-quality-report`, `py.validate-schema`, `py.reconcile-datasets`, `sql.dup-emails`
+**Pratique:** `etl.data-quality-report`, `py.validate-schema`, `py.reconcile-datasets`, `sql.dup-emails`, `design.clickstream-logging`
 
 **Referências:**
 
@@ -467,6 +467,7 @@ Os testes que todo pipeline deveria ter, contratos com produtores e o que fazer 
 2. [dbt: data tests](https://docs.getdbt.com/docs/build/data-tests) — dbt Labs. Testes declarativos junto dos modelos
 3. [Site Reliability Engineering: Monitoring Distributed Systems](https://sre.google/sre-book/monitoring-distributed-systems/) — Rob Ewaschuk (Google). Alertar por sintoma, não por causa
 4. [Fundamentals of Data Engineering](https://www.amazon.com/Fundamentals-Data-Engineering-Robust-Systems/dp/1098108302) — Joe Reis, Matt Housley. Gestão de dados e DataOps como partes do ciclo de vida
+5. [Snowplow: failed events](https://docs.snowplow.io/docs/fundamentals/failed-events/) — Snowplow. Como guardar, classificar e reprocessar eventos que falharam na validação.
 
 ### Orquestração com Airflow
 
@@ -481,7 +482,7 @@ DAGs, data interval, catchup, sensores, retries com backoff e SLAs; o vocabulár
 - Catchup e backfill exigem tarefas idempotentes.
 - Retry com backoff exponencial e jitter só para erros transitórios.
 
-**Pratique:** `etl.retry-backoff`, `py.topological-sort`, `etl.idempotent-partition`
+**Pratique:** `etl.retry-backoff`, `py.topological-sort`, `etl.idempotent-partition`, `design.batch-orchestration`
 
 **Referências:**
 
@@ -490,6 +491,7 @@ DAGs, data interval, catchup, sensores, retries com backoff e SLAs; o vocabulár
 3. [Airflow: boas práticas](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html) — Apache Airflow. Boas práticas oficiais do Airflow
 4. [Timeouts, retries, and backoff with jitter](https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/) — Marc Brooker (Amazon Builders' Library). Timeouts, retries e jitter como a Amazon faz
 5. [Exponential Backoff And Jitter](https://aws.amazon.com/blogs/architecture/exponential-backoff-and-jitter/) — Marc Brooker (AWS Architecture Blog, 2015). A simulação clássica de backoff com jitter
+6. [Airflow: asset-aware scheduling](https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/asset-scheduling.html) — Apache Airflow. Assets e DAGs disparados por atualização de dados, em vez de horário fixo.
 
 ### ELT moderno, camadas e dbt
 
@@ -549,8 +551,8 @@ Transacional, snapshot periódico e snapshot acumulado, e por que saldo não se 
 **Leve para a entrevista:**
 
 - Transacional para eventos, periódico para estado no tempo, acumulado para processos com etapas.
-- {'Saldos e estoques são semi-aditivos': 'não se somam no tempo.'}
-- {'Razões são não aditivas': 'guarde numerador e denominador.'}
+- Saldos e estoques são semi-aditivos: não se somam no tempo.
+- Razões são não aditivas: guarde numerador e denominador.
 
 **Pratique:** `model.accumulating-snapshot`, `model.periodic-snapshot`, `model.design-rides-marketplace`
 
@@ -645,7 +647,7 @@ Por que o horário do evento importa mais que o do processamento, e como waterma
 - Janela emite quando a watermark passa do seu fim; o estado é liberado.
 - Tolerância maior dá completude e custa latência e memória.
 
-**Pratique:** `spark.event-time-tumbling-10m`, `py.event-windows`, `py.sessionize`, `spark.sessionize`
+**Pratique:** `spark.event-time-tumbling-10m`, `py.event-windows`, `py.sessionize`, `spark.sessionize`, `streaming.tumbling-counts`, `streaming.late-data`, `streaming.deduplicate-events`, `streaming.session-windows`
 
 **Referências:**
 
@@ -662,12 +664,12 @@ O que cada garantia significa de verdade e por que idempotência é o que torna 
 
 **Leve para a entrevista:**
 
-- {'Exactly-once na prática é efeito único': 'at-least-once + idempotência.'}
+- Exactly-once na prática é efeito único: at-least-once + idempotência.
 - Sinks idempotentes escrevem por chave determinística.
 - Dedupe por id precisa de watermark para limitar estado.
 - Checkpoints guardam offsets e estado para retomar após falha.
 
-**Pratique:** `etl.dedupe-payments`, `spark.dedupe-payments`, `py.dedupe-latest`, `etl.retry-backoff`
+**Pratique:** `etl.dedupe-payments`, `spark.dedupe-payments`, `py.dedupe-latest`, `etl.retry-backoff`, `streaming.deduplicate-events`, `streaming.merge-upserts`, `streaming.checkpoint-restart`
 
 **Referências:**
 
@@ -690,7 +692,7 @@ Lambda, Kappa, micro-batch, Flink x Spark, e quando NÃO usar streaming.
 - Spark micro-batch para lakehouse; Flink para latência de milissegundos.
 - Reconciliação batch continua valendo para dinheiro.
 
-**Pratique:** `design.ride-metrics-streaming`, `design.ad-click-aggregation`, `design.netflix-viewing-history`
+**Pratique:** `design.ride-metrics-streaming`, `design.ad-click-aggregation`, `design.netflix-viewing-history`, `streaming.file-to-delta`, `streaming.enrich-users`, `streaming.checkpoint-restart`, `design.clickstream-logging`
 
 **Referências:**
 
@@ -714,7 +716,7 @@ Como dividir o tempo, o que dizer em cada fase e os sinais que separam pleno de 
 - Esclareça requisitos e escreva as suposições antes de desenhar.
 - Estime volume e custo com ordens de grandeza.
 - Cada componente responde a um requisito.
-- {'Reserve tempo para qualidade, falhas e backfill': 'é onde o sênior aparece.'}
+- Reserve tempo para qualidade, falhas e backfill: é onde o sênior aparece.
 
 **Pratique:** `design.ad-click-aggregation`, `design.airbnb-lakehouse`, `design.cdc-to-lakehouse`, `design.llm-document-pipeline`
 
@@ -838,6 +840,103 @@ Para que serve cada peça comum de uma plataforma de dados e quando ela entra no
 4. [Data Mesh Principles and Logical Architecture](https://martinfowler.com/articles/data-mesh-principles.html) — Zhamak Dehghani (martinfowler.com, 2020). Plataforma de dados e responsabilidade por domínio
 5. [Lakehouse: A New Generation of Open Platforms](https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf) — Michael Armbrust, Ali Ghodsi, Reynold Xin, Matei Zaharia (CIDR 2021). A camada de armazenamento aberta que liga os componentes
 
+### Formatos de tabela: Delta, Iceberg e Hudi
+
+`design.table-formats` · 12 min · 2 exemplos
+
+Como um formato de tabela transforma arquivos Parquet num banco com transações, e o que muda entre Delta, Iceberg e Hudi.
+
+**Leve para a entrevista:**
+
+- Formato de tabela = arquivos imutáveis + metadados versionados publicados de forma atômica.
+- Time travel, isolamento e concorrência otimista saem do mesmo log de versões.
+- Copy-on-write favorece leitura; merge-on-read favorece escrita e precisa de compactação.
+- Compactação e expiração de versões são parte do design, não um detalhe operacional.
+- Escolha pelo ecossistema de motores, catálogo e padrão de escrita, não pela marca.
+
+**Pratique:** `design.warehouse-migration`, `design.airbnb-lakehouse`, `design.cdc-to-lakehouse`, `spark.delta-merge`, `spark.delta-scd2-merge`
+
+**Referências:**
+
+1. [Delta Lake transaction protocol (PROTOCOL.md)](https://github.com/delta-io/delta/blob/master/PROTOCOL.md) — Delta Lake project. Seções Actions (add/remove), Checkpoints e Deletion Vectors.
+2. [Apache Iceberg: especificação da tabela](https://iceberg.apache.org/spec/) — Apache Iceberg. Overview e as seções Snapshots, Manifests e Row-level deletes.
+3. [Apache Hudi: table and query types](https://hudi.apache.org/docs/table_types/) — Apache Software Foundation. Table Types: quando usar Copy on Write e quando usar Merge on Read, e os tipos de consulta de cada um.
+4. [Apache Iceberg: maintenance](https://iceberg.apache.org/docs/latest/maintenance/) — Apache Software Foundation. Expire snapshots, delete orphan files, compact data files e rewrite manifests.
+5. [Delta Lake: High-Performance ACID Table Storage over Cloud Object Stores](https://www.vldb.org/pvldb/vol13/p3411-armbrust.pdf) — Michael Armbrust et al. (VLDB 2020). Seção 3 (log de transações) e seção 4 (recursos que ele habilita).
+6. [Apache Iceberg: Spark procedures](https://iceberg.apache.org/docs/latest/spark-procedures/) — Apache Software Foundation. Procedures snapshot, migrate e add_files: migrar uma tabela Hive sem copiar os dados.
+
+### Privacidade e exclusão de dados (LGPD e GDPR)
+
+`design.privacy-deletion` · 11 min · 2 exemplos
+
+Como apagar um usuário de verdade num ecossistema de dados, com prazo legal, prova de exclusão e sem quebrar os pipelines.
+
+**Leve para a entrevista:**
+
+- Exclusão começa por um inventário de PII com a chave do titular em cada tabela.
+- Separe PII do analítico com pseudônimos; apagar o mapeamento ou a chave desliga o histórico.
+- No lakehouse, DELETE sem expirar versões (VACUUM, expire_snapshots) deixa o dado no disco.
+- Backups precisam de retenção menor que o prazo, crypto-shredding ou reaplicação das exclusões.
+- Guarde prova de exclusão por sistema e verifique que o dado não volta em backfills.
+
+**Pratique:** `design.gdpr-deletion`, `design.cdc-to-lakehouse`
+
+**Referências:**
+
+1. [Lei Geral de Proteção de Dados (Lei nº 13.709/2018, L13709)](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm) — Presidência da República (Brasil). Art. 16 (eliminação após o tratamento e exceções) e art. 18, inciso VI (direito à eliminação).
+2. [GDPR Art. 17: right to erasure (right to be forgotten)](https://gdpr-info.eu/art-17-gdpr/) — União Europeia (Regulamento 2016/679). Parágrafo 1 (quando o apagamento é obrigatório) e parágrafo 3 (exceções).
+3. [Prepare your data for GDPR compliance](https://docs.databricks.com/aws/en/ldp/gdpr) — Databricks. O fluxo completo: DELETE, tabelas derivadas e VACUUM.
+4. [Delta Lake: table utility commands (VACUUM, history)](https://docs.delta.io/delta-utility/) — Delta Lake project. Seção Remove files no longer referenced by a Delta table (VACUUM) e o período de retenção.
+5. [Delta Lake: deletion vectors](https://docs.delta.io/delta-deletion-vectors/) — Delta Lake project. Como deletion vectors marcam linhas e quando os arquivos são reescritos.
+6. [Apache Kafka design: log compaction](https://kafka.apache.org/43/design/design/) — Apache Software Foundation. Seção Log Compaction: tombstones por chave e o que um consumidor atrasado ainda vê.
+7. [Right to erasure (UK GDPR guidance)](https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/individual-rights/individual-rights/right-to-erasure/) — Information Commissioner's Office (UK). As partes sobre backups e sobre quando o pedido pode ser recusado.
+
+### Experimentos A/B e métricas confiáveis
+
+`design.experimentation` · 12 min · 2 exemplos
+
+O que um engenheiro de dados precisa garantir numa plataforma de experimentos, de logging de exposição a SRM e CUPED.
+
+**Leve para a entrevista:**
+
+- Atribuição determinística e log de exposição são responsabilidade da engenharia de dados.
+- Uma camada de métricas garante que scorecard e dashboards usem a mesma definição.
+- SRM é um alarme de qualidade de dados: com SRM, o resultado não vale.
+- CUPED precisa da métrica pré-experimento por unidade, com o mesmo grão.
+- Randomize numa unidade que evite interferência entre variantes.
+
+**Pratique:** `design.experimentation-platform`, `design.metrics-layer`, `sql.platform-funnel`, `sql.new-user-retention`
+
+**Referências:**
+
+1. [Trustworthy Online Controlled Experiments (A Practical Guide to A/B Testing)](https://experimentguide.com/) — Ron Kohavi, Diane Tang, Ya Xu (Cambridge University Press, 2020). Os capítulos sobre sample ratio mismatch e guardrails de confiança, e sobre estimativa de variância e sensibilidade.
+2. [Diagnosing Sample Ratio Mismatch in Online Controlled Experiments](https://www.microsoft.com/en-us/research/publication/diagnosing-sample-ratio-mismatch-in-online-controlled-experiments-a-taxonomy-and-rules-of-thumb-for-practitioners/) — Aleksander Fabijan et al. (KDD 2019, Microsoft Research). A taxonomia de causas de SRM e as regras práticas no fim do artigo.
+3. [Diagnosing Sample Ratio Mismatch in A/B Testing](https://www.microsoft.com/en-us/research/articles/diagnosing-sample-ratio-mismatch-in-a-b-testing/) — Microsoft Research (ExP). O artigo curto inteiro: SRM como trava antes de ler qualquer resultado.
+4. [Improving the Sensitivity of Online Controlled Experiments by Utilizing Pre-Experiment Data (CUPED)](https://exp-platform.com/Documents/2013-02-CUPED-ImprovingSensitivityOfControlledExperiments.pdf) — Alex Deng, Ya Xu, Ron Kohavi, Toby Walker (WSDM 2013). A apresentação do método (covariável pré-experimento como control variate) e a discussão de qual covariável escolher.
+5. [dbt Semantic Layer](https://docs.getdbt.com/docs/use-dbt-semantic-layer/dbt-sl) — dbt Labs. Como semantic models e métricas são definidos uma vez e reutilizados.
+
+### Custo de pipelines: para onde vai o dinheiro
+
+`design.pipeline-cost` · 10 min · 1 exemplos
+
+Como estimar, atribuir e reduzir o custo de um pipeline de dados, e como falar disso numa entrevista.
+
+**Leve para a entrevista:**
+
+- Custo vem de computação, bytes lidos, armazenamento e transferência.
+- Atribua custo por time e pipeline antes de otimizar (showback/chargeback).
+- Processar menos (incremental, partição, colunas) rende mais que qualquer ajuste fino.
+- Leve para a entrevista o antes e o depois em números.
+
+**Pratique:** `design.warehouse-migration`, `beh.frugality-cloud-cost`, `spark.partitioned-write`, `etl.idempotent-partition`
+
+**Referências:**
+
+1. [AWS Well-Architected Framework: Cost Optimization Pillar](https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html) — Amazon Web Services. Design principles e as seções Expenditure and usage awareness e Cost-effective resources.
+2. [BigQuery: estimate and control costs](https://docs.cloud.google.com/bigquery/docs/best-practices-costs) — Google Cloud. As recomendações para consultas: ler só as colunas necessárias, partições, clustering e estimar o custo antes de rodar.
+3. [Best practices for cost optimization](https://docs.databricks.com/aws/en/lakehouse-architecture/cost-optimization/best-practices) — Databricks. Choose optimal resources, dynamically allocate resources e monitor and control cost.
+4. [FinOps Framework](https://www.finops.org/framework/) — FinOps Foundation. As fases Inform, Optimize e Operate e os domínios do framework.
+
 
 ## Comportamental
 
@@ -923,3 +1022,26 @@ Frases prontas para esclarecer, pensar em voz alta, pedir tempo, discordar e fec
 1. [Tech Interview Handbook: entrevista comportamental](https://www.techinterviewhandbook.org/behavioral-interview/) — Yangshun Tay (Tech Interview Handbook). Estrutura das respostas em inglês
 2. [Exponent: guia de entrevista de data engineering](https://www.tryexponent.com/blog/data-engineering-interview) — Exponent. Como as rodadas de DE são conduzidas
 3. [Interviewing at Amazon](https://www.amazon.jobs/content/en/how-we-hire/interviewing-at-amazon) — Amazon. O que a Amazon espera ouvir
+
+### Comportamental na Meta e no Google
+
+`behavioral.big-tech-signals` · 9 min · 0 exemplos
+
+O que Meta e Google procuram nas perguntas comportamentais e como adaptar o banco de histórias que você montou para a Amazon.
+
+**Leve para a entrevista:**
+
+- Google avalia com entrevistas estruturadas e rubrica; liderança sem cargo e ambiguidade pesam.
+- Meta procura impacto em números, ambiguidade, conflito, colaboração e crescimento.
+- Para sênior, a história precisa ter alcance além do seu próprio código.
+- Uma boa história cobre vários sinais; mude a ênfase conforme a pergunta.
+
+**Pratique:** `beh.influence-without-authority`, `beh.ambiguous-requirements`, `beh.develop-others`, `beh.conflict-teammate-stakeholder`, `beh.think-big`
+
+**Referências:**
+
+1. [How we hire](https://www.google.com/about/careers/applications/how-we-hire/) — Google Careers. A seção sobre como avaliam candidatos e os atributos que procuram.
+2. [How are interviews at Google different?](https://students.googleblog.com/2015/06/how-are-interviews-at-google-different.html) — Google Students Blog (2015). O post inteiro: entrevistas estruturadas e perguntas sobre situações reais.
+3. [Get that job at Facebook](https://engineering.fb.com/2012/07/20/uncategorized/get-that-job-at-facebook/) — Engineering at Meta (2012). A parte sobre o que as entrevistas buscam além do código.
+4. [Amazon: Leadership Principles](https://www.amazon.jobs/content/en/our-workplace/leadership-principles) — Amazon. Compare os 16 princípios com os sinais de Meta e Google para montar sua matriz de histórias.
+5. [Tech Interview Handbook: entrevista comportamental](https://www.techinterviewhandbook.org/behavioral-interview/) — Yangshun Tay (Tech Interview Handbook). As listas de perguntas por empresa e a seção sobre como estruturar respostas.

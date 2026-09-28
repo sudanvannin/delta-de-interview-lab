@@ -15,12 +15,27 @@ LIMIT = 20_000
 
 
 def eq(got, expected, msg=""):
+    """Assert de igualdade com mensagem de diff para o aluno.
+
+    :param got: valor recebido.
+    :param expected: valor esperado.
+    :param msg: contexto opcional.
+    :raises AssertionError: se forem diferentes.
+    """
     if got != expected:
         head = f"{msg}\n" if msg else ""
         raise AssertionError(f"{head}esperado: {expected!r}\nrecebido: {got!r}")
 
 
 def approx(got, expected, tol=1e-6, msg=""):
+    """Assert numerico com tolerancia (``None`` so casa com ``None``).
+
+    :param got: valor recebido.
+    :param expected: valor esperado.
+    :param tol: tolerancia absoluta.
+    :param msg: contexto opcional.
+    :raises AssertionError: se estiver fora da tolerancia.
+    """
     ok = (got is None and expected is None) or (
         got is not None and expected is not None and abs(got - expected) <= tol)
     if not ok:
@@ -29,6 +44,12 @@ def approx(got, expected, tol=1e-6, msg=""):
 
 
 def format_exc(exc: BaseException, test_src: str | None = None) -> str:
+    """Resume uma excecao com as linhas do codigo do aluno e do teste envolvidas.
+
+    :param exc: excecao.
+    :param test_src: codigo do teste, para mostrar a linha que falhou.
+    :returns: mensagem curta.
+    """
     frames = [f for f in traceback.extract_tb(exc.__traceback__) if f.filename in ("solution.py", "<teste>")]
     lines = []
     for f in frames[-4:]:
@@ -45,6 +66,7 @@ def format_exc(exc: BaseException, test_src: str | None = None) -> str:
 
 
 def main() -> None:
+    """Le ``job.json``, executa o codigo (e os testes, em ``check``) e grava ``out.json``."""
     job = json.load(open(sys.argv[1], encoding="utf-8"))
     out = {"ok": True, "stdout": "", "tests": [], "error": None}
     buf = io.StringIO()

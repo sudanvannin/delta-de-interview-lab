@@ -1,0 +1,342 @@
+track: behavioral
+exercises:
+  - id: beh.insist-highest-standards
+    title: Tell me about a time you raised the quality bar when good enough was tempting
+    level: medium
+    companies: [Amazon, Google, Databricks]
+    tags: [data quality, validation, reliability, reviews]
+    minutes: 15
+    prompt: |
+      **Question:** Tell me about a time you raised the quality bar on a data product, pipeline, or contract when a "good enough" solution would have been faster.
+
+      **Maps to:** Amazon Leadership Principle: **Insist on the Highest Standards** — "Leaders have relentlessly high standards" and ensure that defects do not get sent down the line and that problems are fixed so they stay fixed.
+
+      **Likely follow-ups:**
+      - What defect, SLA risk, or review concern made the existing bar unacceptable?
+      - How did you persuade people who wanted to ship the simpler version?
+      - Which checks prove the higher standard stayed in place after launch?
+
+      **Signal:** A strong answer shows judgment about quality, personal ownership of the bar, respectful challenge, and a measurable improvement that lasts beyond one review.
+    template: |
+      ## Situation
+      <!-- Describe the data product, the tempting “good enough” option, and the risk of shipping it. -->
+      ## Task
+      <!-- State the quality, SLA, or correctness outcome you personally needed to protect. -->
+      ## Action
+      <!-- Explain the evidence, review or test you introduced, how you handled pushback, and what you personally changed. -->
+      ## Result
+      <!-- State the delivery outcome and what happened to defects, incidents, or consumer confidence. -->
+      ## Metrics
+      <!-- Give a baseline and outcome for quality, freshness, coverage, failure rate, or rework. -->
+      ## What I’d do differently
+      <!-- Name one earlier signal or design choice that would have made the standard easier to reach. -->
+    rubric:
+      - Defines the data-quality, correctness, or SLA risk in a concrete engineering context.
+      - Explains why the tempting lower bar appeared reasonable under the deadline or resource constraint.
+      - Uses "I" to identify the candidate’s own quality decision and actions.
+      - Chooses specific tests, reviews, validations, or monitoring tied to the actual failure mode.
+      - Handles pushback with evidence and a workable delivery plan rather than moralizing about quality.
+      - Quantifies the baseline and outcome for defects, freshness, failures, rework, or consumer impact.
+      - Shows the fix was made durable through automation, ownership, documentation, or an enforced gate.
+      - Reflects on a standard or trade-off the candidate would improve next time.
+    reference: |
+      **Situation:** Our analytics platform was replacing a legacy daily revenue feed with an incremental Spark pipeline. The migration was scheduled for the start of quarter close, and the proposed acceptance criterion was that the new table match the legacy total within 1%. The first shadow runs were within 0.7%, so the team was ready to switch. I noticed that the tolerance could hide a concentrated error: one missing country could be offset by a duplicate in another.
+
+      **Task:** I owned the data validation for the cutover. I needed to protect Finance’s close process without turning a two-week migration into an open-ended rebuild. My recommendation had to be specific enough that the team could still ship on schedule.
+
+      **Action:** I profiled the differences by day, country, currency, and payment method instead of accepting the aggregate threshold. That showed 0.4% duplicate rows in a high-volume country and a separate 0.3% loss from a late-arriving partition. I wrote a short cutover proposal with three gates: one-row-per-payment-key, reconciliation by country and currency within 0.1%, and a freshness check requiring every expected partition before publish. I added the checks to the pipeline so they failed before the table became visible, then ran the old and new feeds in parallel for ten business days. When a reviewer argued that the country-level gate was unnecessary for an internal table, I showed that the largest two Finance adjustments in the prior quarter had both been masked by aggregate totals. We agreed to ship the table behind a flag and keep the legacy feed as a rollback for one close.
+
+      **Result:** The stricter checks delayed the cutover by one day, but they caught 2,840 duplicate payments and a missing 11-hour partition before Finance saw the data. After correction, 99.997% of payment keys matched the source and every country stayed within 0.03% of the reconciled total across the ten-day shadow period. The new pipeline met the 06:00 SLA on 29 of the next 30 days, compared with 24 of 30 for the legacy feed, and the first-quarter close required no manual revenue adjustment caused by the migration. The gates remain mandatory for new revenue datasets.
+
+      **What I learned:** A single aggregate tolerance is not a quality strategy. I would define the entity grain and reconciliation dimensions in the project brief before the first implementation review, so the team starts with the right bar instead of negotiating it at cutover.
+    hints:
+      - "Mostre qual risco o numero agregado escondia e por que o padrao mais baixo parecia tentador."
+      - "Ligue cada teste ou review a um modo de falha concreto e diga o que voce fez pessoalmente."
+      - "Feche com metricas antes/depois e com o mecanismo que manteve o padrao depois do lancamento."
+    explain: |
+      O entrevistador esta avaliando se voce protege a qualidade sem cair em perfeccionismo abstrato. Sinal forte: voce usa evidencias para elevar a barra, negocia um caminho de entrega e transforma a melhoria em um controle permanente. Red flags sao aceitar uma metrica agregada sem investigar o grao, culpar colegas por quererem velocidade ou contar apenas que “escreveu mais testes”. Perguntas provaveis: qual teste voce cortaria sob uma restricao extrema; como priorizou os riscos; quem ficou responsavel por manter o controle?
+
+  - id: beh.develop-others
+    title: Tell me about a time you helped another engineer grow
+    level: medium
+    companies: [Amazon, Meta, Google]
+    tags: [leadership, learning, collaboration, technical depth]
+    minutes: 16
+    prompt: |
+      **Question:** Tell me about a time you developed another engineer or raised the data-engineering skills of your team.
+
+      **Maps to:** Amazon Leadership Principle: **Hire and Develop the Best** — "Leaders develop leaders and take seriously their role in coaching others." This also tests the senior-level signal of being a force multiplier at Meta and Google.
+
+      **Likely follow-ups:**
+      - How did you diagnose the person’s actual growth need instead of giving generic advice?
+      - What did you do that changed their capability, ownership, or confidence?
+      - How do you know the improvement was durable and not just your extra support?
+
+      **Signal:** A strong answer shows individualized coaching, high standards with psychological safety, transfer of ownership, and measurable growth for the other engineer and the team.
+    template: |
+      ## Situation
+      <!-- Describe the engineer’s role, the skill or ownership gap, and why it mattered to delivery or reliability. -->
+      ## Task
+      <!-- State what you personally needed to help them become able to do independently. -->
+      ## Action
+      <!-- Explain the diagnosis, coaching plan, feedback moments, and how you gradually transferred ownership. -->
+      ## Result
+      <!-- Describe the person’s new scope and the team or project outcome. -->
+      ## Metrics
+      <!-- Quantify delivery, incident rate, review turnaround, on-call readiness, or other before/after evidence. -->
+      ## What I’d do differently
+      <!-- Name one coaching choice you would change and why. -->
+    rubric:
+      - Defines the engineer’s starting context, growth need, and relevant delivery or team stakes.
+      - Distinguishes coaching, pairing, or feedback done by the candidate from the other person’s work.
+      - Diagnoses the root skill or confidence gap with specific evidence rather than labeling the person.
+      - Sets a clear development goal and a plan that combines high standards with psychological safety.
+      - Uses "I" to describe concrete coaching, feedback, delegation, and follow-through actions.
+      - Shows increasing ownership by the other engineer instead of permanent dependence on the candidate.
+      - Quantifies the person’s growth and a measurable effect on delivery, quality, incidents, or team capacity.
+      - Explains how the learning became repeatable through documentation, pairing, reviews, or a team mechanism.
+      - Reflects honestly on what the candidate would change in their coaching approach.
+    reference: |
+      **Situation:** A new data engineer joined my team during a migration from hourly batch jobs to a streaming ingestion path. She was strong in SQL and debugging but avoided production ownership because her first two pull requests had missed edge cases in late events. The rest of the team began routing review questions to me, and our on-call rotation still had only two people comfortable with the stream.
+
+      **Task:** I wanted her to become an independent owner of one ingestion domain within six weeks, without lowering the reliability bar or making her feel that every decision required my approval. I was her technical mentor, not her manager, so the plan had to work through trust and visible opportunities.
+
+      **Action:** I started with a 30-minute review of two recent changes and asked her to explain where she felt uncertain. The gap was not Spark syntax; it was reasoning about event time, replay, and failure boundaries. I wrote a one-page checklist with those cases, then paired with her on a small replay harness that generated late, duplicate, and out-of-order events. For the next two changes, I asked her to propose the design and test matrix first, while I reviewed only the risk areas. I gave feedback in the pull request using examples and scheduled a short weekly check-in focused on one behavior to practice. In week three, she shadowed my on-call shift; in week four, I had her run the incident drill and explain the rollback criteria to the team. I also asked her to turn the replay harness and checklist into the team’s onboarding exercise.
+
+      **Result:** By week six, she independently owned the partner-events stream and handled a replay during a production backfill with me available only as escalation. Her review rework rate fell from 38% of comments requiring a second revision to 12%, and she added 17 edge-case tests that caught a watermark bug before release. The team’s staffed streaming on-call coverage grew from two engineers to five, and onboarding time for the next engineer dropped from 12 days to 7 because of the exercise she created. Six months later, she led the design review for a second stream and mentored another new hire.
+
+      **What I learned:** Coaching works when the learner owns increasingly realistic decisions. I would have asked her to name her confidence blockers in the first conversation instead of inferring them from pull requests.
+    hints:
+      - "Conte a historia da outra pessoa sem apagar suas proprias acoes de coaching."
+      - "Mostre um diagnostico especifico, uma escada de autonomia e feedback observavel."
+      - "Quantifique tanto o crescimento do engenheiro quanto a capacidade que ficou na equipe."
+    explain: |
+      O entrevistador esta avaliando se voce desenvolve pessoas de forma intencional e cria capacidade que permanece quando voce sai da sala. Red flags: dizer apenas que fez pair programming, transformar a historia em uma aula tecnica ou apresentar a outra pessoa como “fraca” sem evidencia. Uma boa resposta combina padrao alto, seguranca para aprender, delegacao progressiva e resultado mensuravel. Perguntas provaveis: como reagiu quando a pessoa discordou; o que fez quando o progresso parou; como adaptou seu estilo a outra pessoa?
+
+  - id: beh.influence-without-authority
+    title: Tell me about a time you influenced another team without formal authority
+    level: hard
+    companies: [Meta, Google, Airbnb]
+    tags: [influence, contracts, schema evolution, collaboration]
+    minutes: 18
+    prompt: |
+      **Question:** Tell me about a time you got another team to adopt a data contract, schema change, or platform capability even though you had no authority over them.
+
+      **Maps to:** Meta behavioral signals for **Partnering**, communicating effectively, and influencing peers who may be resistant to your goals; it also tests Google-style collaboration and structured problem solving.
+
+      **Likely follow-ups:**
+      - What did the other team need, and how did you learn that before making your case?
+      - What evidence and trade-off made adoption easier than escalation?
+      - How did you handle resistance in the review and make the decision durable?
+
+      **Signal:** A strong answer shows influence through shared goals, stakeholder empathy, quantified technical trade-offs, respectful conflict handling, and an artifact or mechanism that outlives the candidate.
+    template: |
+      ## Situation
+      <!-- Describe the cross-team dependency, the competing incentives, and why adoption mattered. -->
+      ## Task
+      <!-- State the outcome you needed and the authority you did not have. -->
+      ## Action
+      <!-- Explain stakeholder discovery, evidence, options, pre-wiring, the decision forum, and how you handled resistance. -->
+      ## Result
+      <!-- State what was adopted, by whom, and what changed for consumers or the business. -->
+      ## Metrics
+      <!-- Quantify reliability, latency, cost, adoption, incidents, or engineering time before and after. -->
+      ## What I’d do differently
+      <!-- Name one relationship, message, or design choice you would improve next time. -->
+    rubric:
+      - Defines the cross-team problem, stakeholders, authority boundary, and measurable stakes.
+      - Demonstrates curiosity about the partner team’s goals, constraints, and incentives.
+      - Uses "I" to separate the candidate’s influence actions from the teams’ implementation work.
+      - Quantifies at least one technical or business trade-off such as reliability, latency, cost, or effort.
+      - Builds alignment through targeted conversations, a clear artifact, experiment, or decision criteria.
+      - Handles resistance or conflict respectfully and changes the proposal when valid evidence warrants it.
+      - States the final adoption decision, scope, owners, and how the candidate committed after alignment.
+      - Quantifies adoption and the resulting improvement with a baseline, outcome, and time period.
+      - Leaves a durable mechanism such as a contract, documentation, review gate, or operating metric.
+    reference: |
+      **Situation:** Three product teams published user-profile events into our lake, but each used a different meaning for `account_id` and sent optional fields with no ownership. Analysts were spending about 30 hours per week reconciling profiles, and a marketing audience refresh had failed twice because one producer emitted a temporary identifier. I was on the platform team; none of the product teams reported to me, and they were measured on launch dates rather than warehouse consistency.
+
+      **Task:** I needed two high-volume producers to adopt a versioned profile-event contract before the next audience launch in seven weeks. I could not mandate their schema or move their roadmap. I had to make the change easier and safer for them than continuing with local fixes.
+
+      **Action:** I interviewed the producers, an analyst, and the audience-service owner separately. The producers feared a breaking change and extra review work; the audience team cared about stable identity and a clear deprecation path. I quantified the current cost by joining replay failures to producer versions and showed that 71% of reconciliation time came from identity ambiguity, not missing attributes. I wrote a one-page contract with a stable identifier, field ownership, nullability rules, and a 90-day versioning policy. Instead of asking teams to rewrite all events, I proposed an adapter library and a dual-publish period. I pre-wired the decision with each tech lead, ran a two-day replay comparing old and new event counts, and brought the results to the cross-team review. When one team challenged the required identifier, I accepted its valid privacy concern and added a tokenized field plus a documented access boundary. I volunteered to maintain the adapter and dashboard for the first quarter.
+
+      **Result:** Both producers adopted version 2 before the launch, and the third team committed to the same contract the following month. Profile reconciliation time fell from 30 hours to 6 hours per week, audience refresh failures fell from 2 in the prior month to 0 over the next quarter, and the contract added only 1.8% to event payload size. The adapter library reduced each producer’s implementation from an estimated three weeks to four days. The contract, owner directory, and compatibility check became a required review step for new profile events.
+
+      **What I learned:** Influence improved when I translated platform correctness into the partner teams’ launch and privacy risks. I would bring the privacy reviewer into discovery earlier instead of treating that concern as a late-stage contract detail.
+    hints:
+      - "Comece pelos incentivos e restricoes do outro time; autoridade formal nao pode ser sua explicacao."
+      - "Mostre o artefato, a evidencia e o trade-off que tornaram a adocao uma escolha racional."
+      - "Diga como tratou uma objecao valida e qual mecanismo manteve o acordo depois da reuniao."
+    explain: |
+      O entrevistador esta avaliando influencia sem cargo, parceria entre times e capacidade de transformar uma disputa tecnica em uma decisao compartilhada. Red flags: dizer que “as pessoas respeitavam voce”, apelar para um gestor cedo demais ou omitir o que o outro time ganhou. Uma resposta forte mostra escuta, evidencia quantitativa, uma proposta adotavel e um contrato que sobrevive sem a sua presenca. Perguntas provaveis: qual foi sua primeira tentativa que nao funcionou; quando voce mudou de opiniao; como agiria se o time ainda recusasse?
+
+  - id: beh.ambiguous-requirements
+    title: Tell me about a time you delivered despite ambiguous requirements
+    level: medium
+    companies: [Meta, Google, Netflix]
+    tags: [adaptability, prioritization, metrics, validation]
+    minutes: 17
+    prompt: |
+      **Question:** Tell me about a time you delivered a data product or pipeline when the problem, success criteria, and stakeholder goal were unclear.
+
+      **Maps to:** Meta’s behavioral signal of demonstrating agility by managing through ambiguity, and Google’s general cognitive ability signal of solving hard real-life problems and learning from them.
+
+      **Likely follow-ups:**
+      - What was genuinely unknown, and what assumptions did you make explicit?
+      - How did you decide which stakeholders, data, and success metric to use first?
+      - What changed after you learned more, and how did you protect the delivery?
+
+      **Signal:** A strong answer shows structured framing, fast learning, explicit assumptions, stakeholder alignment, and a measured result rather than waiting for perfect requirements.
+    template: |
+      ## Situation
+      <!-- Describe the vague request, conflicting signals, time pressure, and data context. -->
+      ## Task
+      <!-- State the decision or outcome you personally had to create clarity around. -->
+      ## Action
+      <!-- Explain the questions you asked, assumptions you recorded, smallest useful scope, validation, and iteration. -->
+      ## Result
+      <!-- Describe what shipped, who used it, and how the clarified goal affected the outcome. -->
+      ## Metrics
+      <!-- Give a baseline and outcome for adoption, decision time, accuracy, freshness, or delivery risk. -->
+      ## What I’d do differently
+      <!-- Identify one ambiguity you would surface earlier or one assumption you would test sooner. -->
+    rubric:
+      - Identifies the ambiguity in the problem, stakeholders, data, success criteria, or ownership.
+      - Separates known facts from assumptions and states the cost of waiting for perfect clarity.
+      - Uses "I" to describe how the candidate framed the problem and made decisions.
+      - Asks targeted questions or gathers evidence from the right stakeholders and data sources.
+      - Defines a smallest useful scope, decision rule, or milestone that preserves optionality.
+      - Makes trade-offs among speed, correctness, scope, and reversibility explicit.
+      - Shows how feedback or new evidence changed the plan without losing accountability for delivery.
+      - Quantifies the delivered result and the quality, adoption, or decision improvement over a baseline.
+      - Reflects on an assumption, communication gap, or process the candidate would improve.
+    reference: |
+      **Situation:** Operations asked my team for “a live capacity view” before the holiday peak, but no one agreed on what capacity meant. The VP wanted to decide where to add couriers, regional managers wanted a city-level staffing view, and Finance wanted a weekly forecast. The existing data mixed driver pings, accepted jobs, and completed deliveries, and the peak planning meeting was four weeks away.
+
+      **Task:** I owned turning the request into a useful first release. I could not wait for a complete specification, but I also did not want to build a dashboard that created false confidence. My first goal was to define a decision the product would support and a metric that could be validated quickly.
+
+      **Action:** I interviewed the VP, two regional managers, Finance, and the dispatch lead, then wrote a one-page decision brief. We agreed that the first release would answer “which cities are likely to miss the next four-hour demand window?” rather than attempt real-time staffing optimization. I defined available capacity as active couriers with a recent ping who had not accepted a job, recorded the grain and timestamp rules, and listed unknowns such as offline couriers and cross-city movement. I built a two-city slice in three days, compared the result with dispatch’s manual counts, and used the review to adjust the freshness threshold from 30 to 15 minutes. I added a confidence flag and a separate “data incomplete” state instead of filling missing cities with zero. After one week of shadow use, I expanded to 18 cities and documented which questions the first version could not answer.
+
+      **Result:** The team had a validated pilot eight days before the planning meeting. Managers used it to move 146 courier shifts, and the share of city-hours with a demand shortfall fell from 11.2% to 7.4% during the peak. Manual spreadsheet preparation fell from 18 hours to 4 hours per week, while the dashboard marked 3.1% of city-hours as incomplete rather than presenting misleading values. After the pilot, the VP funded a separate forecasting phase with explicit requirements instead of combining it with the operational view.
+
+      **What I learned:** Ambiguity became manageable once we named the decision and the metric, not when we tried to document every possible feature. I would bring Finance into the first workshop instead of adding its forecasting need after the operational scope was set.
+    hints:
+      - "Transforme o pedido vago em uma decisao concreta, um menor escopo util e uma metrica."
+      - "Separe fatos de suposicoes e mostre como voce validou o primeiro slice com usuarios reais."
+      - "Explique o que mudou com novas evidencias e como voce tornou a incerteza visivel."
+    explain: |
+      O entrevistador esta avaliando julgamento em problemas mal definidos: como voce cria clareza, aprende rapido e entrega sem inventar precisao. Red flags: culpar o stakeholder por nao ter especificado, construir uma lista de features sem decisao-alvo ou esconder dados faltantes. Uma resposta forte explicita hipoteses, escolhe um escopo reversivel e mede o valor do que foi entregue. Perguntas provaveis: que pergunta voce faria primeiro; qual hipotese estava mais errada; como decidiria quando parar de iterar?
+
+  - id: beh.say-no-prioritize
+    title: Tell me about a time you said no to a senior stakeholder to protect a critical deliverable
+    level: hard
+    companies: [Amazon, Meta, Uber]
+    tags: [prioritization, trade-offs, deadline, reliability]
+    minutes: 18
+    prompt: |
+      **Question:** Tell me about a time you said no or renegotiated scope with a senior stakeholder to protect a critical data deliverable.
+
+      **Maps to:** Amazon Leadership Principle: **Have Backbone; Disagree and Commit** — leaders are obligated to respectfully challenge decisions when they disagree and, once a decision is determined, commit wholly. This exercise focuses on prioritization and protecting the critical outcome, not on the existing disagreement story.
+
+      **Likely follow-ups:**
+      - What made the requested work less important than the deliverable you protected?
+      - How did you make the cost of “yes” and the alternative visible to the stakeholder?
+      - What did you commit to after renegotiating, and did you actually deliver it?
+
+      **Signal:** A strong answer shows backbone without theatrics, a clear prioritization framework, respect for senior stakeholders, and reliable execution of the narrowed commitment.
+    template: |
+      ## Situation
+      <!-- Describe the critical deliverable, the senior request, competing deadlines, and the capacity constraint. -->
+      ## Task
+      <!-- State what outcome you were accountable for and what trade-off you needed to resolve. -->
+      ## Action
+      <!-- Explain how you sized the work, framed options, said no or renegotiated, and aligned on the new commitment. -->
+      ## Result
+      <!-- Describe what shipped, what was deferred, and how the relationship or planning process changed. -->
+      ## Metrics
+      <!-- Quantify deadline performance, reliability, business impact, capacity, or cost of the trade-off. -->
+      ## What I’d do differently
+      <!-- Name one planning signal or conversation you would bring forward next time. -->
+    rubric:
+      - Defines the critical deliverable, senior request, resource constraint, and consequences of accepting both.
+      - Uses a clear prioritization principle tied to business impact, risk, deadline, or customer commitment.
+      - Uses "I" to show how the candidate sized work, framed the choice, and communicated the boundary.
+      - Presents a credible alternative such as reduced scope, sequencing, staffing, or a new date.
+      - Handles senior-stakeholder pressure respectfully without being passive, defensive, or political.
+      - Makes the decision and the candidate’s post-decision commitment explicit.
+      - Quantifies the protected deliverable and the cost or outcome of the deferred work.
+      - Delivers the renegotiated commitment with appropriate quality and stakeholder updates.
+      - Reflects on an earlier planning or escalation habit the candidate would change.
+    reference: |
+      **Situation:** Two weeks before a regulatory reporting deadline, the Chief Product Officer asked my data team to add 23 new attributes to the experimentation warehouse for an executive review. The request was important, but the same two engineers were finishing a lineage remediation required for the report. Adding the attributes immediately would have pushed the remediation past its audit date and increased the risk of publishing an untraceable number.
+
+      **Task:** I was the technical lead accountable for the regulatory dataset. I needed to protect the audit deadline while giving the CPO a useful view of experiment coverage. A blunt refusal would damage trust, but saying yes to the full request would make both commitments unreliable.
+
+      **Action:** I estimated the work with the engineers and mapped each requested attribute to a decision. Seven were necessary for the executive review, nine could be derived from existing tables, and seven had no defined owner or decision attached. I prepared a one-page options memo: deliver all 23 in ten business days and miss the audit remediation, deliver the seven decision-critical fields in three days while preserving the audit date, or add capacity and accept a one-week review delay. In a meeting with the CPO and Finance, I said I could not commit to all 23 without putting the regulatory deadline at risk. I recommended the seven-field path, showed the downstream users and validation checks, and offered to schedule the derived fields for the following sprint after owners were named. I committed to a daily status update and asked the CPO to approve the explicit deferral in the project record.
+
+      **Result:** The seven fields shipped in three days with 99.98% completeness and were used in the executive review. The lineage remediation passed audit on its original date, with zero unexplained fields in the regulatory dataset. The deferred nine derived attributes shipped the following sprint, and the seven exploratory fields were dropped after no owner came forward. The team avoided an estimated 14 engineer-days of rework, and the product organization adopted the “decision and owner for every field” rule for the next two launches. The CPO later told me the useful part of the no was the quantified alternative and the clear follow-through.
+
+      **What I learned:** Saying no is easier to hear when the protected outcome, options, and next commitment are concrete. I would flag capacity against the audit date earlier, before the executive request arrived, so the trade-off starts as planning rather than negotiation.
+    hints:
+      - "Nao conte apenas que recusou: mostre qual resultado critico estava protegendo e qual era o custo de dizer sim."
+      - "Leve opcoes quantificadas, uma recomendacao e um compromisso claro para a conversa com a senioridade."
+      - "Demonstre que voce executou a nova combinacao de escopo e prazo depois da decisao."
+    explain: |
+      O entrevistador esta avaliando coragem de priorizar, comunicacao executiva e confiabilidade depois do alinhamento. Red flags: tratar toda demanda senior como errada, usar “nao temos capacidade” sem dados ou contar uma historia em que o trabalho adiado simplesmente desaparece. A resposta forte protege um resultado importante, oferece alternativas e assume o novo compromisso. Perguntas provaveis: como reagiria se o stakeholder insistisse; o que faria se o impacto fosse dificil de quantificar; como evitaria repetir a sobrecarga?
+
+  - id: beh.think-big
+    title: Tell me about a time you proposed and funded a bigger data-platform vision
+    level: hard
+    companies: [Amazon, Databricks, Netflix]
+    tags: [architecture, impact, maintainability, leadership]
+    minutes: 20
+    prompt: |
+      **Question:** Tell me about a time you proposed a long-term data-platform vision beyond the immediate ask and got it funded or adopted.
+
+      **Maps to:** Amazon Leadership Principle: **Think Big** — "Leaders create and communicate a bold direction that inspires results. They think differently and look around corners for ways to serve customers."
+
+      **Likely follow-ups:**
+      - What immediate request did you use as the starting point, and what larger pattern did you see?
+      - How did you make the vision credible without asking for unlimited budget or scope?
+      - What evidence showed that the platform was adopted and creating value beyond the first use case?
+
+      **Signal:** A strong answer shows strategic technical judgment, a compelling future state, staged execution, cross-team influence, and measurable value that compounds over time.
+    template: |
+      ## Situation
+      <!-- Describe the immediate request, the repeated pain behind it, and who would benefit from a bigger direction. -->
+      ## Task
+      <!-- State the vision you personally proposed and the funding, adoption, or decision you needed. -->
+      ## Action
+      <!-- Explain the future-state design, alternatives, business case, pilot, stakeholder alignment, and staged investment. -->
+      ## Result
+      <!-- Describe what was funded or adopted and how the first platform capability expanded. -->
+      ## Metrics
+      <!-- Quantify time-to-delivery, reuse, reliability, cost, adoption, or business impact before and after. -->
+      ## What I’d do differently
+      <!-- Name one assumption, sequencing decision, or communication choice you would revisit. -->
+    rubric:
+      - Identifies a repeated or structural problem behind an immediate request and explains why it mattered.
+      - Describes a bold but coherent future state tied to customers, engineers, or business decisions.
+      - Uses "I" to show the candidate’s role in framing, designing, influencing, and securing investment.
+      - Quantifies the baseline pain and the expected value or risk reduction of the larger direction.
+      - Addresses alternatives, constraints, and why the proposed platform was the right level of ambition.
+      - Converts the vision into a staged plan with a small proof point, milestones, and decision gates.
+      - Handles skeptical stakeholders or funding objections with evidence and clear trade-offs.
+      - Quantifies adoption, reuse, delivery speed, quality, cost, or business results after launch.
+      - Reflects on an assumption or scope decision the candidate would change in hindsight.
+    reference: |
+      **Situation:** Product teams at my company each built their own batch feature pipelines for ranking models. The immediate request was to add one more daily feature set for search, but the pattern had become expensive: 11 pipelines copied the same identity joins, consumed 42% of our overnight compute, and took a median of 19 days to release a new feature. Model teams also could not reliably reproduce a feature value from a prior training date.
+
+      **Task:** I was asked to deliver the search feature in six weeks. I believed implementing one more pipeline would lock in the problem, so I proposed a governed feature platform with reusable incremental transformations, point-in-time reads, ownership metadata, and a common quality interface. I needed funding for two platform engineers and agreement from teams that were used to owning their own jobs.
+
+      **Action:** I first built the search feature as a thin vertical slice and measured the duplicated work rather than presenting an abstract architecture. I compared three options: keep copying pipelines, build a central warehouse table with no point-in-time guarantee, or create a versioned feature layer with shared computation and team-owned definitions. I wrote a six-month proposal with a 90-day pilot, explicit non-goals, and gates for correctness, latency, and adoption. I replayed 30 days of anonymized events to prove point-in-time joins, showed Finance the compute profile, and met individually with two skeptical model leads. Their main concern was losing control, so I kept feature definitions team-owned and made the platform enforce contracts, lineage, and backfills. I committed to the search feature as the first customer, published weekly progress, and scheduled a funding review after the pilot metrics rather than asking for the full roadmap upfront.
+
+      **Result:** Leadership funded the pilot and then approved the remaining roadmap after eight weeks. Search’s feature delivery time fell from 19 days to 6, and the next four teams reused the same incremental join instead of creating copies. Overnight compute fell 31%, failed feature loads fell from 9 per month to 2, and point-in-time reconciliation matched the training snapshot for 99.994% of sampled rows. Within nine months, 23 teams had onboarded 1,840 features, and the platform supported 76% of new model features. The original search request shipped on time, while the larger direction reduced annual compute spend by approximately $410,000.
+
+      **What I learned:** A big vision becomes fundable when the first slice proves a real customer outcome and has an honest stopping rule. I would involve the model-governance team in the initial pilot design so compliance requirements are built into the first platform contract.
+    hints:
+      - "Comece pelo pedido imediato, mas mostre o padrao estrutural que justificava pensar maior."
+      - "Traduza a arquitetura em valor, etapas, gates e um piloto que pudesse ser interrompido se nao funcionasse."
+      - "Quantifique adoção e reuso depois do primeiro caso; visao sem escala comprovada vira apenas um desenho."
+    explain: |
+      O entrevistador esta avaliando visao estrategica com capacidade de execucao, nao apenas entusiasmo por uma reescrita. Red flags: propor uma plataforma sem cliente inicial, pedir investimento sem baseline ou confundir complexidade com ambicao. Uma resposta forte conecta o futuro a uma dor repetida, prova valor em etapas e mostra adocao real por outros times. Perguntas provaveis: qual era o risco de nao fazer nada; quando voce teria parado o piloto; como impediria a plataforma de virar um gargalo central?

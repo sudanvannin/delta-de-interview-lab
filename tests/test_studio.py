@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from datetime import date
 import tempfile
 from pathlib import Path
 
@@ -12,7 +13,7 @@ from fastapi.testclient import TestClient
 _TEST_DIR = Path(tempfile.mkdtemp(prefix="onsite-tests-"))
 os.environ["ONSITE_STORE_DB"] = str(_TEST_DIR / "onsite.db")
 
-from studio import content, server  # noqa: E402
+from studio import codex_status, content, engines, insights, plan_items, planner, reviewers, server, spaced, store  # noqa: E402
 from studio.runners import py_runner, sql_runner  # noqa: E402
 from studio.runners.common import compare  # noqa: E402
 from studio.validate_content import check_exercise  # noqa: E402
@@ -154,10 +155,16 @@ class SparkStub:
         return {"ok": False, "passed": False, "error": "stub", "reason": "stub"}
 
 
+
+@pytest.fixture
+def scratch() -> Path:
+    """Pasta nova dentro da pasta temporaria dos testes (o tmp_path do pytest nao e gravavel em toda maquina)."""
+    return Path(tempfile.mkdtemp(dir=_TEST_DIR))
+
 @pytest.fixture
 def api_client(monkeypatch: pytest.MonkeyPatch):
     spark_stub = SparkStub()
-    monkeypatch.setattr(server, "spark", spark_stub)
+    monkeypatch.setattr(engines.get("spark"), "manager", spark_stub)
     with TestClient(server.app) as client:
         yield client
 
@@ -195,6 +202,25 @@ def test_api_runs_sql(api_client: TestClient) -> None:
     payload = response.json()
     assert payload["ok"] is True
     assert payload["result"]["rows"] == [[1]]
+
+
+def test_engine_registry_covers_every_exercise() -> None:
+    assert engines.names() == {"sql", "python", "spark", "text"}
+    for exercise in CATALOG.exercises.values():
+        engine = engines.get(exercise["engine"])
+        assert engine.name == exercise["engine"]
+        assert engine.validate(exercise) == []
+    with pytest.raises(engines.EngineError):
+        engines.get("cobol")
+
+
+def test_api_text_exercise_cannot_run_or_check(api_client: TestClient) -> None:
+    text_id = next(eid for eid, ex in CATALOG.exercises.items() if ex["engine"] == "text")
+
+    for route in ("/api/run", "/api/check"):
+        response = api_client.post(route, json={"id": text_id, "code": "anything"})
+        assert response.status_code == 400
+        assert response.json()["detail"]
 
 
 def test_api_check_updates_today_and_progress(api_client: TestClient) -> None:
@@ -337,3 +363,296 @@ def test_api_study_flow(api_client: TestClient) -> None:
 
     today = api_client.get("/api/today").json()
     assert any(it["kind"] == "guide" for it in today["items"])
+
+
+def test_plan_item_kinds_cover_every_generated_item() -> None:
+    lab_next = {"module": "m01", "title": "Fundamentos", "notebook": "http://localhost:8888/lab/tree/m01.ipynb"}
+    for week in range(5):
+        day = date.fromordinal(planner.start_date().toordinal() + 7 * week)
+        for item in planner.build(CATALOG, day, {}, lab_next):
+            assert plan_items.kind_of(item).kind == item["kind"]
+    assert plan_items.kind_of({"kind": "legacy"}).kind == "unknown"
+
+
+def test_guide_sources_follow_priority() -> None:
+    phase = planner.PHASES[0]
+    failed = next(eid for eid in CATALOG.exercises if CATALOG.guides_for_exercise(eid))
+    item = planner.pick_guide(CATALOG, phase, {}, [failed], [])
+    assert item["ref"] == CATALOG.guides_for_exercise(failed)[0]["id"]
+    assert item["reason"].startswith("Explica")
+
+    deck = next(d for g in CATALOG.guides.values() for d in g["decks"])
+    assert planner.pick_guide(CATALOG, phase, {}, [], [deck])["reason"].startswith("Revis")
+    assert planner.pick_guide(CATALOG, phase, {}, [], [])["reason"] == "Base da semana"
+    assert planner.pick_guide(CATALOG, phase, dict.fromkeys(CATALOG.guides, {}), [], []) is None
+
+
+@pytest.mark.parametrize("lang", ["en", "pt"])
+def test_every_content_page_renders(api_client: TestClient, lang: str) -> None:
+    for gid in CATALOG.guides:
+        assert api_client.get(f"/api/guide/{gid}?lang={lang}").status_code == 200, gid
+    for eid in CATALOG.exercises:
+        assert api_client.get(f"/api/exercise/{eid}?lang={lang}").status_code == 200, eid
+    for deck in CATALOG.theory:
+        response = api_client.get(f"/api/quiz/{deck['id']}?n=100&lang={lang}")
+        assert response.status_code == 200 and response.json()["questions"], deck["id"]
+
+
+def test_yaml_list_item_with_colon_is_rejected() -> None:
+    import yaml
+
+    guide = yaml.safe_load("takeaways:\n  - Planeje backfill: lotes e custo\n")
+    assert content._text_list_errors(guide["takeaways"], "takeaways")
+    assert content._text_list_errors(["texto normal"], "takeaways") == []
+
+
+def test_store_migrates_legacy_db_and_backs_up(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sqlite3
+
+    legacy = scratch / "legacy.db"
+    with sqlite3.connect(legacy) as con:  # banco da versao antiga: tabelas sem user_version
+        con.executescript(store.SCHEMA)
+        con.execute("INSERT INTO attempts (exercise_id, track, passed, ms, reason, ts) "
+                    "VALUES ('sql.x', 'sql', 1, 5, '', '2026-01-01T10:00:00')")
+    monkeypatch.setattr(store, "STORE_DB", legacy)
+
+    assert store.schema_version() == store.SCHEMA_VERSION
+    assert store.status()["sql.x"]["passed"] is True
+    created = store.backup(keep=2)
+    assert created and created.exists()
+    assert store.backup(keep=2) is None  # uma copia por dia
+
+
+def test_store_export_import_roundtrip(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(store, "STORE_DB", scratch / "progress.db")
+    store.record_attempt("sql.a", "sql", False, 10, "diferenca")
+    store.record_attempt("sql.a", "sql", True, 12)
+    store.save_draft("sql.a", "SELECT 1")
+    dump = store.export_data()
+    assert dump["app"] == "delta" and len(dump["tables"]["attempts"]) == 2
+
+    store.record_attempt("sql.b", "sql", True, 1)
+    counts = store.import_data(dump)
+    assert counts["attempts"] == 2
+    assert set(store.status()) == {"sql.a"}
+    assert store.get_draft("sql.a") == "SELECT 1"
+    assert list(store.backup_dir().glob("antes-da-importacao-*.db"))
+    with pytest.raises(ValueError):
+        store.import_data({"tables": {}})
+
+
+def test_api_storage_and_export(api_client: TestClient) -> None:
+    info = api_client.get("/api/storage").json()
+    assert info["schema_version"] == store.SCHEMA_VERSION
+    response = api_client.get("/api/export")
+    assert response.status_code == 200
+    assert "attachment" in response.headers["content-disposition"]
+    assert "attempts" in response.json()["tables"]
+    assert api_client.post("/api/import", json={"app": "outro"}).status_code == 400
+
+
+
+def _history(pass_days: list[str], last_passed: bool = True, attempts: int = 1, passes: int = 1) -> dict:
+    return {"pass_days": pass_days, "last_passed": last_passed, "attempts": attempts, "passes": passes,
+            "last_ts": None}
+
+
+def test_spaced_repetition_schedule() -> None:
+    today = date(2026, 10, 10)
+    history = {
+        "a": _history(["2026-10-07"]),                          # 1 aprovacao, +3 dias: vence hoje
+        "b": _history(["2026-10-09"]),                          # +3 dias: ainda nao
+        "c": _history(["2026-09-01", "2026-09-05"]),            # 2 aprovacoes, +7 dias: atrasado
+        "d": _history(["2026-10-08"], last_passed=False),       # recaida: volta no dia seguinte, com prioridade
+        "e": _history(["2026-10-10"]),                          # aprovado hoje: nada a revisar
+        "f": _history([], last_passed=False, passes=0),         # nunca aprovado: nao e revisao
+    }
+    due = spaced.schedule(history, today)
+    assert [d.exercise_id for d in due] == ["d", "c", "a"]
+    assert due[0].relapse and due[1].stage == 2
+    assert [d.exercise_id for d in spaced.schedule(history, today, eligible={"a"})] == ["a"]
+    assert spaced.interval(1) == 3 and spaced.interval(9) == spaced.INTERVALS[-1]
+
+
+def test_plan_starts_with_due_reviews() -> None:
+    sql_ids = [e["id"] for e in CATALOG.by_track("sql")][:3]
+    text_id = next(eid for eid, ex in CATALOG.exercises.items() if ex["engine"] == "text")
+    history = {eid: _history(["2020-01-01"]) for eid in [*sql_ids, text_id]}
+    items = planner.build(CATALOG, date.today(), {}, None, history)
+    reviews = [it for it in items if it["kind"] == "review"]
+    assert len(reviews) == planner.REVIEWS_PER_DAY
+    assert items[: len(reviews)] == reviews
+    assert all(it["ref"] in sql_ids for it in reviews)  # texto nao entra em revisao de codigo
+
+    act = plan_items.DayActivity(day="x", status={}, checks=set(), quiz_answers={}, lab_active=False,
+                                 mocks_finished=set(), guides_read=set(), datacamp={},
+                                 passed_today={reviews[0]["ref"]})
+    plan_items.enrich(reviews, act, CATALOG, "en")
+    assert [it["done"] for it in reviews] == [True, False]
+
+
+def test_weak_topics_rank_by_accuracy() -> None:
+    from types import SimpleNamespace
+
+    cat = SimpleNamespace(
+        exercises={"w": {"tags": ["Window functions"]}, "j": {"tags": ["joins", "window functions"]},
+                   "g": {"tags": ["group by"]}},
+        guides={"sql.wf": {"id": "sql.wf", "title": "Janelas", "tags": ["window functions"]}},
+    )
+    history = {"w": _history([], last_passed=False, attempts=3, passes=0),
+               "j": _history(["2026-01-01"], attempts=2, passes=1),
+               "g": _history(["2026-01-01"], attempts=2, passes=2)}  # 100%: nao e ponto fraco
+    topics = insights.weak_topics(cat, history)
+    assert [t["tag"] for t in topics] == ["window functions", "joins"]
+    assert topics[0]["accuracy"] == 0.2 and topics[0]["exercises"] == ["w", "j"]
+    assert topics[0]["guide"] == {"id": "sql.wf", "title": "Janelas"}
+
+    real_tag = next(t.lower() for g in CATALOG.guides.values() for t in g["tags"])
+    pick = planner.pick_guide(CATALOG, {"study": []}, {}, [], [], [real_tag])
+    assert pick["reason"] == f"Ponto fraco: {real_tag}"
+
+
+def test_api_progress_has_weak_topics_and_reviews(api_client: TestClient) -> None:
+    data = api_client.get("/api/progress").json()
+    assert isinstance(data["weak_topics"], list)
+    assert isinstance(data["reviews_due"], int)
+
+
+
+def _fake_review(rubric_size: int) -> dict:
+    return {"verdict": "lean_hire", "score": 7, "summary": "Boa base, faltou falhas.",
+            "rubric": [{"item": f"item {i}", "met": "partial", "comment": "ok"} for i in range(rubric_size)],
+            "strengths": ["clareza"], "missing": ["backfill"], "follow_ups": ["E se o Kafka cair?"],
+            "next_steps": ["quantifique o volume"]}
+
+
+def test_review_prompt_and_validation() -> None:
+    ex = next(e for e in CATALOG.exercises.values() if e["track"] == "design")
+    prompt = reviewers.build_prompt(ex, "minha resposta unica")
+    assert "minha resposta unica" in prompt and ex["rubric"][0] in prompt
+    review = reviewers.validate_review(_fake_review(len(ex["rubric"])), len(ex["rubric"]))
+    assert review["score"] == 5  # normalizado para 1..5
+    with pytest.raises(reviewers.ReviewError):
+        reviewers.validate_review(_fake_review(1), len(ex["rubric"]) + 1)
+    with pytest.raises(reviewers.ReviewError):
+        reviewers.UnavailableReviewer("sem codex").review(ex, "x")
+
+
+def test_api_writeup_review_flow(api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    import time
+
+    from studio.api import exercises as exercises_api
+
+    class FakeReviewer(reviewers.WriteupReviewer):
+        name = "fake"
+
+        def available(self):
+            return True, "fake"
+
+        def review(self, ex, answer):
+            return reviewers.validate_review(_fake_review(len(ex["rubric"])), len(ex["rubric"]))
+
+    monkeypatch.setattr(exercises_api, "_reviewer", FakeReviewer)
+    eid = next(eid for eid, ex in CATALOG.exercises.items() if ex["track"] == "design")
+    answer = "Arquitetura com Kafka, Spark e Delta. " * 10
+    api_client.put(f"/api/writeup/{eid}", json={"content": answer})
+
+    assert api_client.post(f"/api/writeup/{eid}/review", json={"content": "curto"}).status_code == 400
+    code_id = next(i for i, e in CATALOG.exercises.items() if e["engine"] == "sql")
+    assert api_client.post(f"/api/writeup/{code_id}/review", json={"content": answer}).status_code == 400
+
+    assert api_client.post(f"/api/writeup/{eid}/review", json={}).json()["status"] == "running"
+    for _ in range(100):
+        state = api_client.get(f"/api/writeup/{eid}/review").json()
+        if state["status"] != "running":
+            break
+        time.sleep(0.05)
+    assert state["status"] == "done", state
+    assert state["last"]["review"]["verdict"] == "lean_hire" and state["stale"] is False
+
+    api_client.put(f"/api/writeup/{eid}", json={"content": answer + " Nova secao sobre backfill."})
+    assert api_client.get(f"/api/writeup/{eid}/review").json()["stale"] is True
+
+
+def test_backup_is_taken_before_migrating(scratch: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import sqlite3
+
+    legacy = scratch / "legacy.db"
+    with sqlite3.connect(legacy) as con:
+        con.executescript(store.SCHEMA)
+    monkeypatch.setattr(store, "STORE_DB", legacy)
+    copy = store.backup()
+    with sqlite3.connect(copy) as con:
+        assert con.execute("PRAGMA user_version").fetchone()[0] == 0  # copia fiel do banco antigo
+    assert store.schema_version() == store.SCHEMA_VERSION
+
+
+
+def _fake_codex_home(root: Path) -> Path:
+    import json
+
+    home = root / "codex"
+    (home / "sessions" / "2026" / "09" / "27").mkdir(parents=True)
+    (home / "models_cache.json").write_text(json.dumps({"models": [
+        {"slug": "gpt-6-astra", "display_name": "GPT-6-Astra", "visibility": "list", "description": "top",
+         "default_reasoning_level": "low",
+         "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}, {"effort": "high"}]},
+        {"slug": "hidden-model", "display_name": "Hidden", "visibility": "hide", "supported_reasoning_levels": []},
+    ]}), encoding="utf-8")
+    (home / "version.json").write_text(json.dumps({"latest_version": "9.9.9"}), encoding="utf-8")
+    events = [
+        {"timestamp": "2026-09-27T10:00:00Z", "type": "event_msg", "payload": {"type": "agent_message"}},
+        {"timestamp": "2026-09-27T10:05:00Z", "type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 85.0, "window_minutes": 300, "resets_at": 4102444800},
+            "secondary": {"used_percent": 10.0, "window_minutes": 10080, "resets_at": 1000},
+            "credits": {"has_credits": False, "balance": "0"}, "plan_type": "plus"}}},
+    ]
+    rollout = home / "sessions" / "2026" / "09" / "27" / "rollout-x.jsonl"
+    rollout.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    (home / "auth.json").write_text("{\"secret\": \"never read\"}", encoding="utf-8")
+    return home
+
+
+def test_codex_status_reads_local_files(scratch: Path) -> None:
+    home = _fake_codex_home(scratch)
+    info = codex_status.status(executable="", home=home, use_cache=False)
+    assert info["cli"]["installed"] is False
+    assert [m["slug"] for m in info["models"]] == ["gpt-6-astra"]
+    assert info["models"][0]["efforts"] == ["low", "medium", "high"]
+    limits = info["limits"]
+    assert limits["plan_type"] == "plus" and limits["captured_at"] == "2026-09-27T10:05:00Z"
+    assert limits["primary"]["used_percent"] == 85.0 and limits["primary"]["reset_passed"] is False
+    assert limits["secondary"]["reset_passed"] is True  # janela semanal ja reiniciou
+    assert info["availability"]["level"] == "low"
+    assert codex_status.availability(None)["level"] == "unknown"
+
+
+def test_api_codex_tab_and_reviewer_settings(api_client: TestClient, scratch: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(_fake_codex_home(scratch)))
+    monkeypatch.setattr(codex_status, "_cache", {})
+    data = api_client.get("/api/codex?refresh=true").json()
+    assert data["limits"]["plan_type"] == "plus"
+    assert data["reviewer"]["model"] == reviewers.DEFAULT_MODEL
+    assert isinstance(data["usage"]["reviews"], int)
+
+    assert api_client.put("/api/codex/settings", json={"model": "nao-existe", "effort": "low"}).status_code == 400
+    assert api_client.put("/api/codex/settings", json={"model": "gpt-6-astra", "effort": "ultra"}).status_code == 400
+    saved = api_client.put("/api/codex/settings", json={"model": "gpt-6-astra", "effort": "high"}).json()
+    assert saved == {"model": "gpt-6-astra", "effort": "high"}
+    assert store.get_setting("review_effort") == "high"
+    store.set_setting("review_effort", reviewers.DEFAULT_EFFORT)
+
+
+def test_weblinks_title_parsing_without_network() -> None:
+    from studio import weblinks
+
+    assert weblinks.page_title("<html><head><title> Apache Iceberg &amp; Spec </title></head>") == "Apache Iceberg & Spec"
+    item = {"title": "Apache Iceberg table spec", "url": "https://iceberg.apache.org/spec/"}
+    assert weblinks.title_matches(item, "Spec - Apache Iceberg")
+    assert not weblinks.title_matches(item, "Domain for sale")
+    assert weblinks.title_matches(item, "")  # PDF ou pagina sem titulo nao reprova
+    assert not weblinks.title_matches({"title": "Structured interviewing", "url": "https://x.dev/structured"}, "404",
+                                      "https://x.dev/structured")  # a URL do item nao conta como prova
+    assert weblinks.SOFT_404.search("404") and weblinks.SOFT_404.search("Page not found")
+    assert "--links" in __import__("studio.validate_content", fromlist=["MODES"]).MODES

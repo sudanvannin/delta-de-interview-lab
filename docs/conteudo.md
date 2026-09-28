@@ -4,10 +4,10 @@
 
 | Conteúdo | Quantidade |
 |---|---|
-| Exercícios | 121: SQL 40, Python 23, Spark 20, ETL/ELT 10, Modelagem 8, System Design 8, Comportamental 12 |
-| Traduções para português | 121 exercícios e 70 perguntas |
-| Guias de estudo | 40, com 64 exemplos executáveis e 175 referências |
-| Biblioteca | 127 recursos, todos com link verificado |
+| Exercícios | 141: SQL 40, Python 23, Spark 20, Streaming 8, ETL/ELT 10, Modelagem 8, System Design 14, Comportamental 18 |
+| Traduções para português | 141 exercícios e 70 perguntas |
+| Guias de estudo | 45, com 71 exemplos executáveis e 204 referências |
+| Biblioteca | 160 recursos, todos testados na web |
 | Quiz de teoria | 70 perguntas em 6 decks |
 | Simulados | 6 loops por empresa |
 | Dados mockados | 28 tabelas, ~250 mil linhas |
@@ -32,15 +32,20 @@ Tudo é YAML em `studio/content/`. O formato completo está em [studio/content/R
 Nenhum conteúdo entra sem passar pelo validador (`python -m studio.validate_content`) e pelos testes (`pytest`):
 
 1. **Exercícios**: a solução de referência passa na própria correção **e o código inicial não passa**, para cada um
-   dos 121 (os de Spark rodam num Spark real com `--spark`). Uma solução que retorna zero linhas é rejeitada.
+   dos 141 (os de Spark e Streaming rodam num Spark real com `--spark`). Uma solução que retorna zero linhas é rejeitada.
 2. **Traduções**: todo trecho entre crases (tabelas, colunas, valores) e todo bloco de código precisa ficar idêntico ao
    original; listas (rubricas, alternativas) mantêm tamanho e ordem.
 3. **Guias**: todo exemplo roda (SQL precisa devolver linhas); exercícios citados precisam existir; no mínimo três
    referências por guia, cada uma com o capítulo ou seção a ler; links externos só pela biblioteca.
-4. **Biblioteca**: cada URL é testada por HTTP (status 200 após redirecionamentos) e o título da página é conferido
-   antes de entrar. Sites que bloqueiam acesso automatizado (como a O'Reilly) são substituídos por outra página
-   oficial do mesmo recurso ou descartados.
-5. **Testes**: 96 testes cobrem runners, API, fluxo do quiz, simulados, estudo e a ligação entre exercícios e guias.
+4. **Biblioteca, validada na web**: `python -m studio.validate_content --links` abre cada URL, exige HTTP 200 depois
+   de redirecionamentos (inclusive `<meta refresh>`), reprova páginas de erro servidas com 200 ("404", "not found") e
+   avisa quando o título da página não tem nada em comum com o título, autor ou assuntos do item. Sites que bloqueiam
+   acesso automatizado (O'Reilly, Medium, a página de carreiras da Meta) são substituídos por outra página oficial do
+   mesmo recurso ou descartados, assim como PDFs hospedados por terceiros sem origem clara. A primeira rodada achou
+   três links da documentação do DuckDB que tinham mudado de endereço; foram atualizados.
+5. **Testes**: a suíte do app cobre motores, runners, API, quiz, simulados, plano do dia (revisão espaçada, pontos
+   fracos), progresso (migrações, backup, exportação), feedback de entrevistador, aba Codex, estudo e a ligação entre
+   exercícios e guias. O CI roda tudo isso a cada PR.
 
 ## Critérios editoriais
 
@@ -59,8 +64,10 @@ O conteúdo foi escrito por modelos de IA e verificado por máquina e por revis�
 - **Claude** (Anthropic): arquitetura, motores de execução, correção, interface, trilhas de SQL, Python e Spark, os 40
   guias, a biblioteca e todas as validações.
 - **Codex** (OpenAI; modelos `gpt-5.6-luna` e `gpt-6-astra`), em paralelo: exercícios extras de SQL, Python e Spark,
-  trilhas de ETL, modelagem, system design e comportamental, quiz, traduções, testes, telas secundárias e o restyle
-  da interface.
+  a trilha de Streaming, trilhas de ETL, modelagem, system design e comportamental, quiz, traduções, testes, telas
+  secundárias e o restyle da interface. Os 12 exercícios de design e comportamental mais recentes foram escritos com
+  busca na web, a partir de fontes públicas (documentação oficial, blogs de engenharia, os Leadership Principles da
+  Amazon); as fontes foram testadas e entraram na biblioteca.
 - Tudo passou pelos validadores acima. Um lote do quiz foi rejeitado por ter sido gerado a partir de um template e
   refeito à mão.
 

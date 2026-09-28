@@ -1,0 +1,538 @@
+track: design
+exercises:
+  - id: design.metrics-layer
+    title: Company-wide metrics and semantic layer
+    level: medium
+    companies: [Airbnb, Uber, Databricks]
+    tags: [metrics, grain, dimensions, pre-aggregation, lineage]
+    minutes: 40
+    prompt: |
+      Design a semantic layer for 200 teams, 1,500 analysts, 3,000 dashboards, and 500 concurrent experiments. Today, active users and revenue have conflicting definitions in different tools. The warehouse receives 2 TB of curated facts daily for 100 million registered users. Support 5,000 metric definitions, 300 dimensions, and 100 metric queries/second at peak. Certified daily metrics must be ready by 08:00 UTC; common dashboard queries need p95 below 3 seconds. Experiments must reproduce the definitions and data used for a decision six months later. Definition changes may require a one-year backfill. Source ingestion already exists.
+
+      Ask clarifying questions first. Clarify activity, revenue recognition, supported dimensions, and who approves a definition.
+
+      **Cover:**
+      - metric contracts, entity grain, joins, ownership, and certification;
+      - shared semantics across dashboards and experiment computations;
+      - query planning, materialization, caching, and access control;
+      - definition versions, data revisions, historical corrections, and backfills;
+      - correctness, freshness, adoption, cost, and failure recovery.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define activity, net revenue, consumers, approval authority, and reproducibility. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate daily scan volume, one-year backfill, peak queries, and aggregate cardinality. -->
+
+      ## 3. High-level architecture
+      <!-- Show facts, registry, compiler, materializations, query API, BI, and experiments. -->
+
+      ## 4. Data model & storage
+      <!-- Define metric versions, entity grain, join cardinalities, dimensions, and result identity. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain shared compilation, distinct counts, ratios, daily builds, and cache invalidation. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Specify semantic tests, 08:00 readiness, p95 latency, ownership, and scan budgets. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover bad definitions, late facts, dimension changes, isolated backfills, and rollback. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Compare on-demand SQL with precomputation and choose an adoption pilot. -->
+    rubric:
+      - Estimates 2 TB/day, a 730 TB annual scan, and peak query capacity without materializing every dimension combination.
+      - Defines active users and net revenue with grain, time, eligibility, currency, and correction semantics.
+      - Registers immutable metric versions with owners, certification, lineage, and deprecation policy.
+      - Declares join cardinalities and prevents fan-out through pre-aggregation or rejected join paths.
+      - Handles non-additive distinct counts and ratios without summing daily users or averaging subgroup ratios.
+      - Uses one semantic compiler or tested equivalent plans for dashboards and experiment unit-level outputs.
+      - Meets p95 below three seconds using selected aggregates and caches keyed by data version and authorization scope.
+      - Pins metric, code, dimension, and input versions to reproduce six-month-old decisions.
+      - Publishes certified daily results by 08:00 UTC with explicit incomplete-data behavior and owning-team alerts.
+      - Backfills one year into an isolated version, reconciles results, and supports atomic promotion and rollback.
+      - Enforces row/column permissions and tracks query cost, semantic drift, and adoption of certified definitions.
+    reference: |
+      I would first clarify which actions count as activity, whether anonymous users count, when revenue is recognized, how refunds are attributed, and who arbitrates competing business definitions. I will assume authenticated daily active users in UTC, excluding internal accounts, and recognized net revenue after refunds in a reporting currency using a versioned exchange-rate policy. Finance approves revenue; Product owns activity. Different legitimate definitions receive different names rather than sharing an ambiguous label.
+
+      Two TB/day means roughly 730 TB of new facts per year before replication and derived storage. At 100 queries/s, scanning even one daily partition per request would demand 200 TB/s of logical reads. Caching and selective aggregates are therefore required. Five thousand metrics times 300 dimensions is not a useful materialization plan: combinations and dimension cardinalities dominate. I would measure the top query shapes and budget aggregate storage and build time independently from the raw warehouse.
+
+      ```text
+      Curated facts + dimensions -> semantic compiler -> daily materializations
+                                          ^                     |
+      Git definitions -> review -> metric registry               v
+                                          -> query API -> cache / SQL engine
+                                               |-> BI adapters
+                                               |-> experiment unit-level export
+      Input manifests + compiler versions -> reproducibility archive
+      ```
+
+      A metric record contains name, immutable version, owner, entity grain, event-time column, filters, measure, aggregation, allowed dimensions, timezone, currency policy, and certification status. Separate semantic models declare primary and foreign entities plus join cardinalities. Activity facts have event identity and user identity; revenue facts have one row per recognized accounting entry. Historical user-country assignments have validity intervals. A request specifies metric versions, interval, dimensions, filters, and authorization context. A result records those values plus the input manifest and build revision.
+
+      The compiler rejects ambiguous joins and proves that a dimension join cannot multiply a measure. For revenue by product category, it aggregates accounting entries at their declared grain before joining a unique category mapping; a many-to-many allocation needs explicit weights summing to one. Ratios retain numerator and denominator and divide after aggregation. Weekly active users require distinct users across the week, not the sum of daily counts. Approximate sketches are opt-in with stated error; experiment exports retain exact user-level contributions. A date spine distinguishes a complete day with zero activity from a missing partition.
+
+      BI and experimentation use the same versioned expression graph. The experiment adapter exports values per randomization unit and observation interval instead of reusing a dashboard total that has lost the unit grain. Shared fixtures check that eligible units aggregated across the same population match the BI result. Daily jobs read declared source snapshots, build popular dimension combinations, and publish a result manifest only after all required dependencies pass. Uncommon requests compile to warehouse SQL with scan estimates, timeouts, and asynchronous execution when they exceed the interactive budget.
+
+      Cache keys include metric version, data revision, filters, timezone, dimensions, and permission scope. Publication changes the data revision, making old cache entries unreachable. Authorization applies before aggregation where required; a globally cached total must not expose another team's restricted rows. Store six months of decision manifests and the permitted input snapshots or sufficient immutable unit-level inputs to reproduce each decision. Definition version alone is insufficient because late refunds and dimension corrections change the data. Privacy deletions take precedence over retaining personal inputs, and affected historical results explicitly record that reproduction is restricted.
+
+      I would target source readiness by 06:30, aggregate completion by 07:30, and certification by 08:00 UTC. Tests cover unique entity keys, join multiplicity, revenue reconciliation to approved ledger totals, timezone boundaries, null dimensions, and distinct-count fixtures. Monitor p95 latency against three seconds, daily readiness, cache hit rate, bytes scanned per request, and certification coverage. Missing inputs keep the last successful revision visible with its date and a stale warning; they never become zero revenue. The metric owner receives an alert when the remaining build time threatens the deadline.
+
+      A changed activity rule creates a new metric version. Its one-year backfill runs in a separate namespace with capped compute, compares representative cohorts and boundary dates, and publishes only after owner review. Late facts produce a new data revision under the existing definition. Failed builds leave the prior manifest intact; a bad compiler release rolls back code and the published manifest together. I would start with activity and revenue across two BI tools and one experiment consumer. Central governance costs some flexibility, but a small certified core plus clearly labeled team extensions is more adoptable than banning every local metric.
+    hints:
+      - "Defina grain, timezone e filtros antes de escolher cache ou materializacao."
+      - "Usuarios distintos nao somam entre dias; ratios precisam preservar numerador e denominador."
+      - "Reproduzir um resultado exige versao da definicao e dos dados, inclusive dimensoes."
+    explain: |
+      O entrevistador procura semantica consistente entre consumidores, nao apenas um catalogo de SQL. Erros comuns incluem permitir fan-out, somar DAU para obter WAU e mudar uma definicao sem preservar resultados de experimentos.
+
+      Follow-ups comuns: Como permitir uma nova definicao de receita sem quebrar Financas? Como impedir vazamento de dados pelo cache? Como explicar uma diferenca entre o dashboard de hoje e uma decisao antiga?
+
+  - id: design.experimentation-platform
+    title: Trustworthy daily experimentation scorecards
+    level: hard
+    companies: [Netflix, Uber, Airbnb, Microsoft]
+    tags: [metrics, cohorts, data quality, point-in-time, batch]
+    minutes: 45
+    prompt: |
+      Design the data platform for 1,000 concurrent A/B tests across 100 million daily active users. It receives 500 million assignment/exposure records and 5 billion outcome events daily, with a 5x peak and events delayed up to 48 hours. Each experiment tracks up to 50 metrics. Assignment decisions need p99 below 10 ms without waiting for the warehouse. Publish a daily scorecard by 09:00 UTC, including effect estimates, uncertainty, sample-ratio-mismatch checks, and CUPED variance reduction. Preserve reproducible decision snapshots for one year. Product teams may ramp traffic, ship faulty SDKs, or ask to stop a test after seeing a positive result.
+
+      Ask clarifying questions first. Clarify the randomization unit, eligibility, exposure semantics, and decision policy.
+
+      **Cover:**
+      - deterministic assignment, allocation versions, and assignment versus exposure logging;
+      - deduplicated outcome attribution and unit-level metric computation;
+      - SRM checks, missing telemetry, and safe population definitions;
+      - CUPED covariates, confidence intervals, and repeated-look safeguards;
+      - daily publication, late corrections, replay, privacy, and cost.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define randomization unit, eligibility, exposure, experiment duration, and scorecard status. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Size assignment and outcome throughput, daily bytes, unit tables, and metric fan-out. -->
+
+      ## 3. High-level architecture
+      <!-- Separate the assignment path from logs, unit metrics, statistical analysis, and scorecards. -->
+
+      ## 4. Data model & storage
+      <!-- Model config epochs, assignments, exposures, outcomes, pre-period covariates, and results. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain cohort joins, zero outcomes, SRM, CUPED, uncertainty, and late-data revisions. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Define assignment p99, 09:00 readiness, telemetry checks, SRM gates, and A/A validation. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover logging loss, allocation changes, missing covariates, replay, and invalid scorecards. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Compare fixed-horizon and sequential decisions and choose a correctness pilot. -->
+    rubric:
+      - Converts 5.5B records/day into average and 5x peak rates and estimates daily storage and experiment fan-out.
+      - Provides stable unit-level assignment with versioned traffic allocations and a p99 below 10 ms independent of analytics.
+      - Separates assignment from actual exposure and logs unit, variant, timestamp, event identity, and config epoch.
+      - Deduplicates outcomes and joins them to eligible units and valid observation intervals without dropping zero-outcome units.
+      - Checks SRM against configured probabilities by allocation epoch and relevant segments, blocking interpretation on failure.
+      - Distinguishes assignment imbalance from exposure/logging loss and avoids conditioning the primary analysis on treatment outcomes.
+      - Uses pre-treatment CUPED covariates, a documented coefficient estimate, and an explicit missing-history policy.
+      - Computes uncertainty at the randomization-unit level and distinguishes ratio metrics from averages of user ratios.
+      - Defines a fixed-horizon or valid sequential decision policy and accounts for multiple metric comparisons.
+      - Publishes by 09:00 UTC with 48-hour late-data revisions, quality status, input versions, and reproducible decision snapshots.
+      - Supports idempotent backfills, A/A checks, alert ownership, privacy controls, and shared metric computation to bound cost.
+    reference: |
+      I would clarify whether randomization is by user, account, device, or market, whether cross-device identity is stable, and whether an exposure is logged before the treatment can change behavior. I will assume authenticated user randomization, stable experiment salts, and primary intent-to-treat analysis of all eligible assigned users. Triggered analyses are secondary and require a trigger observable equivalently in both variants. Each test declares a primary metric, guardrails, minimum detectable effect, power, duration, and decision rule before launch.
+
+      The combined 5.5B daily records average about 64k/s and peak near 318k/s. At an assumed compressed 300 bytes each, ingress is 1.65 TB/day, or about 602 TB/year before replicas and derived data. Fifty metrics across 1,000 tests creates 50,000 analyses, but scanning all events 50,000 times is wasteful. Reusable user-day measures are computed once, then joined only to the experiments in which each user participates; participation counts determine the remaining expansion.
+
+      ```text
+      Experiment configs -> local assignment SDK -> assignment + exposure log
+      Product events -----------------------------> durable event log
+                                                        -> raw lake
+      Pre-period snapshots -> user-day measures -> cohort / unit metric jobs
+                                                        -> SRM + CUPED + inference
+                                                        -> versioned scorecard API
+      Configs + input manifests + analysis versions -> decision archive
+      ```
+
+      Assignment hashes experiment salt and user ID into stable buckets using locally cached signed configuration. Allocation epochs record traffic ramps and probabilities; bucket ranges preserve existing assignments where possible. Mutually exclusive layers isolate known interfering tests. Assignment latency is measured separately from durable asynchronous logging. A bounded local spool and loss counters reveal logging failure without making a warehouse outage block product requests. Missing telemetry invalidates analysis rather than being treated as harmless background loss.
+
+      Store config epochs, assignment records keyed by experiment and user, exposure events keyed by event ID, and outcomes with event ID, user, event time, ingestion time, and schema version. Preserve the first eligible assignment plus any conflicting later records for investigation. Unit metrics are keyed by experiment, user, metric version, and analysis interval. They contain additive components and observation coverage. Outcomes are deduplicated before attribution; a left join from the assigned cohort retains users with no outcomes as zero only when the relevant telemetry partition is complete. Follow-up duration and enrollment cutoff are explicit to avoid unequal observation windows.
+
+      For SRM, compare distinct assigned-user counts to expected counts from the actual allocation epochs, using a goodness-of-fit test with a predeclared monitoring threshold, such as 0.001. Repeated and segment checks need a controlled alerting policy. Inspect platform, country, SDK version, and enrollment time to locate losses. Exposure counts and assignment-to-exposure conversion are separate diagnostics: differential exposure may be caused by treatment, so removing unexposed users can bias the estimate. A failed SRM or incomplete logging labels the scorecard invalid and suppresses launch recommendations; it is not repaired by arbitrary downsampling.
+
+      CUPED uses a frozen 14-day pre-experiment measure X for each user and experiment outcome Y. The adjusted value is `Y_adj = Y - theta * (X - mean(X))`, with `theta = Cov(Y, X) / Var(X)`. Estimate and version the coefficient using a prespecified pooled, arm-blind procedure; fall back when variance is zero or sample size is inadequate. Missing history is handled with constant imputation plus a missingness indicator, never by deleting new users. No post-assignment activity enters the covariate. Report both adjusted and unadjusted effects and observed variance reduction; CUPED cannot fix biased randomization or logging.
+
+      Aggregate independent user-level contributions to compute confidence intervals, retaining covariance terms for ratio metrics or using a user-level bootstrap. Revenue per session is a ratio of totals, not the average of individual ratios. Repeated daily viewing is descriptive under a fixed-horizon policy; a positive daily p-value cannot end the experiment early. Alternatively, deploy a separately validated sequential method. Primary-metric and guardrail decisions use prespecified multiplicity rules, while exploratory slices remain labeled exploratory.
+
+      The 09:00 scorecard uses a declared ingestion cutoff and marks the latest two event days provisional. Late events within 48 hours create new revisions, and decision snapshots retain the exact cohort, config, inputs, and statistical code. Alert on assignment p99 above 10 ms, predicted deadline misses, variant conflicts, telemetry completeness, and quality-gate failures. A/A tests check false-positive calibration and CUPED behavior. Replay runs into isolated unit tables and atomically promotes a validated scorecard. Restricted identities and retention policies apply to the archive. I would pilot a low-risk test and inject variant-specific logging loss before scaling; statistical trust is more valuable than adding more metrics to a broken scorecard.
+    hints:
+      - "Assignment e exposure sao fatos diferentes; nao filtre a populacao por uma acao causada pelo tratamento."
+      - "SRM bloqueia interpretacao; CUPED usa informacao anterior ao tratamento e nao corrige vies."
+      - "Preserve usuarios com zero outcomes e calcule incerteza na unidade de randomizacao."
+    explain: |
+      O entrevistador avalia se o pipeline produz decisoes confiaveis, e nao apenas medias por variante. Erros comuns sao excluir usuarios sem eventos, ajustar CUPED com dados pos-tratamento e encerrar o teste ao primeiro p-valor favoravel.
+
+      Follow-ups comuns: Como diagnosticar SRM somente no Android? Como tratar novos usuarios sem historico? O que muda se a randomizacao for por cidade?
+
+  - id: design.clickstream-logging
+    title: Governed mobile and web event logging
+    level: hard
+    companies: [Meta, Google, Amazon]
+    tags: [ingestion, schema evolution, deduplication, sessionization, event time]
+    minutes: 45
+    prompt: |
+      Design a product event logging platform for 80 million daily active users across web, iOS, and Android. It handles 8 billion events/day averaging 600 bytes on the wire, with an 8x peak. There are 400 event types owned by 60 teams, and mobile versions remain active for six months. Online events should reach validated analytical tables within five minutes at p99. Devices can be offline for 72 hours, retry batches, or have incorrect clocks. Downstream teams need daily sessions defined by a 30-minute inactivity gap. Keep replayable accepted payloads for 14 days and curated events for 180 days, subject to consent and deletion policy. Keep the average accepted wire volume below 5 TB/day as instrumentation grows.
+
+      Ask clarifying questions first. Clarify delivery guarantees, consent, event identity, and which event types may be sampled.
+
+      **Cover:**
+      - SDK buffering, retry, acknowledgments, and producer governance;
+      - schema publication, validation, quarantine, and old-client compatibility;
+      - ingestion scaling, event identity, deduplication, and clock handling;
+      - 72-hour late events and correct downstream sessionization;
+      - completeness, privacy, cost controls, and replay operations.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define consent, accepted delivery, sampleable events, lateness, and session identity. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate average/peak records and bytes, retention, dedupe state, and partition count. -->
+
+      ## 3. High-level architecture
+      <!-- Show SDK, collectors, durable log, validation branches, curated events, and sessions. -->
+
+      ## 4. Data model & storage
+      <!-- Define event envelope, schema ownership, timestamps, quarantine evidence, and session revisions. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain acknowledgments, schema resolution, dedupe, clock correction, and session merging. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Measure five-minute freshness, accepted-event accounting, client loss, and bytes by event owner. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover SDK bugs, registry outages, collector failover, 72-hour delays, and quarantine replay. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Compare delivery cost with completeness and choose SDK and session boundary tests. -->
+    rubric:
+      - Estimates about 93k events/s average, 741k/s peak, 4.8 TB/day, and retention plus dedupe-state costs.
+      - Uses a bounded persistent SDK queue, stable event IDs, batch acknowledgments, and jittered retries with observable loss.
+      - Enforces owned versioned event contracts and compatibility for mobile releases active for six months.
+      - Acknowledges only durable ingestion and separates valid, quarantined, duplicate, and policy-rejected records.
+      - Retains event, send, and ingest times and handles clock skew without pretending all event times are trustworthy.
+      - Defines bounded streaming deduplication plus a durable reconciliation path for 72-hour arrivals and older retries.
+      - Sessionizes by an explicit identity and 30-minute gap, including late events that merge sessions across day boundaries.
+      - Meets five-minute p99 freshness for online events and publishes revision/completeness status for delayed clients.
+      - Accounts for accepted events by platform and schema and alerts owners on validation, sequence gaps, and freshness failures.
+      - Keeps volume below 5 TB/day with payload budgets and documented sampling that protects session anchors and critical events.
+      - Supports idempotent quarantine replay, isolated backfills, consent enforcement, PII minimization, and retention/deletion controls.
+    reference: |
+      I would clarify whether the five-minute target starts at creation or server receipt, what consent permits storage, and which events must be complete. I will assume online creation-to-table freshness is measurable only for clients with a trustworthy clock; receipt-to-table latency is always measured. Purchase confirmations and session anchors are unsampled. High-frequency diagnostic events may be sampled. Sessions use a consented installation identity; linking authenticated identities across devices is a separate, explicitly versioned analytical product.
+
+      Eight billion events/day averages about 93k/s and peaks at 741k/s. At 600 wire bytes, that is 4.8 TB/day and about 444 MB/s at peak before replication. Fourteen days is 67.2 TB at the same byte size, and 180 days is 864 TB before columnar compression or extra metadata. If a load test supports 5k events/s per log partition, peak needs about 149 partitions; start near 300 for headroom and verify byte and consumer limits. Retaining 72 hours of 32-byte dedupe keys alone costs 768 GB before state-store overhead.
+
+      ```text
+      Web / mobile SDK -> regional collectors -> durable partitioned log
+                                                   -> consent/schema validator
+                                                        |-> quarantine + reasons
+                                                        |-> accepted raw archive
+                                                        -> dedupe -> curated events
+      Schema registry + tracking plans ------------------------^
+      Curated events -> session recomputation -> versioned session tables
+      Client counters + collector manifests -> completeness accounting
+      ```
+
+      The SDK creates a random event ID once, persists it with the payload in a bounded queue, and reuses it on every retry. Batch IDs identify transport attempts, not analytical events. Uploads use compression, byte limits, exponential backoff with jitter, and per-event or unambiguous whole-batch acknowledgments. The collector acknowledges only after durable log replication. Browser shutdowns and full mobile queues can still lose events; queue eviction follows declared priorities and increments loss counters. I would never promise exactly-once collection from an offline client.
+
+      The envelope contains event ID, installation ID, optional authenticated token, event type, schema version, SDK/app version, client sequence, device event time, send time, server ingest time, consent version, and sampling probability. The tracking plan names an owner, purpose, allowed properties, sensitive-field classification, payload budget, and retention class. CI validates representative payloads and prevents incompatible changes under an existing version. New required fields or changed meanings need a new version. The server accepts supported old versions for six months and normalizes them into a canonical model without inventing unavailable values.
+
+      Consent and forbidden-property checks precede analytical retention. Schema-valid events and failures have separate paths; a missing schema is distinguished from a malformed payload. Cache published schemas locally, quarantine unresolved versions with bounded retention, and alert the release owner. Do not silently accept arbitrary JSON during a registry outage. Raw accepted events are partitioned by ingest date for replay, curated events by effective event date, and quarantine by failure date and schema. Quarantine has restricted access and the same privacy enforcement as other payload stores.
+
+      Deduplication keys by event ID, with a four-day state horizon covering 72-hour delays plus margin. Daily reconciliation deduplicates affected partitions against canonical IDs, handling longer retries within raw retention; older replays require explicit retained inputs and never bypass deletion filters. Conflicting payloads for the same ID are quarantined. Keep original timestamps, estimate clock offset from send/receive observations where defensible, and flag excessive skew. An untrustworthy clock uses a documented ingest-time fallback and a quality flag, rather than silently presenting inferred time as exact.
+
+      Session computation sorts each installation's accepted activity by effective event time with event ID as a deterministic tie-breaker. A gap greater than 30 minutes starts a session. Read adjacent dates so midnight does not split continuous activity. Late arrivals can join two sessions; recompute the affected identity interval through the first stable inactivity boundaries on both sides, invalidate old session rows, and publish a new revision. Session IDs are derived from the first event, so consumers must handle superseded IDs. Publish provisional daily sessions and finalize after 72 hours plus processing margin; explicitly revise exceptional later corrections.
+
+      Monitor online p99 freshness against five minutes, queue age, durable acknowledgments, validator lag, quarantine rate, duplicate rate, skew, and client sequence gaps by SDK version. Reconcile each accepted batch into valid unique, duplicate, quarantined, or policy-rejected outcomes. Client counters reveal probable pre-collector loss but cannot prove events that never left a device. Owners receive alerts on missing critical event types and validation spikes. Quarantine repair preserves IDs and records repair provenance; backfills write a separate revision before promotion.
+
+      At 4.8 TB/day, only 0.2 TB/day of average wire headroom remains. Enforce property-size budgets, aggregate noisy diagnostics on device, and sample only approved event classes with recorded probabilities. Weighted counts cannot restore exact sessions, so session anchors remain unsampled. Rate limits isolate runaway instrumentation by owner. I would test offline retries, six-month-old SDKs, midnight session merges, and a schema outage before onboarding all teams. More client durability consumes battery and storage; the delivery contract should expose that trade-off instead of hiding losses.
+    hints:
+      - "event_id nasce uma vez no SDK; retry muda a tentativa, nao a identidade do evento."
+      - "Evento tardio pode unir duas sessoes; releia as bordas do intervalo e publique uma revisao."
+      - "Quarentena tem owner e replay; sampling nao pode destruir os eventos usados para sessionizacao."
+    explain: |
+      O entrevistador procura um contrato de coleta que sobreviva a clientes antigos e falhas reais. Erros comuns sao confirmar antes da persistencia, confiar cegamente no relogio do celular e considerar watermark como prova de completude.
+
+      Follow-ups comuns: Como medir perda antes do coletor? Como corrigir um schema publicado depois do SDK? Como um evento offline altera sessoes ja publicadas?
+
+  - id: design.gdpr-deletion
+    title: Auditable deletion across the data estate
+    level: hard
+    companies: [Uber, Databricks, Amazon]
+    tags: [gdpr, tombstones, lineage, retention, state machine]
+    minutes: 45
+    prompt: |
+      Design a user-deletion platform for 300 million accounts and 20,000 verified deletion requests/day, with occasional 10x bursts. Personal data spans 150 Kafka topics retaining seven days, a 5 PB Delta lakehouse with 4,000 tables, two warehouses, and online/offline ML features. The organization also has daily backups retained for 90 days and downstream exports owned by other teams. For this exercise, Privacy has set a binding request-specific deadline no later than 30 days after receipt; do not assume that 30 days is a universal statutory rule. Block ordinary access within 24 hours and produce auditable completion evidence. Some regulated records have approved legal holds. Existing backups lack per-user encryption keys.
+
+      Ask clarifying questions first. Clarify identity scope, approved exceptions, backup treatment, and what counts as verified completion.
+
+      **Cover:**
+      - discovery, identity resolution, lineage, and the deletion control plane;
+      - immediate suppression versus physical removal in logs and analytical storage;
+      - warehouse, ML feature, export, snapshot, and backup coverage;
+      - retries, proof, deadline escalation, and prevention of resurrection;
+      - deletion cost, access controls, legal holds, and restore drills.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define request scope, aliases, exact deadline, exceptions, backup policy, and proof. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate request rates, store fan-out, rewrite bytes, burst backlog, and deadline slack. -->
+
+      ## 3. High-level architecture
+      <!-- Show verified requests, suppression registry, durable workflow, store adapters, and evidence. -->
+
+      ## 4. Data model & storage
+      <!-- Define request states, identity generation, asset inventory, tasks, acknowledgments, and holds. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain Kafka retention, Delta file purge, derived-store deletion, and backup handling. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Verify 24-hour suppression, physical evidence, coverage, deadline slack, and exception status. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover missed assets, stale consumers, replay races, backup restores, and failed adapters. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Compare rewrite/index costs and test a deletion spanning snapshots and restore. -->
+    rubric:
+      - Sizes 20k requests/day, 10x bursts, store fan-out, and rewrite amplification without proposing a 5 PB scan per user.
+      - Resolves account aliases and identity generations against an owned inventory of all stores and exports.
+      - Uses a durable request/task state machine with idempotency keys, request-specific deadlines, retries, and escalation.
+      - Blocks ordinary access within 24 hours and prevents ingestion, replay, and restore from resurrecting deleted data.
+      - Explains why Kafka tombstones apply to matching keys and compaction is not an immediate physical-delete guarantee.
+      - Separates Delta logical deletion from file rewrite, time-travel retention, VACUUM, and object-version cleanup.
+      - Covers warehouse recovery copies, online/offline features, training datasets, caches, and downstream export acknowledgments.
+      - Identifies the 90-day backup conflict and specifies an approved beyond-use policy or a concrete retention/purge change.
+      - Records store-specific completion evidence and verification while keeping personal data out of general audit logs.
+      - Treats legal holds as restricted, scoped exceptions with owners and expiry rather than declaring every request fully erased.
+      - Monitors deletion age, deadline slack, missing coverage, adapter failures, and tests recovery with suppression reapplied.
+    reference: |
+      I would ask Privacy to provide the exact deadline and scope for each verified request, identify which legal holds apply, and decide whether inaccessible backup retention is an approved exception or physical destruction is required. I will assume ordinary access must stop within 24 hours and all live systems must finish before the assigned deadline. A 90-day backup cannot satisfy a 30-day physical-purge requirement without change. That conflict is an implementation requirement to resolve, not a detail to conceal in a completion email.
+
+      Twenty thousand requests/day is only 0.23/s, or 2.3/s during a sustained 10x day. However, blindly creating a task for every request and 4,000 tables yields 80 million table tasks/day. Scanning 5 PB per request is infeasible. Build an owned personal-data inventory and a subject-to-asset/partition index during ingestion, then batch requests by affected table and file. If 1% of the lake must be rewritten daily, that is 50 TB/day before read/write amplification; measure this fraction and reserve capacity for bursts and retries.
+
+      ```text
+      Verified request -> identity resolver -> suppression registry
+                                -> durable deletion workflow
+      Asset inventory + lineage -> store adapters
+                                    |-> Kafka / raw archives
+                                    |-> Delta / warehouses / exports
+                                    |-> online features / training data / caches
+                                    |-> backups / object versions
+      Adapter receipts + verification -> restricted evidence ledger -> status API
+      Restore / replay gate <---------------- suppression registry
+      ```
+
+      A request has a random request ID, protected subject token, identity generation, receipt time, deadline, scope, policy version, and state. Identity resolution captures historical account, device, and profile aliases before mappings disappear. A task is keyed by request, asset, and deletion generation; it records attempts, source fence, logical-removal time, physical-removal evidence, verification, and exceptions. States distinguish pending, suppressed, purging, verifying, complete, exception, and failed. Completion is the conjunction of required receipts and checks against a versioned asset inventory, not the number of successful API calls.
+
+      First publish suppression and invalidate serving caches. Ingestion and replay check it before committing personal records. Each adapter records a progress fence, removes matching existing data, then verifies writes after that fence; this handles a writer that read before suppression but committed afterward. The suppression service uses a durable replicated registry, with restricted keyed tokens retained only as approved to prevent resurrection. A returning customer receives a new identity generation; an old deletion request must neither revive old history nor accidentally erase a new, separately authorized account.
+
+      Kafka event topics keyed by event ID cannot erase every user event with one user-key tombstone. Seven-day retention bounds ordinary residence, but segment rolling, deletion lag, replicas, and any tiered copies require verification. Suppression prevents downstream use during that interval. User-keyed compacted state topics receive matching tombstones, with consumers monitored so they do not miss deletion markers. Compaction eligibility is not proof that bytes disappeared. A topic whose retention cannot meet the deadline needs an explicit sanitized replacement or other approved purge path, not a promise that the cleaner will eventually catch up.
+
+      In Delta, batch deletes identify affected files using the index. With deletion vectors, logical deletion can leave payloads in current files; run `REORG TABLE ... APPLY (PURGE)`, then `VACUUM` after the applicable safe retention interval. Track rewritten files and verify removal of obsolete objects, versions, and replicas separately. Coordinate with long-running readers instead of setting retention to zero. Warehouses need equivalent treatment of recovery copies and exports. Remove online feature keys, offline rows, cached vectors, and training extracts; refer models potentially containing personal information to an explicit assessment and retraining policy rather than claiming feature deletion automatically unlearns a model.
+
+      Existing backups have no per-user key to destroy. If Privacy approves putting backup data beyond use until scheduled expiry, enforce isolated credentials, restore-only access, and mandatory suppression/deletion before a restored environment can serve traffic; record the exception and expiry honestly. If physical purge is required by the deadline, replace affected backup sets with verified sanitized backups and destroy every old copy, or shorten and enforce retention before making the guarantee. Shared encryption-key destruction would erase unrelated users and is not a selective solution. Legal holds retain only scoped records under separate restricted access and review dates.
+
+      Evidence includes adapter version, covered assets, processing fences, table commits, removed-file manifests, backup dispositions, and verification counts. Ordinary logs contain no raw identifiers. Independent checks inspect subject lookups and selected storage inventories; evidence proves execution over the known inventory, not metaphysical absence from unknown copies. Reconcile inventory against actual catalog assets and block onboarding stores without deletion ownership. Alert on suppression approaching 24 hours, failed adapters, unacknowledged exports, and deadline slack below seven days. Retries are idempotent, an outage resumes unfinished tasks, and restore drills deliberately include deleted users. I would first prove one end-to-end deletion with a concurrent writer and a backup restore, then measure rewrite cost before expanding coverage.
+    hints:
+      - "Separe supressao, delete logico e purge fisico; cada fase precisa de evidencia propria."
+      - "Tombstone por usuario nao apaga um topico particionado por event_id."
+      - "Backup de 90 dias conflita com purge em 30 dias; explicite a politica e teste o restore."
+    explain: |
+      O entrevistador procura cobertura verificavel e tratamento honesto dos limites de cada armazenamento. Erros comuns sao chamar DELETE de remocao fisica, destruir uma chave compartilhada e declarar conclusao sem considerar snapshots, backups ou exports.
+
+      Follow-ups comuns: Como detectar uma tabela fora do inventario? Como impedir uma escrita concorrente de ressuscitar o usuario? O que muda se backups precisarem de remocao fisica antes do prazo?
+
+  - id: design.batch-orchestration
+    title: Operating two thousand daily dependent jobs
+    level: medium
+    companies: [Airbnb, Amazon, Google]
+    tags: [orchestration, dag, retries, idempotency, backfill, ownership]
+    minutes: 40
+    prompt: |
+      Design a daily batch platform running 2,000 dependent jobs across 80 teams. Sources deliver 40 TB/day between 00:00 and 03:00 UTC. Most jobs average 12 minutes of execution using one standard worker slot, but the longest dependency chain takes three hours. Three hundred critical outputs must be ready by 07:00 UTC on at least 99.5% of days; other outputs are due by noon. The platform has 160 standard worker slots plus separate warehouse query quotas. Transient failures affect 3% of attempts. Teams regularly request 90-day backfills, and some jobs consume the prior day's output. Use Airflow or Dagster as the orchestrator; compute already runs in external Spark and SQL services.
+
+      Ask clarifying questions first. Clarify data intervals, source completeness, critical dependencies, and ownership before scheduling jobs.
+
+      **Cover:**
+      - dependency modeling, data-aware scheduling, and critical-path admission;
+      - durable orchestration state, retries, idempotent publication, and external job recovery;
+      - partition-specific reruns and bounded backfills;
+      - deadline prediction, alerts, escalation, and team ownership;
+      - scheduler reliability, resource pools, secrets, and cost controls.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define daily intervals, critical outputs, source readiness, ownership, and deadline measurement. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Compute slot-hours, retry headroom, critical-path slack, and 90-day backfill demand. -->
+
+      ## 3. High-level architecture
+      <!-- Show source manifests, scheduler metadata, external compute, publication, and deadline alerts. -->
+
+      ## 4. Data model & storage
+      <!-- Model jobs, partition dependencies, attempts, input/output versions, owners, and resource needs. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain asset readiness, logical intervals, retry classification, and atomic output promotion. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Define 07:00 success, predicted misses, queue age, source completeness, and actionable pages. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover lost acknowledgments, scheduler failover, prior-day dependencies, and concurrent reruns. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Compare resource isolation with utilization and propose a critical-chain recovery drill. -->
+    rubric:
+      - Computes 400 baseline slot-hours/day, retry overhead, and the difference between capacity and the three-hour critical path.
+      - Models dependencies by job and data partition, including prior-day edges and source completeness manifests.
+      - Separates scheduler/control state from external Spark/SQL execution and uses durable highly available metadata.
+      - Uses data-ready events or sensors with partition validation rather than treating a clock or file arrival as completeness.
+      - Applies bounded retries with jitter to transient failures and fails fast on contract or deterministic code errors.
+      - Makes reruns idempotent through pinned inputs, staged outputs, atomic publication, and concurrency fencing.
+      - Reattaches to external jobs after lost acknowledgments and avoids duplicate submissions or publications.
+      - Enforces worker and warehouse pools, prioritizes critical dependencies, and preserves capacity for daily work.
+      - Plans 90-day backfills by dependency closure with capped concurrency and correct ordering for stateful jobs.
+      - Predicts 07:00 misses from remaining critical-path duration and routes one actionable incident to an owner and backup.
+      - Defines 99.5% daily success, monitors scheduler/queue health and cost, and tests failover plus backfill recovery.
+    reference: |
+      I would clarify whether the 99.5% objective means every critical output is ready on a successful day, whether source lateness counts against it, and which transformations require yesterday's state. I will assume all 300 critical outputs must be complete and validated by 07:00 UTC, including upstream delays. Every job declares an owner, backup, input partitions, output contract, resource class, and deadline tier. The daily interval is a UTC calendar day, independent of when its run actually executes.
+
+      Two thousand jobs times 12 minutes equals 400 standard slot-hours/day. At 160 slots, the ideal lower bound is 2.5 hours, ignoring dependency barriers and warehouse quotas. Independent 3% transient failure probability adds roughly 3.1% expected attempts with unrestricted retries; bounded retries, backoff, and skew require additional headroom. From final source arrival at 03:00 to 07:00, a three-hour chain leaves one hour of slack. More workers cannot shorten a sequential chain, so I would prioritize its upstream inputs and measure runtime percentiles before committing to the SLA.
+
+      ```text
+      Source deliveries -> partition completeness manifests -> asset events
+                                                                |
+      Versioned job contracts -> Airflow scheduler <-> metadata database
+                                      -> resource pools -> Spark / SQL services
+                                      <- external job handles / completion
+                                      -> output checks -> publication manifests
+      Runtime history + dependency graph -> deadline predictor -> owner alerts
+      Backfill planner -----------------> isolated low-priority runs
+      ```
+
+      Job metadata identifies code digest, inputs, partition mapping, output asset, resource demand, timeout, retry policy, and on-call route. A logical run is identified by job, data interval, and desired output revision; attempts are separate records. Each attempt stores immutable input manifests, external execution ID, start/end, status, and output version. The graph is partition-aware: yesterday's balance feeding today's balance is an edge between dated partitions, not an unexplained cycle in a same-day DAG. Validate graph cycles and missing owners before deployment.
+
+      I would use Airflow to dispatch work and keep large datasets in external storage, passing only handles and manifests through orchestration metadata. Source producers publish completeness markers after expected files and checksums are present. Asset events wake eligible workflows, but tasks still verify that all required partitions and versions are ready; an update notification alone is not proof of completeness. Waiting uses deferrable sensors or equivalent resource-efficient waiting. Periodic reconciliation finds missed events and triggers exactly the missing logical work.
+
+      A task reads pinned input versions and writes to an attempt-specific staging location. Validation precedes an atomic table commit or a compare-and-swap publication manifest. A lease with a fencing generation prevents an old attempt from publishing after a newer rerun wins. If output commits but the acknowledgment is lost, the retry looks up the intended output revision and returns success instead of appending again. For external Spark or SQL submission, persist a deterministic run token, use submission idempotency where supported, and otherwise query existing executions by that token before submitting. An unresolved submission stays reconciling rather than blindly launching another job.
+
+      Transient capacity and network errors get three bounded attempts with exponential backoff and jitter. Invalid schemas and deterministic code errors fail immediately to the owning team. Timeouts account for the remaining deadline; retrying a known two-hour task at 06:30 cannot rescue 07:00. Reserve, initially, 120 of 160 slots for current daily work and allow backfills up to 40, reclaiming unused capacity when safe. Warehouse concurrency has its own pool, so a free Spark slot cannot imply permission to launch an expensive SQL query. Priorities propagate to ancestors of critical outputs.
+
+      A 90-day full backfill represents 180,000 logical runs and roughly 36,000 slot-hours. At 40 slots, the ideal duration is 900 hours, or 37.5 days; faster completion needs added capacity or a narrower scope. The planner computes the affected downstream dependency closure and pins historical code and inputs. Independent dates run in parallel, while cumulative-state jobs process dates in order from a validated seed. Backfills write a new revision, validate partition coverage, then promote a consistent output set. They cannot overwrite live partitions concurrently without the publication fence.
+
+      Monitor source lateness, queue age, runtime percentiles, scheduler heartbeat, metadata-database latency, retries, compute cost, and publication freshness. A deadline predictor combines remaining critical-path p95 runtime with resource waits and pages when slack falls below 30 minutes. One root-cause incident lists blocked critical outputs and reaches the source owner plus affected consumer owners, avoiding hundreds of downstream pages. Show last successful data with its interval rather than marking an incomplete run green. Define the SLO numerator as days when all critical outputs pass publication by 07:00, over eligible calendar days.
+
+      Highly available schedulers and a backed-up metadata database recover orchestration state; external jobs may continue during failover, so recovery reconciles their handles before resubmission. Keep secrets in managed connections and restrict publication rights by team. I would replay a late-source day, kill a scheduler after external submission, and run a competing backfill against the critical chain. Resource isolation sacrifices some utilization but makes the deadline defensible and lets teams rerun safely without relying on an operator's memory.
+    hints:
+      - "400 slot-hours nao garantem a SLA: o caminho critico de tres horas tambem limita o prazo."
+      - "Uma tentativa escreve em staging; somente uma publicacao validada pode vencer para a particao."
+      - "Backfill tem grafo por data, quota propria e ordenacao quando depende do dia anterior."
+    explain: |
+      O entrevistador avalia operacao previsivel de dependencias e reexecucoes. Erros comuns sao usar cron como sinal de completude, repetir jobs externos sem consultar seu estado e reservar todo o cluster para backfills.
+
+      Follow-ups comuns: O que acontece se o job termina mas o scheduler nao recebe a resposta? Como reduzir um caminho critico longo? Como reconstruir 90 dias de uma tabela cumulativa?
+
+  - id: design.warehouse-migration
+    title: Zero-downtime warehouse migration to a cloud lakehouse
+    level: hard
+    companies: [Uber, Netflix, Airbnb]
+    tags: [lakehouse, reconciliation, cloud cost, schema evolution, backfill]
+    minutes: 45
+    prompt: |
+      Design a migration from an on-prem Hive/Hadoop warehouse to a cloud Iceberg or Delta lakehouse. The source contains 3 PB of logical data in 12,000 tables, grows by 30 TB/day, and serves 4,000 scheduled pipelines plus 20,000 analytical queries/day. A dedicated 40 Gbit/s link is available, with only 60% sustained utilization assumed. Complete the migration in six months. Consumers must retain working table names and uninterrupted reads; critical data freshness must stay below two hours. Source writers continue during migration, including partition overwrites and deletes. You can buffer new writes briefly at an agreed cutover boundary. Limit overlap to eight weeks per migration wave and explain the cost of dual operation.
+
+      Ask clarifying questions first. Clarify writer ownership, query compatibility, snapshot support, acceptable cutover lag, and rollback requirements.
+
+      **Cover:**
+      - inventory, dependency waves, compatibility, and consumer routing;
+      - consistent historical copy plus ongoing changes and deletes;
+      - dual-running computation and reconciliation at matching input boundaries;
+      - read cutover, fenced writer handoff, rollback, and decommissioning;
+      - security parity, bandwidth, cloud cost, freshness, and failure recovery.
+    template: |
+      ## 1. Clarifying questions & requirements
+      <!-- Define no downtime, freshness, compatibility, migration scope, writer control, and rollback window. -->
+
+      ## 2. Scale estimates (back-of-the-envelope)
+      <!-- Estimate effective copy bandwidth, new-data catch-up, six-month growth, and overlap cost. -->
+
+      ## 3. High-level architecture
+      <!-- Show source snapshots, change journal, cloud staging, target catalog, validation, and routing. -->
+
+      ## 4. Data model & storage
+      <!-- Define inventory, copy manifests, partition generations, source boundaries, and routing epochs. -->
+
+      ## 5. Processing (streaming / batch)
+      <!-- Explain historical copy, overwrite/delete replication, shadow jobs, and reconciliation. -->
+
+      ## 6. Data quality, monitoring & SLAs
+      <!-- Specify row and query parity, two-hour freshness, security checks, and promotion gates. -->
+
+      ## 7. Failure modes, backfills & reprocessing
+      <!-- Cover interrupted transfers, racing writers, catalog failure, handoff, and post-cutover rollback. -->
+
+      ## 8. Trade-offs & what I'd do next
+      <!-- Separate storage migration from engine rewrites and choose a representative pilot wave. -->
+    rubric:
+      - Computes 3 GB/s effective bandwidth, about 259 TB/day, and a catch-up lower bound including 30 TB/day growth.
+      - Inventories 12k tables and consumer/writer dependencies and plans bounded waves within six months.
+      - Establishes consistent source snapshots and a durable change boundary that includes overwrites, deletes, and schema changes.
+      - Uses idempotent copy manifests and ordered partition generations so stale copies cannot overwrite newer changes.
+      - Distinguishes moving physical data from changing table metadata or format and tests reader/writer compatibility.
+      - Dual-runs representative jobs against matching input versions and reconciles counts, nulls, keys, checksums, and business totals.
+      - Preserves consumer names through a routing/catalog abstraction and validates cross-table snapshot consistency.
+      - Gates read cutover on parity and freshness below two hours and drains in-flight readers safely.
+      - Fences old writers and switches authority at a recorded boundary without independent uncontrolled dual writes.
+      - Defines pre- and post-write-handoff rollback, including replication of new cloud changes before returning to on-prem.
+      - Budgets transfer, duplicate storage/compute, security parity, wave deadlines, and evidence-based decommissioning.
+    reference: |
+      I would clarify whether no downtime applies to reads only, how long new writes can be buffered, which consumers use raw HDFS paths, and whether all partition writers can publish commit metadata. I will assume reads remain available throughout and the two-hour freshness limit also applies during handoff. All writes must pass through a controllable publication boundary before their table migrates. Raw-path consumers and unsupported Hive features are explicit blockers for that wave, not surprises left until cutover night.
+
+      Forty Gbit/s is 5 GB/s; at 60% utilization we get 3 GB/s, about 259 TB/day in decimal units. A static 3 PB copy takes about 11.6 days. After reserving 30 TB/day for new data, the ideal backlog drain is 229 TB/day, or about 13.1 days for history. This excludes retries, metadata, validation, rewrites, and competing traffic. Six months adds roughly 5.4 PB at 180 days of growth, so the final estate may approach 8.4 PB without retention. Network capacity alone is not the six-month plan.
+
+      ```text
+      Hive/HDFS -> consistent file manifests -> copy workers -> cloud staging
+      Writer commit journal ------------------> ordered applier -> Iceberg tables
+      Source jobs ----------------------------> shadow cloud jobs
+                           matching boundaries -> reconciliation ledger
+      Consumers -> stable query/catalog gateway -> source or cloud routing epoch
+      Wave controller -> read promotion -> fenced writer handoff -> retirement
+      ```
+
+      Inventory every table's owner, size, partition scheme, formats, write modes, retention, dependencies, ACLs, and representative query plans. Group tightly coupled producers and consumers into waves, starting with an append-only table, a mutable partition table, and a difficult SQL workload. Track state from discovered through copied, caught-up, validated, read-promoted, write-promoted, and retired. A manifest row contains table, partition, source generation, file path, length, checksum, schema version, and target commit. A routing epoch maps a consistent consumer group to its source or target dataset versions.
+
+      Establish a source boundary using an HDFS snapshot or producer-held immutable file manifest coordinated with the metastore. Start the commit journal before that boundary. A directory listing taken during overwrites is not a consistent snapshot. The journal records committed partition replacements, removed partitions, file additions, and schema changes with monotonic generations. Where no journal exists, require writers to produce manifests or temporarily fence publication while creating a baseline; rereading modification times cannot prove delete completeness. Preserve snapshot files until copying and verification finish.
+
+      Copy files to target-owned cloud paths with checksums and resumable per-file status. Build target table metadata only for complete generations, then apply later journal entries in order. A replacement updates the whole affected partition atomically; a delete is a first-class operation. Compare generation before publication so an old bulk-copy attempt cannot replace newer data. Choose Iceberg and test exact engine/catalog combinations. Metadata conversion procedures are useful for compatible existing files, but they do not move HDFS bytes into cloud storage. Rewrite unsupported encodings and test decimals, timestamps, null partition values, UDFs, and permission behavior explicitly.
+
+      Dual-run selected production transformations with pinned source input boundaries and equivalent target snapshots. Disable notifications, exports, and other external side effects in shadow jobs. Reconcile each copied partition's row counts, key uniqueness, null counts, and canonical row hashes, plus exact currency totals and important business aggregates. File checksums verify byte copies; row-level canonicalization handles format rewrites. Floating-point comparisons use agreed absolute and relative tolerances. Mismatches are triaged into missing data, semantic differences, or expected changes with owner sign-off. Matching row counts alone never authorizes promotion.
+
+      I would require seven consecutive daily runs without unexplained critical differences, target freshness below two hours, and critical query p95 no more than 20% worse than baseline before read promotion. A stable gateway or compatibility views preserve names and route a canary group first. Queries pin the routing epoch so one statement cannot mix source and target tables halfway through execution. Related tables use a validated publication manifest because individual table snapshots are not automatically a cross-table transaction. Existing source queries drain while new queries use the selected target epoch.
+
+      Keep the on-prem writer authoritative during read migration. For writer handoff, fence its publication, buffer new inputs durably, record the final source generation, wait for target catch-up, and switch a leased authority epoch to the cloud writer. Readers continue on the last complete snapshot while the bounded queue drains. If this threatens two-hour freshness, abort before handoff. Before cloud writes begin, rollback is a routing change to the still-current source. Afterward, rollback requires reverse replication of every cloud commit to a compatible source representation, followed by another fenced handoff. Without that proven path, use forward recovery rather than claiming instant rollback.
+
+      Budget copied bytes times transfer rates, duplicate PB-months, shadow slot-hours, object requests, validation scans, and support effort. Keep transformation rewrites separate from storage movement where possible and cap each wave's overlap at eight weeks. Monitor copy backlog, journal lag, missing generations, query errors, cloud spend, and policy parity. A link outage resumes manifests; a catalog outage freezes promotion. Retire source copies only after the rollback window, ownership sign-off, retention checks, and proof that no active consumer still routes there. I would rehearse a lost-transfer retry and a failed writer handoff before expanding the first wave.
+    hints:
+      - "Copiar arquivos nao basta: preserve um boundary consistente e todas as mudancas posteriores."
+      - "Compare os dois lados no mesmo input; contagens iguais nao provam igualdade de resultados."
+      - "Depois que a nuvem aceita escritas, rollback exige levar essas mudancas de volta ou recuperar adiante."
+    explain: |
+      O entrevistador procura uma migracao operavel com autoridade de escrita clara e criterios objetivos de cutover. Erros comuns sao copiar diretorios em mutacao, trocar apenas o metastore e prometer rollback sem replicar as novas escritas.
+
+      Follow-ups comuns: Como migrar uma tabela sobrescrita a cada hora? Como evitar joins entre versoes inconsistentes durante o cutover? Quando e seguro desligar o cluster antigo?

@@ -15,6 +15,12 @@ LOG_FILE = LOGS / "spark_worker.log"
 
 
 class SparkManager:
+    """Mantem um processo worker Spark (:mod:`studio.runners.spark_worker`) e conversa com ele.
+
+    Estados: ``off``, ``starting``, ``ready``, ``busy`` e ``error``. A subida roda em segundo plano; um job que
+    passa do tempo mata a arvore de processos (Python + JVM) e religa o worker.
+    """
+
     def __init__(self) -> None:
         self.state = "off"  # off | starting | ready | busy | error
         self.error: str | None = None
@@ -28,11 +34,16 @@ class SparkManager:
         self._boot_lock = threading.Lock()
 
     def status(self) -> dict:
+        """Estado do worker para a interface.
+
+        :returns: ``state``, ``error``, ``version``, ``ui``, ``ready_in`` e ``elapsed``.
+        """
         return {"state": self.state, "error": self.error, "version": self.version, "ui": self.ui,
                 "ready_in": self.ready_in,
                 "elapsed": round(time.time() - self.started_at, 1) if self.started_at else None}
 
     def start(self) -> None:
+        """Liga o worker em segundo plano (nada acontece se ja esta ligado ou ligando)."""
         with self._boot_lock:
             if self.state in ("starting", "ready", "busy"):
                 return
@@ -40,10 +51,15 @@ class SparkManager:
         threading.Thread(target=self._boot, daemon=True, name="spark-boot").start()
 
     def _fail(self, msg: str) -> None:
+        """Mata o worker e registra o erro.
+
+        :param msg: mensagem para a interface.
+        """
         self._kill()
         self.state, self.error = "error", msg
 
     def _boot(self) -> None:
+        """Sobe o processo worker e espera o evento ``ready`` (ou ``error``) pela conexao autenticada."""
         key = secrets.token_bytes(16)
         listener = Listener(("127.0.0.1", 0), authkey=key)
         env = os.environ.copy()
@@ -90,6 +106,12 @@ class SparkManager:
                 return
 
     def request(self, job: dict, timeout: float = 120) -> dict:
+        """Envia um job e espera a resposta, ligando o worker se preciso.
+
+        :param job: job (ver :meth:`studio.runners.spark_worker.Worker.handle`).
+        :param timeout: segundos ate matar e religar o worker.
+        :returns: resposta do worker, ou falha com a mensagem do problema.
+        """
         if self.state in ("off", "error"):
             self.start()
         deadline = time.time() + 300
@@ -118,6 +140,7 @@ class SparkManager:
                     self.state = "ready"
 
     def _kill(self) -> None:
+        """Mata a arvore de processos do worker (no Windows, ``taskkill /T``)."""
         proc, self.proc, self.conn = self.proc, None, None
         self.state = "off"
         if proc and proc.poll() is None:
@@ -127,6 +150,7 @@ class SparkManager:
                 proc.kill()
 
     def stop(self) -> None:
+        """Pede ao worker para encerrar a SparkSession e, se nao sair em 15 s, mata o processo."""
         try:
             if self.conn:
                 self.conn.send({"type": "stop"})
@@ -138,6 +162,11 @@ class SparkManager:
 
 
 def _err(msg: str) -> dict:
+    """Resposta de falha no formato do worker.
+
+    :param msg: motivo.
+    :returns: dicionario com ``ok``/``passed`` falsos.
+    """
     return {"ok": False, "passed": False, "error": msg, "reason": msg}
 
 

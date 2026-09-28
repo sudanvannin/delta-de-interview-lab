@@ -616,7 +616,7 @@ guides:
       - Comece pelo plano (EXPLAIN / EXPLAIN ANALYZE), não por palpite.
       - Não envolva a coluna filtrada em função; filtre por intervalos.
       - Em colunar, leia só as colunas e partições necessárias.
-      - Otimize na ordem: dado lido, joins, agregações, depois índices e materialização.
+      - "Otimize na ordem: dado lido, joins, agregações, depois índices e materialização."
     pitfalls:
       - "Sugerir índice antes de olhar o plano ou o volume."
       - "SELECT * em tabela colunar larga."
@@ -808,7 +808,7 @@ guides:
           clientes = [(1, "ana"), (2, "bia"), (3, "caio")]
           print(list(merge_join(pedidos, clientes)))
     takeaways:
-      - Tabela pequena num dict, grande percorrida uma vez: hash join.
+      - "Tabela pequena num dict, grande percorrida uma vez: hash join."
       - Ordenar e varrer transforma muitos problemas em O(n log n).
       - Streaming exige decidir o estado mínimo a guardar.
       - Narre entrada, bordas, abordagem e complexidade antes de codar.

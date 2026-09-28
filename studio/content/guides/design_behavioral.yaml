@@ -51,7 +51,7 @@ guides:
       - Esclareça requisitos e escreva as suposições antes de desenhar.
       - Estime volume e custo com ordens de grandeza.
       - Cada componente responde a um requisito.
-      - Reserve tempo para qualidade, falhas e backfill: é onde o sênior aparece.
+      - "Reserve tempo para qualidade, falhas e backfill: é onde o sênior aparece."
     pitfalls:
       - "Começar pelo Kafka sem saber quem consome o dado."
       - "Gastar metade do tempo num componente e não falar de falhas."
