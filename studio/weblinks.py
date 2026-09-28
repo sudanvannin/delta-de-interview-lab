@@ -126,12 +126,27 @@ def check(item: dict, timeout: float = 25) -> LinkResult:
     return LinkResult(item["id"], url, status, final, title, error, title_matches(item, title, final))
 
 
+def check_with_retry(item: dict, attempts: int = 2) -> LinkResult:
+    """Como :func:`check`, repetindo quando nem houve resposta HTTP (timeout, conexao recusada).
+
+    :param item: item da biblioteca.
+    :param attempts: tentativas no total.
+    :returns: o ultimo resultado.
+    """
+    result = check(item)
+    for _ in range(attempts - 1):
+        if result.status is not None:
+            break
+        result = check(item)
+    return result
+
+
 def check_all(items: list[dict], workers: int = 8) -> list[LinkResult]:
-    """Checa varios links em paralelo.
+    """Checa varios links em paralelo (com uma nova tentativa em falha de conexao).
 
     :param items: itens da biblioteca.
     :param workers: conexoes simultaneas.
     :returns: resultados na ordem dos itens.
     """
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        return list(pool.map(check, items))
+        return list(pool.map(check_with_retry, items))

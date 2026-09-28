@@ -68,7 +68,7 @@ guides:
       - "INSERT INTO sem limpar a partição antes."
       - "Chaves com uuid() ou now() geradas no processamento."
       - "Job que lê CURRENT_DATE e não consegue reprocessar o passado."
-    exercises: [etl.idempotent-partition, etl.incremental-watermark]
+    exercises: [etl.idempotent-partition, etl.incremental-watermark, design.batch-orchestration]
     decks: [pipelines]
     tags: [idempotency, backfill, partitions, delete insert]
     references:
@@ -328,7 +328,7 @@ guides:
       - "Descobrir o problema pelo dashboard do usuário."
       - "Testar só schema e ignorar volume e distribuição."
       - "Alertas demais sem dono, que todo mundo aprende a ignorar."
-    exercises: [etl.data-quality-report, py.validate-schema, py.reconcile-datasets, sql.dup-emails]
+    exercises: [etl.data-quality-report, py.validate-schema, py.reconcile-datasets, sql.dup-emails, design.clickstream-logging]
     decks: [pipelines]
     tags: [data quality, tests, data contracts, observability]
     references:
@@ -336,6 +336,8 @@ guides:
       - {ref: dbt-tests, where: "Testes declarativos junto dos modelos"}
       - {ref: sre-monitoring, where: "Alertar por sintoma, não por causa"}
       - {ref: fundamentals-de, where: "Gestão de dados e DataOps como partes do ciclo de vida"}
+      - ref: snowplow-failed-events
+        where: "Como guardar, classificar e reprocessar eventos que falharam na validação."
 
   - id: etl.orchestration
     track: etl
@@ -431,7 +433,7 @@ guides:
       - "Processar dados dentro do worker do Airflow."
       - "Confundir logical_date com o horário em que a tarefa rodou."
       - "Repetir indefinidamente um erro permanente."
-    exercises: [etl.retry-backoff, py.topological-sort, etl.idempotent-partition]
+    exercises: [etl.retry-backoff, py.topological-sort, etl.idempotent-partition, design.batch-orchestration]
     decks: [pipelines]
     tags: [airflow, orchestration, dag, backfill, retries]
     references:
@@ -440,6 +442,8 @@ guides:
       - {ref: airflow-best-practices, where: "Boas práticas oficiais do Airflow"}
       - {ref: aws-retries-jitter, where: "Timeouts, retries e jitter como a Amazon faz"}
       - {ref: aws-backoff-blog, where: "A simulação clássica de backoff com jitter"}
+      - ref: airflow-asset-scheduling
+        where: "Assets e DAGs disparados por atualização de dados, em vez de horário fixo."
 
   - id: etl.elt-and-dbt
     track: etl

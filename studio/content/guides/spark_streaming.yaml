@@ -786,7 +786,7 @@ guides:
     pitfalls:
       - "Propor streaming para um relatório diário."
       - "Não ter caminho de reprocessamento quando a lógica muda."
-    exercises: [design.ride-metrics-streaming, design.ad-click-aggregation, design.netflix-viewing-history, streaming.file-to-delta, streaming.enrich-users, streaming.checkpoint-restart]
+    exercises: [design.ride-metrics-streaming, design.ad-click-aggregation, design.netflix-viewing-history, streaming.file-to-delta, streaming.enrich-users, streaming.checkpoint-restart, design.clickstream-logging]
     decks: [streaming]
     tags: [streaming, batch, lambda, kappa, architecture]
     references:

@@ -1826,3 +1826,478 @@ items:
   - lakehouse
   url: https://www.databricks.com/glossary/medallion-architecture
   why: Bronze, silver e gold explicados pela Databricks.
+- id: delta-protocol
+  title: Delta Lake transaction protocol (PROTOCOL.md)
+  author: Delta Lake project
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - design
+  - spark
+  topics:
+  - delta
+  - transaction log
+  - table formats
+  - deletion vectors
+  url: https://github.com/delta-io/delta/blob/master/PROTOCOL.md
+  why: A especificação do log de transações do Delta (actions, checkpoints, deletion vectors); a fonte primária para explicar como um formato de tabela garante ACID sobre arquivos.
+- id: hudi-docs
+  title: Apache Hudi overview
+  author: Apache Software Foundation
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - table formats
+  - copy-on-write
+  - merge-on-read
+  - upserts
+  url: https://hudi.apache.org/docs/overview/
+  why: Visão geral do Hudi, o formato nascido na Uber para upserts incrementais, com os modos copy-on-write e merge-on-read.
+- id: xtable
+  title: Apache XTable (incubating)
+  author: Apache Software Foundation
+  kind: tool
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - table formats
+  - interoperability
+  url: https://xtable.apache.org/
+  why: Tradução de metadados entre Delta, Iceberg e Hudi sem copiar dados; mostra que a disputa de formatos virou interoperabilidade.
+- id: iceberg-maintenance
+  title: 'Apache Iceberg: maintenance'
+  author: Apache Software Foundation
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - design
+  - spark
+  topics:
+  - table formats
+  - compaction
+  - snapshot expiration
+  - iceberg
+  url: https://iceberg.apache.org/docs/latest/maintenance/
+  why: Expirar snapshots, remover arquivos órfãos, compactar e reescrever manifests; a manutenção que ninguém lembra até o custo explodir.
+- id: delta-deletion-vectors
+  title: 'Delta Lake: deletion vectors'
+  author: Delta Lake project
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - spark
+  topics:
+  - deletion vectors
+  - merge-on-read
+  - delta
+  - gdpr
+  url: https://docs.delta.io/delta-deletion-vectors/
+  why: Como DELETE, UPDATE e MERGE marcam linhas removidas sem reescrever arquivos, e por que isso não apaga o dado fisicamente até a reescrita.
+- id: delta-vacuum
+  title: 'Delta Lake: table utility commands (VACUUM, history)'
+  author: Delta Lake project
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - design
+  - spark
+  topics:
+  - vacuum
+  - time travel
+  - retention
+  - gdpr
+  url: https://docs.delta.io/delta-utility/
+  why: VACUUM, retenção e histórico; o passo que realmente remove arquivos antigos (e com eles o time travel) depois de um DELETE.
+- id: delta-liquid
+  title: 'Delta Lake: liquid clustering'
+  author: Delta Lake project
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - spark
+  topics:
+  - clustering
+  - data layout
+  - table formats
+  url: https://docs.delta.io/delta-clustering/
+  why: Clustering incremental no lugar de particionamento fixo e Z-order; útil para discutir layout de dados e custo de leitura.
+- id: gdpr-art17
+  title: 'GDPR Art. 17: right to erasure (right to be forgotten)'
+  author: União Europeia (Regulamento 2016/679)
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - design
+  topics:
+  - gdpr
+  - privacy
+  - deletion
+  url: https://gdpr-info.eu/art-17-gdpr/
+  why: O texto do direito ao apagamento, com as exceções; a base legal de todo design de exclusão de usuário.
+- id: lgpd-lei
+  title: Lei Geral de Proteção de Dados (Lei nº 13.709/2018, L13709)
+  author: Presidência da República (Brasil)
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - design
+  topics:
+  - lgpd
+  - privacy
+  - deletion
+  url: https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm
+  why: O texto oficial da LGPD; os direitos do titular (art. 18) incluem eliminação e anonimização de dados.
+- id: databricks-gdpr
+  title: Prepare your data for GDPR compliance
+  author: Databricks
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - gdpr
+  - deletion
+  - delta
+  url: https://docs.databricks.com/aws/en/ldp/gdpr
+  why: Um roteiro prático de exclusão em lakehouse (DELETE, propagação para tabelas derivadas e VACUUM para remover os arquivos antigos).
+- id: exp-guide
+  title: Trustworthy Online Controlled Experiments (A Practical Guide to A/B Testing)
+  author: Ron Kohavi, Diane Tang, Ya Xu (Cambridge University Press, 2020)
+  kind: book
+  free: false
+  level: essential
+  tracks:
+  - design
+  topics:
+  - experimentation
+  - a/b testing
+  - metrics
+  url: https://experimentguide.com/
+  why: O livro de referência de experimentação online, escrito por quem montou as plataformas da Microsoft, Google e LinkedIn.
+- id: cuped-paper
+  title: Improving the Sensitivity of Online Controlled Experiments by Utilizing Pre-Experiment Data (CUPED)
+  author: Alex Deng, Ya Xu, Ron Kohavi, Toby Walker (WSDM 2013)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - experimentation
+  - cuped
+  - variance reduction
+  url: https://exp-platform.com/Documents/2013-02-CUPED-ImprovingSensitivityOfControlledExperiments.pdf
+  why: O artigo do CUPED, a redução de variância com dados de antes do experimento que quase toda plataforma de A/B usa.
+- id: srm-paper
+  title: 'Diagnosing Sample Ratio Mismatch in Online Controlled Experiments'
+  author: Aleksander Fabijan et al. (KDD 2019, Microsoft Research)
+  kind: paper
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - experimentation
+  - sample ratio mismatch
+  - data quality
+  url: https://www.microsoft.com/en-us/research/publication/diagnosing-sample-ratio-mismatch-in-online-controlled-experiments-a-taxonomy-and-rules-of-thumb-for-practitioners/
+  why: Por que a proporção de usuários por variante sai errada (logging, redirecionamento, bots) e como detectar; é um problema de pipeline, não de estatística.
+- id: exp-platform
+  title: Microsoft Experimentation Platform (ExP)
+  author: Microsoft Research
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - experimentation
+  - metrics
+  url: https://www.microsoft.com/en-us/research/group/experimentation-platform-exp/
+  why: Publicações e lições de uma das maiores plataformas de experimentação, com foco em métricas confiáveis.
+- id: dbt-semantic-layer
+  title: dbt Semantic Layer
+  author: dbt Labs
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - modeling
+  topics:
+  - metrics
+  - semantic layer
+  url: https://docs.getdbt.com/docs/use-dbt-semantic-layer/dbt-sl
+  why: Métricas definidas uma vez, em código versionado, e servidas para todas as ferramentas; o padrão por trás de uma camada de métricas.
+- id: aws-wa-cost
+  title: 'AWS Well-Architected Framework: Cost Optimization Pillar'
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - design
+  topics:
+  - cloud cost
+  - finops
+  url: https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html
+  why: Os princípios de custo da AWS (medir, atribuir dono, ajustar capacidade, pagar pelo que usa) que servem para qualquer nuvem.
+- id: bigquery-cost
+  title: 'BigQuery: estimate and control costs'
+  author: Google Cloud
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - sql
+  topics:
+  - cloud cost
+  - partition pruning
+  - clustering
+  url: https://docs.cloud.google.com/bigquery/docs/best-practices-costs
+  why: Como o custo segue os bytes lidos, e o que reduz a conta (SELECT só das colunas, partição, cluster, prévia de custo e limites por query).
+- id: databricks-cost
+  title: Best practices for cost optimization
+  author: Databricks
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - spark
+  topics:
+  - cloud cost
+  - autoscaling
+  - spot instances
+  url: https://docs.databricks.com/aws/en/lakehouse-architecture/cost-optimization/best-practices
+  why: Clusters certos para cada carga, autoscaling, instâncias spot, Photon e monitoramento de custo em Spark/Delta.
+- id: finops-framework
+  title: FinOps Framework
+  author: FinOps Foundation
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - finops
+  - cloud cost
+  url: https://www.finops.org/framework/
+  why: O vocabulário de FinOps (informar, otimizar, operar; showback e chargeback) para falar de custo com negócio e finanças.
+- id: google-how-we-hire
+  title: How we hire
+  author: Google Careers
+  kind: guide
+  free: true
+  level: essential
+  tracks:
+  - behavioral
+  topics:
+  - interview process
+  - behavioral
+  url: https://www.google.com/about/careers/applications/how-we-hire/
+  why: O processo oficial do Google e o que ele avalia (habilidade, liderança, "Googleyness"); ajuda a mapear histórias para os sinais certos.
+- id: google-students-interviews
+  title: How are interviews at Google different?
+  author: Google Students Blog (2015)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - behavioral
+  topics:
+  - interview process
+  - behavioral
+  url: https://students.googleblog.com/2015/06/how-are-interviews-at-google-different.html
+  why: Do próprio Google, explica as entrevistas estruturadas e por que perguntas sobre situações reais pesam mais que charadas.
+- id: fb-get-that-job
+  title: Get that job at Facebook
+  author: Engineering at Meta (2012)
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - behavioral
+  topics:
+  - interview process
+  - behavioral
+  url: https://engineering.fb.com/2012/07/20/uncategorized/get-that-job-at-facebook/
+  why: Post oficial de engenharia da Meta sobre o que as entrevistas procuram; antigo, mas os sinais (impacto, iniciativa, comunicação) seguem os mesmos.
+- id: hudi-table-types
+  title: 'Apache Hudi: table and query types'
+  author: Apache Software Foundation
+  kind: docs
+  free: true
+  level: essential
+  tracks:
+  - design
+  topics:
+  - table formats
+  - copy-on-write
+  - merge-on-read
+  url: https://hudi.apache.org/docs/table_types/
+  why: Copy on Write contra Merge on Read explicados por quem popularizou os dois modos, com os tipos de consulta (snapshot, incremental, read optimized).
+- id: dbt-sl-how
+  title: How the dbt Semantic Layer works with MetricFlow
+  author: dbt Labs
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - design
+  - modeling
+  topics:
+  - semantic layer
+  - metrics
+  - fan-out
+  url: https://www.getdbt.com/blog/how-the-dbt-semantic-layer-works
+  why: Como semantic models e entidades viram SQL gerado sem fan-out; o mecanismo por trás de uma camada de métricas.
+- id: ms-srm-article
+  title: Diagnosing Sample Ratio Mismatch in A/B Testing
+  author: Microsoft Research (ExP)
+  kind: article
+  free: true
+  level: essential
+  tracks:
+  - design
+  topics:
+  - experimentation
+  - sample ratio mismatch
+  - data quality
+  url: https://www.microsoft.com/en-us/research/articles/diagnosing-sample-ratio-mismatch-in-a-b-testing/
+  why: Versão curta e prática do artigo de SRM, com o SRM como trava de interpretação e como achar a população que sumiu.
+- id: snowplow-schemas
+  title: 'Snowplow: structuring your data with schemas'
+  author: Snowplow
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - streaming
+  topics:
+  - event logging
+  - schema registry
+  - data contracts
+  url: https://docs.snowplow.io/docs/fundamentals/schemas/
+  why: Eventos definidos por schema e validados na coleta; o modelo de governança de clickstream que muitas empresas copiam.
+- id: snowplow-failed-events
+  title: 'Snowplow: failed events'
+  author: Snowplow
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - streaming
+  topics:
+  - event logging
+  - dead letter queue
+  - data quality
+  url: https://docs.snowplow.io/docs/fundamentals/failed-events/
+  why: O que fazer com eventos que falham na validação (guardar, classificar e reprocessar) em vez de descartá-los em silêncio.
+- id: databricks-vacuum
+  title: Remove unused data files with vacuum
+  author: Databricks
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - spark
+  topics:
+  - vacuum
+  - deletion vectors
+  - retention
+  - gdpr
+  url: https://docs.databricks.com/aws/en/tables/operations/vacuum
+  why: Retenção, deletion vectors e reescrita de arquivos; o detalhe que decide se um DELETE apagou mesmo o dado.
+- id: kafka-log-compaction
+  title: 'Apache Kafka design: log compaction'
+  author: Apache Software Foundation
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - streaming
+  - design
+  topics:
+  - kafka
+  - log compaction
+  - tombstones
+  url: https://kafka.apache.org/43/design/design/
+  why: A seção de log compaction explica tombstones por chave e por que um consumidor atrasado ainda pode ver o valor apagado.
+- id: ico-erasure
+  title: Right to erasure (UK GDPR guidance)
+  author: Information Commissioner's Office (UK)
+  kind: guide
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - gdpr
+  - privacy
+  - deletion
+  url: https://ico.org.uk/for-organisations/uk-gdpr-guidance-and-resources/individual-rights/individual-rights/right-to-erasure/
+  why: Orientação prática da autoridade de proteção de dados do Reino Unido, inclusive o que fazer com dados em backups.
+- id: airflow-asset-scheduling
+  title: 'Airflow: asset-aware scheduling'
+  author: Apache Airflow
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - etl
+  - design
+  topics:
+  - orchestration
+  - airflow
+  - data-aware scheduling
+  url: https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/asset-scheduling.html
+  why: DAGs disparados pela atualização de um dado (asset) em vez de horário fixo; a base para dependências entre times.
+- id: uber-gcp-migration
+  title: Modernizing Uber's Batch Data Infrastructure with Google Cloud Platform
+  author: Uber Engineering
+  kind: article
+  free: true
+  level: extra
+  tracks:
+  - design
+  topics:
+  - migration
+  - lakehouse
+  - cloud cost
+  url: https://www.uber.com/se/en/blog/modernizing-ubers-data-infrastructure-with-gcp/
+  why: Um relato real de migração de um data lake gigante para a nuvem com camadas de compatibilidade e roteamento de consultas.
+- id: iceberg-spark-procedures
+  title: 'Apache Iceberg: Spark procedures'
+  author: Apache Software Foundation
+  kind: docs
+  free: true
+  level: extra
+  tracks:
+  - design
+  - spark
+  topics:
+  - iceberg
+  - migration
+  - table formats
+  url: https://iceberg.apache.org/docs/latest/spark-procedures/
+  why: Procedures de manutenção e de migração (snapshot, migrate, add_files) que separam migrar metadados de copiar dados.

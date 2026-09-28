@@ -157,6 +157,8 @@ class Catalog:
             lib_items = []
             self.errors.append(f"biblioteca: YAML invalido em library.yaml: {str(e).splitlines()[0]}")
         self.library = {it["id"]: it for it in lib_items if isinstance(it, dict) and it.get("id")}
+        lib_ids = [it.get("id") for it in lib_items if isinstance(it, dict)]
+        self.errors += [f"biblioteca: id duplicado {i}" for i in sorted({i for i in lib_ids if lib_ids.count(i) > 1})]
         self.guides: dict[str, dict] = {}
         for i, g in enumerate(load_guides()):
             if g.get("id") in self.guides:
