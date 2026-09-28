@@ -46,6 +46,11 @@ MIGRATIONS: list[str] = [
         content_hash TEXT, model TEXT, review TEXT, ts TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS writeup_reviews_ex ON writeup_reviews (exercise_id);
     """,
+    """
+    CREATE TABLE IF NOT EXISTS ai_requests (id TEXT PRIMARY KEY, task TEXT NOT NULL, context_key TEXT, provider TEXT,
+        model TEXT, question TEXT, response TEXT, status TEXT, error TEXT, ms INTEGER, ts TEXT NOT NULL);
+    CREATE INDEX IF NOT EXISTS ai_requests_ctx ON ai_requests (context_key, ts);
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 BACKUP_KEEP = 14
@@ -412,6 +417,56 @@ def review_count() -> int:
     :returns: total.
     """
     return _read("SELECT COUNT(*) n FROM writeup_reviews")[0]["n"]
+
+
+def attempts_since(exercise_ids: list[str], since: str) -> list[dict]:
+    """Tentativas de alguns exercicios a partir de um instante (usado no debrief de simulados).
+
+    :param exercise_ids: exercicios.
+    :param since: instante ISO.
+    :returns: ``exercise_id``, ``passed``, ``reason``, ``ts``, da mais antiga para a mais recente.
+    """
+    if not exercise_ids:
+        return []
+    marks = ",".join("?" * len(exercise_ids))
+    return [dict(r) for r in _read(f"SELECT exercise_id, passed, reason, ts FROM attempts WHERE ts >= ? AND "
+                                   f"exercise_id IN ({marks}) ORDER BY ts, id", (since, *exercise_ids))]
+
+
+# ------------------------------------------------------------------ apoio de IA
+def save_ai_request(req: dict) -> None:
+    """Grava (ou atualiza) um pedido feito a IA.
+
+    :param req: ``id``, ``task``, ``context_key``, ``provider``, ``model``, ``question``, ``response``, ``status``,
+        ``error`` e ``ms``.
+    """
+    _write("""INSERT OR REPLACE INTO ai_requests (id, task, context_key, provider, model, question, response, status,
+              error, ms, ts) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+           (req["id"], req["task"], req.get("context_key"), req.get("provider"), req.get("model"),
+            req.get("question"), req.get("response"), req.get("status"), req.get("error"), req.get("ms"), now()))
+
+
+def ai_history(context_key: str | None = None, limit: int = 20) -> list[dict]:
+    """Pedidos a IA, do mais recente para o mais antigo.
+
+    :param context_key: filtra por contexto (ex.: ``exercise_id:sql.dau``); ``None`` traz todos.
+    :param limit: maximo de linhas.
+    :returns: pedidos.
+    """
+    if context_key:
+        rows = _read("SELECT * FROM ai_requests WHERE context_key = ? ORDER BY ts DESC LIMIT ?", (context_key, limit))
+    else:
+        rows = _read("SELECT * FROM ai_requests ORDER BY ts DESC LIMIT ?", (limit,))
+    return [dict(r) for r in rows]
+
+
+def ai_usage() -> dict[str, int]:
+    """Quantos pedidos respondidos cada provedor ja atendeu.
+
+    :returns: contagem por provedor.
+    """
+    return {r["provider"]: r["n"] for r in _read(
+        "SELECT provider, COUNT(*) n FROM ai_requests WHERE status = 'done' GROUP BY provider")}
 
 
 # ------------------------------------------------------------------ quiz

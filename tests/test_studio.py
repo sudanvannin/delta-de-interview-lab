@@ -640,8 +640,8 @@ def test_api_codex_tab_and_reviewer_settings(api_client: TestClient, scratch: Pa
     assert api_client.put("/api/codex/settings", json={"model": "gpt-6-astra", "effort": "ultra"}).status_code == 400
     saved = api_client.put("/api/codex/settings", json={"model": "gpt-6-astra", "effort": "high"}).json()
     assert saved == {"model": "gpt-6-astra", "effort": "high"}
-    assert store.get_setting("review_effort") == "high"
-    store.set_setting("review_effort", reviewers.DEFAULT_EFFORT)
+    assert store.get_setting("ai_codex_effort") == "high"
+    store.set_setting("ai_codex_effort", reviewers.DEFAULT_EFFORT)
 
 
 def test_weblinks_title_parsing_without_network() -> None:
@@ -656,3 +656,155 @@ def test_weblinks_title_parsing_without_network() -> None:
                                       "https://x.dev/structured")  # a URL do item nao conta como prova
     assert weblinks.SOFT_404.search("404") and weblinks.SOFT_404.search("Page not found")
     assert "--links" in __import__("studio.validate_content", fromlist=["MODES"]).MODES
+
+
+
+# ------------------------------------------------------------------ apoio de IA (Claude ou Codex)
+class FakeAIProvider:
+    """Provedor falso: responde na hora, com o prompt recebido, sem chamar CLI nenhum."""
+
+    name, label, default_model, default_effort = "fake", "Fake", "fake-1", "medium"
+
+    def __init__(self) -> None:
+        self.prompts: list[tuple[str, str, dict | None]] = []
+
+    def available(self):
+        return True, "Fake"
+
+    def models(self):
+        return [{"slug": "fake-1", "name": "Fake 1", "description": "", "efforts": ["low", "medium"],
+                 "default_effort": "medium"}]
+
+    def complete(self, prompt, *, system="", schema=None, model=None, effort=None, timeout=0):
+        from studio.ai.providers import AIResult
+
+        self.prompts.append((prompt, system, schema))
+        data = _fake_review(len(reviewers_rubric_hint)) if schema else None
+        return AIResult(text="resposta **falsa**", data=data, provider=self.name, model=model or "fake-1", ms=5)
+
+
+reviewers_rubric_hint: list = []
+
+
+@pytest.fixture
+def fake_ai(monkeypatch: pytest.MonkeyPatch) -> FakeAIProvider:
+    from studio.ai import providers as ai_providers
+
+    fake = FakeAIProvider()
+    monkeypatch.setitem(ai_providers.PROVIDERS, "fake", fake)
+    store.set_setting("ai_provider", "fake")
+    yield fake
+    store.set_setting("ai_provider", "claude")
+
+
+def _wait_job(client: TestClient, job_id: str) -> dict:
+    import time
+
+    for _ in range(200):
+        job = client.get(f"/api/ai/jobs/{job_id}").json()
+        if job["status"] in ("done", "error"):
+            return job
+        time.sleep(0.02)
+    raise AssertionError("job de IA nao terminou")
+
+
+def test_ai_provider_commands_are_tool_free_and_sandboxed(scratch: Path) -> None:
+    import subprocess
+
+    from studio.ai import providers as ai_providers
+
+    schema = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
+    claude = ai_providers.ClaudeProvider()._command("claude.exe", scratch, "sonnet", "low", "papel", schema,
+                                                    scratch / "o.json")
+    assert claude[claude.index("--tools") + 1] == "" and "--no-session-persistence" in claude
+    assert claude[claude.index("--system-prompt") + 1] == "papel" and "--json-schema" in claude
+    codex = ai_providers.CodexProvider()._command("codex", scratch, "gpt-6-astra", "low", "", schema,
+                                                  scratch / "o.json")
+    assert codex[codex.index("-s") + 1] == "read-only" and "--ephemeral" in codex
+    assert (scratch / "schema.json").exists() and codex[-1] == "-"
+
+    ok = subprocess.CompletedProcess([], 0, stdout='{"is_error": false, "result": "oi", "structured_output": {"ok": true}, "total_cost_usd": 0.01}', stderr="")
+    text, data, extra = ai_providers.ClaudeProvider()._parse(ok, scratch / "none")
+    assert text == "oi" and data == {"ok": True} and extra["cost_usd"] == 0.01
+    with pytest.raises(ai_providers.AIError):
+        ai_providers.ClaudeProvider()._parse(subprocess.CompletedProcess([], 1, stdout="", stderr="boom"), scratch)
+    assert ai_providers.get("nao-existe").available()[0] is False
+
+
+def test_every_ai_task_builds_a_prompt_from_server_context() -> None:
+    from studio.ai import tasks as ai_tasks
+    from studio.runners import sql_runner as runner
+
+    sql_id = next(i for i, e in CATALOG.exercises.items() if e["engine"] == "sql")
+    guide_id = next(iter(CATALOG.guides))
+    question_id = next(iter(CATALOG.questions))
+    payloads = {
+        "exercise.hint": {"exercise_id": sql_id, "code": "SELECT 1"},
+        "exercise.explain_error": {"exercise_id": sql_id, "code": "SELECT 1",
+                                   "result": {"passed": False, "reason": "diferenca na linha 1"}},
+        "exercise.review_code": {"exercise_id": sql_id, "code": "SELECT 1"},
+        "quiz.explain": {"question_id": question_id, "choice": 0},
+        "guide.ask": {"guide_id": guide_id, "question": "Quando usar isso?"},
+        "sparklab.ask": {"module_id": "m00", "question": "O que e lazy evaluation?"},
+        "coach.plan": {},
+        "datacamp.advice": {},
+        "playground.explain": {"engine": "sql", "code": "SELECT 1", "result": {"ok": True, "text": "1"}},
+        "data.questions": {"table": "orders"},
+        "chat": {"page": "Hoje", "question": "Por onde comeco?"},
+    }
+    tables = runner.schema()
+    assert set(payloads) | {"mock.debrief"} == set(ai_tasks.TASKS)
+    for name, payload in payloads.items():
+        prompt = ai_tasks.get(name).build(ai_tasks.TaskContext(CATALOG, tables, payload))
+        assert len(prompt) > 100, name
+    assert "SELECT 1" in ai_tasks.get("exercise.hint").build(ai_tasks.TaskContext(CATALOG, tables, payloads["exercise.hint"]))
+    with pytest.raises(ai_tasks.AIError):
+        ai_tasks.get("guide.ask").build(ai_tasks.TaskContext(CATALOG, tables, {"guide_id": guide_id}))
+    with pytest.raises(ai_tasks.AIError):
+        ai_tasks.get("nao-existe")
+
+
+def test_exercise_review_shows_reference_only_after_passing(monkeypatch: pytest.MonkeyPatch) -> None:
+    from studio.ai import tasks as ai_tasks
+
+    ex = next(e for e in CATALOG.exercises.values() if e["engine"] == "sql")
+    ctx = ai_tasks.TaskContext(CATALOG, {}, {"exercise_id": ex["id"], "code": "SELECT 1"})
+    monkeypatch.setattr(store, "status", lambda: {})
+    assert "Solucao de referencia" not in ai_tasks.get("exercise.review_code").build(ctx)
+    monkeypatch.setattr(store, "status", lambda: {ex["id"]: {"passed": True}})
+    assert "Solucao de referencia" in ai_tasks.get("exercise.review_code").build(ctx)
+
+
+def test_api_ai_flow_with_fake_provider(api_client: TestClient, fake_ai: FakeAIProvider) -> None:
+    info = api_client.get("/api/ai").json()
+    assert info["provider"] == "fake"
+    assert {"exercise.hint", "chat", "coach.plan"} <= {t["name"] for t in info["tasks"]}
+
+    sql_id = next(i for i, e in CATALOG.exercises.items() if e["engine"] == "sql")
+    job = api_client.post("/api/ai/ask", json={"task": "exercise.hint", "exercise_id": sql_id, "code": "SELECT 42"}).json()
+    done = _wait_job(api_client, job["id"])
+    assert done["status"] == "done" and done["response"] == "resposta **falsa**"
+    prompt, system, _ = fake_ai.prompts[-1]
+    assert "SELECT 42" in prompt and "tutor do delta" in system
+    history = api_client.get(f"/api/ai/history?context_key=exercise_id:{sql_id}").json()["items"]
+    assert history and history[0]["status"] == "done"
+
+    assert api_client.post("/api/ai/ask", json={"task": "guide.ask", "guide_id": "x"}).status_code == 400
+    assert api_client.post("/api/ai/ask", json={"task": "chat", "question": "oi", "provider": "nao-existe"}).status_code == 400
+    assert api_client.get("/api/ai/jobs/nao-existe").status_code == 404
+
+
+def test_ai_settings_validation(api_client: TestClient, fake_ai: FakeAIProvider) -> None:
+    assert api_client.put("/api/ai/settings", json={"provider": "gpt"}).status_code == 400
+    assert api_client.put("/api/ai/settings", json={"fake": {"model": "fake-1", "effort": "max"}}).status_code == 400
+    saved = api_client.put("/api/ai/settings", json={"fake": {"model": "fake-1", "effort": "low"}}).json()
+    assert saved["fake"] == {"model": "fake-1", "effort": "low"}
+
+
+def test_writeup_reviewer_uses_the_default_ai_provider(fake_ai: FakeAIProvider) -> None:
+    ex = next(e for e in CATALOG.exercises.values() if e["track"] == "design")
+    reviewers_rubric_hint[:] = ex["rubric"]
+    reviewer = reviewers.default_reviewer()
+    assert isinstance(reviewer, reviewers.ProviderReviewer) and reviewer.available()[0]
+    review = reviewer.review(ex, "resposta longa " * 20)
+    assert review["verdict"] == "lean_hire" and fake_ai.prompts[-1][2] == reviewers.REVIEW_SCHEMA

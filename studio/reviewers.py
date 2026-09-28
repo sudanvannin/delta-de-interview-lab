@@ -4,23 +4,21 @@ Exercicios de texto nao tem correcao automatica: a rubrica diz o que o entrevist
 :class:`WriteupReviewer` le o enunciado, a rubrica, a resposta modelo e a resposta do aluno e devolve uma avaliacao
 estruturada (:data:`REVIEW_SCHEMA`): veredito, nota, cada item da rubrica, o que faltou e perguntas de follow-up.
 
-A estrategia padrao e :class:`CodexReviewer`, que usa o Codex CLI ja instalado e logado na maquina (sem chave de
-API), num diretorio vazio, com sandbox somente leitura e sessao efemera. Sem o Codex, :class:`UnavailableReviewer`
-explica o que falta. A avaliacao roda em segundo plano (:class:`ReviewJobs`) porque leva de 1 a 3 minutos.
+A estrategia padrao e :class:`ProviderReviewer`, que usa o provedor de IA escolhido na aba IA (Claude ou Codex, pelo
+CLI ja logado na maquina, sem chave de API) com a resposta validada por JSON Schema. Sem provedor disponivel,
+:class:`UnavailableReviewer` explica o que falta. A avaliacao roda em segundo plano (:class:`ReviewJobs`) porque leva
+de 1 a 3 minutos.
 """
 from __future__ import annotations
 
 import hashlib
 import json
-import shutil
-import subprocess
-import tempfile
 import threading
 import time
 from abc import ABC, abstractmethod
-from pathlib import Path
 from typing import Callable, ClassVar
 
+#: Modelo e esforco padrao do Codex no feedback (o Claude usa o padrao do proprio provedor).
 DEFAULT_MODEL = "gpt-6-astra"
 DEFAULT_EFFORT = "medium"
 VERDICTS = ["strong_hire", "hire", "lean_hire", "lean_no_hire", "no_hire"]
@@ -142,49 +140,38 @@ class WriteupReviewer(ABC):
         """
 
 
-class CodexReviewer(WriteupReviewer):
-    """Avalia com o Codex CLI local (``codex exec`` com ``--output-schema``).
+class ProviderReviewer(WriteupReviewer):
+    """Avalia com um provedor de IA (:mod:`studio.ai.providers`): Claude ou Codex, com saida em JSON Schema.
 
-    :param model: modelo do Codex (ex.: ``gpt-6-astra``).
-    :param effort: esforco de raciocinio (``low``, ``medium``, ``high``...).
+    :param provider: provedor (Claude ou Codex).
+    :param model: modelo.
+    :param effort: esforco de raciocinio.
     :param timeout: segundos ate desistir.
-    :param executable: caminho do ``codex``; por padrao, o do ``PATH``.
     """
 
-    name = "codex"
+    name = "provider"
 
-    def __init__(self, model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT, timeout: float = 420,
-                 executable: str | None = None) -> None:
-        self.model, self.effort, self.timeout = model, effort, timeout
-        self.executable = executable or shutil.which("codex")
+    def __init__(self, provider, model: str, effort: str, timeout: float = 420) -> None:
+        self.provider, self.model, self.effort, self.timeout = provider, model, effort, timeout
 
     def available(self) -> tuple[bool, str]:
-        if not self.executable:
-            return False, "Codex CLI nao encontrado no PATH (instale com npm i -g @openai/codex e faca login)."
-        return True, f"Codex · {self.model} ({self.effort})"
+        ok, why = self.provider.available()
+        return (True, f"{self.provider.label} · {self.model} ({self.effort})") if ok else (False, why)
 
     def review(self, ex: dict, answer: str) -> dict:
-        ok, why = self.available()
-        if not ok:
-            raise ReviewError(why)
-        with tempfile.TemporaryDirectory(prefix="delta_review_") as tmp:
-            schema, out = Path(tmp) / "schema.json", Path(tmp) / "review.json"
-            schema.write_text(json.dumps(REVIEW_SCHEMA), encoding="utf-8")
-            cmd = [self.executable, "exec", "-m", self.model, "-c", f'model_reasoning_effort="{self.effort}"',
-                   "-s", "read-only", "--ephemeral", "--skip-git-repo-check", "--color", "never",
-                   "--output-schema", str(schema), "-o", str(out), "-C", tmp, "-"]
+        from studio.ai.providers import AIError
+
+        try:
+            result = self.provider.complete(build_prompt(ex, answer), schema=REVIEW_SCHEMA, model=self.model,
+                                            effort=self.effort, timeout=self.timeout)
+        except AIError as e:
+            raise ReviewError(str(e)) from None
+        data = result.data
+        if data is None:
             try:
-                proc = subprocess.run(cmd, input=build_prompt(ex, answer), capture_output=True, text=True,
-                                      encoding="utf-8", errors="replace", timeout=self.timeout)
-            except subprocess.TimeoutExpired:
-                raise ReviewError(f"o Codex nao respondeu em {self.timeout:.0f}s") from None
-            if not out.exists() or not out.read_text(encoding="utf-8").strip():
-                tail = (proc.stderr or proc.stdout or "").strip().splitlines()[-3:]
-                raise ReviewError("o Codex terminou sem avaliacao. " + " ".join(tail))
-            try:
-                data = json.loads(out.read_text(encoding="utf-8"))
-            except json.JSONDecodeError as e:
-                raise ReviewError(f"avaliacao em formato invalido: {e}") from None
+                data = json.loads(result.text)
+            except ValueError:
+                raise ReviewError("a avaliacao veio fora do formato esperado") from None
         return validate_review(data, len(ex.get("rubric") or []))
 
 
@@ -206,15 +193,18 @@ class UnavailableReviewer(WriteupReviewer):
         raise ReviewError(self.reason)
 
 
-def default_reviewer(settings: Callable[[str, str], str]) -> WriteupReviewer:
-    """Revisor configurado: Codex com o modelo e o esforco das configuracoes ``review_model``/``review_effort``.
+def default_reviewer() -> WriteupReviewer:
+    """Revisor configurado: o provedor de IA padrao (aba IA), com o modelo e o esforco dele.
 
-    :param settings: leitura de configuracao ``(chave, padrao) -> valor`` (normalmente :func:`studio.store.get_setting`).
-    :returns: a estrategia a usar.
+    :returns: a estrategia a usar; :class:`UnavailableReviewer` se o provedor nao estiver disponivel.
     """
-    codex = CodexReviewer(settings("review_model", DEFAULT_MODEL), settings("review_effort", DEFAULT_EFFORT))
-    ok, why = codex.available()
-    return codex if ok else UnavailableReviewer(why)
+    from studio.ai import providers, settings
+
+    name = settings.default_provider()
+    model, effort = settings.model_for(name)
+    reviewer = ProviderReviewer(providers.get(name), model, effort)
+    ok, why = reviewer.available()
+    return reviewer if ok else UnavailableReviewer(why)
 
 
 class ReviewJobs:

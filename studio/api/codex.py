@@ -3,16 +3,17 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Body, HTTPException
 
-from studio import codex_status, reviewers, store
+from studio import codex_status, store
+from studio.ai import settings as ai_settings
 from studio.api.deps import catalog, tr
 
 router = APIRouter(prefix="/api/codex")
 
 
 def _reviewer_settings() -> dict:
-    """Modelo e esforco configurados para o feedback de entrevistador."""
-    return {"model": store.get_setting("review_model", reviewers.DEFAULT_MODEL),
-            "effort": store.get_setting("review_effort", reviewers.DEFAULT_EFFORT)}
+    """Modelo e esforco configurados para o Codex (aba IA)."""
+    model, effort = ai_settings.model_for("codex")
+    return {"model": model, "effort": effort}
 
 
 @router.get("")
@@ -27,14 +28,9 @@ def codex(lang: str = "en", refresh: bool = False):
 
 @router.put("/settings")
 def codex_settings(body: dict = Body(...)):
-    """Escolhe o modelo e o esforco do feedback de entrevistador (validados contra os modelos da conta)."""
-    model, effort = body.get("model"), body.get("effort")
-    available = {m["slug"]: m for m in codex_status.status()["models"]}
-    if available and model not in available:
-        raise HTTPException(400, f"modelo indisponivel nesta conta: {model}")
-    efforts = available.get(model, {}).get("efforts") or ["low", "medium", "high"]
-    if effort not in efforts:
-        raise HTTPException(400, f"esforco {effort} nao existe para {model}; use {', '.join(efforts)}")
-    store.set_setting("review_model", model)
-    store.set_setting("review_effort", effort)
+    """Escolhe o modelo e o esforco do Codex (validados contra os modelos da conta); o mesmo da aba IA."""
+    try:
+        ai_settings.update({"codex": {"model": body.get("model"), "effort": body.get("effort")}})
+    except ValueError as e:
+        raise HTTPException(400, str(e)) from None
     return _reviewer_settings()

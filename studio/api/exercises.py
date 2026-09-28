@@ -122,7 +122,7 @@ def get_writeup(eid: str):
 
 def _reviewer() -> reviewers.WriteupReviewer:
     """Revisor configurado (Codex por padrao)."""
-    return reviewers.default_reviewer(store.get_setting)
+    return reviewers.default_reviewer()
 
 
 @router.get("/writeup/{eid}/review")
