@@ -691,7 +691,10 @@
     body.innerHTML = `<p style="margin:0 0 10px">Cada verificação (acerto ou erro, tempo e motivo), rascunho, resposta do quiz, texto, simulado e guia lido fica salvo em <code>${A.esc(info.path)}</code>, fora do git.</p>
       <p style="margin:0 0 12px">Backup automático diário em <code>${A.esc(info.backup_dir)}</code> (últimos 14 dias). ${last ? `Último: <b>${A.esc(last)}</b>.` : 'Nenhum ainda.'}</p>
       <div class="row"><a class="btn sm" href="/api/export" download>${A.icon('external')} Exportar progresso (JSON)</a>
-      <label class="btn ghost sm" style="cursor:pointer">Importar...<input type="file" accept="application/json,.json" id="import-file" hidden></label></div>`;
+      <label class="btn ghost sm" style="cursor:pointer">Importar...<input type="file" accept="application/json,.json" id="import-file" hidden></label>
+      ${window.chrome?.webview ? '<button class="btn ghost sm" data-native-open="data">Abrir pasta dos dados</button><button class="btn ghost sm" data-native-open="backups">Abrir backups</button>' : ''}</div>`;
+    /* no app nativo (Delta.exe, WebView2) a pagina pede ao app para abrir a pasta no Explorer */
+    body.querySelectorAll('[data-native-open]').forEach((b) => b.addEventListener('click', () => window.chrome.webview.postMessage(`open:${b.dataset.nativeOpen}`)));
     document.getElementById('import-file').addEventListener('change', async (event) => {
       const file = event.target.files[0];
       if (!file) return;

@@ -1,10 +1,13 @@
 # Arquitetura
 
-O delta é um app local: um servidor FastAPI que serve uma interface em JavaScript puro (sem build) e executa código
-em três motores. Tudo roda na máquina do usuário; a única dependência de rede é o CDN do editor Monaco e das fontes.
+O delta é um aplicativo nativo do Windows: o `Delta.exe` (WinForms) abre uma janela com a interface num WebView2 e
+sobe, sem janela, um servidor FastAPI que serve essa interface em JavaScript puro (sem build) e executa código em
+três motores. Tudo roda na máquina do usuário; a única dependência de rede é o CDN do editor Monaco e das fontes.
 
 ```mermaid
 flowchart LR
+    APP["Delta.exe<br/>janela nativa + WebView2<br/>Job Object"] -->|sobe e desliga| API
+    APP -->|mostra| UI
     UI["Interface<br/>app.js · views.js · study.js<br/>Monaco"] -->|HTTP JSON| API["FastAPI<br/>studio/server.py + studio/api/*"]
     API --> ENG{{"studio/engines<br/>registro de motores"}}
     ENG --> SQL["SqlEngine<br/>DuckDB em memória"]
@@ -46,6 +49,7 @@ flowchart LR
 | `studio/datagen.py` | gera os dados mockados com seed fixa em DuckDB e Parquet |
 | `studio/validate_content.py` | validação do conteúdo (ver [Conteúdo e qualidade](conteudo.md)) |
 | `studio/docs.py` | gera os catálogos desta pasta |
+| `launcher/Delta.cs` → `Delta.exe` | app nativo: janela WinForms com WebView2 (perfil em `data/studio/webview2`), tela de abertura, instalação na primeira vez, servidor (`start.ps1 -NoBrowser`) sem janela num Job Object com `KILL_ON_JOB_CLOSE`, instância única, links externos no navegador padrão, barra de título escura e a ponte `chrome.webview.postMessage("open:data|backups|logs")` para abrir pastas no Explorer |
 | `studio/static/` | interface: `app.js` (núcleo, roteador, editor, exercícios, Hoje), `views.js` (quiz, simulados, dados, progresso, Spark Lab, DataCamp), `study.js` (guias e biblioteca), `app.css` (tema Grafite) |
 
 ## Padrões de código

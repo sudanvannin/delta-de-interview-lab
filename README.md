@@ -39,18 +39,20 @@ semanas.
 
 ## Começar
 
-**Dois cliques no `Delta.exe`** (na pasta do projeto, ou no atalho *delta* da Área de Trabalho). Na primeira vez ele
-instala tudo sozinho (JDK portátil, `.venv`, PySpark, Delta, DuckDB); depois sobe o app e o JupyterLab e abre o
-navegador quando o servidor estiver pronto. **Fechar a janela desliga tudo**, inclusive o Spark (Java).
+O delta é um **aplicativo nativo do Windows**: dois cliques no **`Delta.exe`** (ou no atalho *delta* da Área de
+Trabalho e do Menu Iniciar) e ele abre na própria janela, sem navegador, com o ícone δ na barra de tarefas. Na
+primeira vez instala tudo sozinho (JDK portátil, `.venv`, PySpark, Delta, DuckDB). **Fechar a janela desliga tudo**,
+inclusive o Spark (Java).
 
-Pelo terminal, o equivalente é:
+Por dentro, o `Delta.exe` é um app WinForms com o delta num WebView2 (o motor do Edge que já vem no Windows 11) e o
+servidor rodando sem janela. Quem preferir o navegador ainda pode usar o terminal:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\start.ps1   # instala na primeira vez, abre o delta (8000) e o JupyterLab (8888)
+powershell -ExecutionPolicy Bypass -File .\start.ps1   # instala na primeira vez, abre o delta (8000) no navegador e o JupyterLab (8888)
 ```
 
-O Spark local liga em segundo plano (~30 s). Para recompilar o `Delta.exe` ou recriar o atalho:
-`powershell -ExecutionPolicy Bypass -File .\launcher\build.ps1 -Shortcut`. Detalhes em [docs/uso.md](docs/uso.md).
+Para recompilar o app ou recriar os atalhos: `powershell -ExecutionPolicy Bypass -File .\launcher\build.ps1 -Shortcut`.
+Detalhes em [docs/uso.md](docs/uso.md).
 
 ## Documentação
 
@@ -63,8 +65,8 @@ O Spark local liga em segundo plano (~30 s). Para recompilar o `Delta.exe` ou re
 ## Estrutura
 
 ```
-Delta.exe               lançador de dois cliques (instala, abre e desliga tudo)
-launcher/               código do lançador (Delta.cs), ícone e build.ps1
+Delta.exe               aplicativo nativo do Windows (janela própria com WebView2; instala, abre e desliga tudo)
+launcher/               código do app (Delta.cs), SDK do WebView2 (lib/), ícone e build.ps1
 studio/                 o app delta
   server.py             fábrica do app FastAPI (studio.server:app)
   api/                  routers por domínio (exercícios, quiz, plano, estudo, ...)

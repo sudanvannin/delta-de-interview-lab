@@ -1,20 +1,27 @@
 # Como usar
 
-## Abrir com dois cliques
+## Abrir o aplicativo
 
-Dê dois cliques no **`Delta.exe`**, na pasta do projeto, ou no atalho **delta** da Área de Trabalho (com o ícone δ).
+O delta é um **aplicativo nativo do Windows**. Dê dois cliques no **`Delta.exe`**, na pasta do projeto, ou no atalho
+**delta** da Área de Trabalho ou do Menu Iniciar (ícone δ). Ele abre na própria janela, sem navegador.
 
-- **Na primeira vez** ele instala tudo sozinho: baixa um JDK 21 portátil (o Java do sistema não é alterado),
-  `winutils`/`hadoop.dll`, cria o `.venv`, instala PySpark 4, Delta Lake 4, DuckDB e o resto das dependências e roda um
-  teste rápido do Spark. Leva alguns minutos e precisa de internet só dessa vez.
-- **Depois**, sobe o app e o JupyterLab e abre o navegador assim que o servidor responde (uns 10 segundos).
-- **Se o delta já estiver aberto**, só abre o navegador de novo.
-- **Fechar a janela do delta desliga tudo**: app, JupyterLab e o Spark local (Java). Nada fica rodando escondido,
-  porque os processos ficam presos a um Job Object do Windows.
+- **Na primeira vez** o app abre a instalação numa janela do PowerShell: baixa um JDK 21 portátil (o Java do sistema
+  não é alterado), `winutils`/`hadoop.dll`, cria o `.venv`, instala PySpark 4, Delta Lake 4, DuckDB e o resto das
+  dependências e roda um teste rápido do Spark. Leva alguns minutos e precisa de internet só dessa vez.
+- **Depois**, o app mostra uma tela de abertura enquanto o servidor sobe (uns 10 segundos) e entra direto no delta.
+  O servidor e o JupyterLab rodam sem janela; o log fica em `data/studio/logs/desktop.log`.
+- **Se o delta já estiver aberto**, abrir de novo só traz a janela para a frente.
+- **Fechar a janela desliga tudo**: servidor, JupyterLab e o Spark local (Java). Nada fica rodando escondido, porque
+  os processos ficam presos a um Job Object do Windows.
+- **Coisas de app**: barra de título escura, tamanho e posição da janela lembrados, links externos (biblioteca,
+  documentação, JupyterLab) abrindo no navegador padrão, downloads (exportar progresso) e seletor de arquivos
+  (importar) nativos, e, no painel *Seus dados*, botões que abrem as pastas de dados e de backups no Explorer.
 
-Pelo terminal, o equivalente é `powershell -ExecutionPolicy Bypass -File .\start.ps1` (só a instalação:
-`.\setup.ps1`). O `Delta.exe` é gerado por `launcher\build.ps1` com o compilador C# que já vem no Windows; rode
-`powershell -ExecutionPolicy Bypass -File .\launcher\build.ps1 -Shortcut` para recompilar e recriar o atalho.
+Por dentro, o `Delta.exe` é um app WinForms com o delta num WebView2 (o motor do Edge, que já vem no Windows 11; sem
+ele, o app cai para o navegador padrão). É gerado por `launcher\build.ps1` com o compilador C# do Windows e o SDK do
+WebView2 (`launcher\lib`); rode `powershell -ExecutionPolicy Bypass -File .\launcher\build.ps1 -Shortcut` para
+recompilar e recriar os atalhos. Pelo terminal, `powershell -ExecutionPolicy Bypass -File .\start.ps1` abre o delta no
+navegador, como antes (só a instalação: `.\setup.ps1`).
 
 - **delta** em http://localhost:8000
 - **JupyterLab** (trilha de notebooks do Spark Lab) em http://localhost:8888
