@@ -11,11 +11,15 @@ semanas.
 
 | | |
 |---|---|
-| **121 exercícios** | SQL (40), Python (23), Spark (20), ETL/ELT (10), Modelagem (8), System Design (8), Comportamental (12). Enunciados em inglês, com tradução para português em um clique. |
-| **Correção automática** | SQL no DuckDB, Python em processo isolado com testes escondidos, Spark 4 local com Delta Lake (inclusive inspeção do plano físico). ETL testa o estado final das tabelas e roda duas vezes para provar idempotência. |
-| **40 guias de estudo** | Em português, com 64 exemplos executáveis, pontos para a entrevista, pegadinhas e **175 referências** a artigos originais (MapReduce, Spark, Delta, Dataflow, Kafka), livros (Kleppmann, Kimball, Akidau, Ramalho) e textos de engenharia (Google SRE, Amazon Builders' Library, Winand). |
-| **Biblioteca curada** | 127 recursos com autor e link verificado. |
-| **Plano diário** | 4 semanas (SQL/modelagem, Spark/ETL, system design, simulados). O estudo do dia segue o que você errou. |
+| **141 exercícios** | SQL (40), Python (23), Spark (20), Streaming (8), ETL/ELT (10), Modelagem (8), System Design (14), Comportamental (18). Enunciados em inglês, com tradução para português em um clique. |
+| **Correção automática** | SQL no DuckDB, Python em processo isolado com testes escondidos, Spark 4 local com Delta Lake (inclusive inspeção do plano físico) e Structured Streaming de verdade (watermark, dados atrasados, dedupe, `foreachBatch`, checkpoint). ETL testa o estado final das tabelas e roda duas vezes para provar idempotência. |
+| **Apoio de IA em todas as telas** | Botão **IA** no topo, com Claude ou Codex (os CLIs já logados na máquina, sem chave de API): dica sem entregar a solução, explicação do erro da verificação, revisão de código, explicação do quiz, perguntas sobre guias, debrief de simulado, coach do dia, perguntas de entrevista sobre uma tabela e chat livre com o contexto da tela. |
+| **Feedback de entrevistador** | System design e comportamental avaliados pela IA escolhida: veredito, nota, cada item da rubrica, o que faltou e perguntas de follow-up. |
+| **45 guias de estudo** | Em português, com 71 exemplos executáveis, pontos para a entrevista, pegadinhas e **204 referências** a artigos originais (MapReduce, Spark, Delta, Dataflow, Kafka, CUPED), especificações (Delta, Iceberg), livros (Kleppmann, Kimball, Akidau, Kohavi, Ramalho), leis (LGPD, GDPR) e textos de engenharia (Google SRE, Amazon Builders' Library, Uber, Winand). |
+| **Biblioteca curada** | 160 recursos com autor, todos testados na web (`validate_content --links`: HTTP 200 e título da página coerente). |
+| **Abas IA e Codex** | Provedor padrão, modelo e esforço de cada um, histórico de pedidos; conta, plano e quanto resta da cota do Codex (lidos dos arquivos locais, sem gastar cota). |
+| **Plano diário** | 4 semanas (SQL/modelagem, Spark/Streaming/ETL, system design, simulados), com revisão espaçada do que você já acertou (3, 7, 21 e 60 dias). O estudo do dia segue o que você errou e os seus pontos fracos. |
+| **Seu progresso** | Cada acerto e erro fica salvo localmente, com backup diário automático e exportar/importar. |
 | **Simulados** | Loops cronometrados por empresa, com placar. |
 | **Quiz de teoria** | 70 perguntas em 6 decks, com explicação e revisão dos erros. |
 | **Dados mockados** | 28 tabelas (~250 mil linhas) de e-commerce, rede social, corridas, hospedagem, streaming, anúncios, RH e ETL bruto, com as armadilhas de propósito. |
@@ -55,8 +59,12 @@ O Spark local liga em segundo plano (~30 s na primeira vez). Detalhes em [docs/u
 
 ```
 studio/                 o app delta
-  server.py             API (FastAPI)
+  server.py             fábrica do app FastAPI (studio.server:app)
+  api/                  routers por domínio (exercícios, quiz, plano, estudo, ...)
+  engines/              motores de execução (Strategy): SQL, Python, Spark, texto
   runners/              DuckDB, Python isolado, worker Spark
+  planner.py            plano de 4 semanas e guia do dia
+  plan_items.py         tipos de item do plano (Strategy)
   content/              exercícios, traduções, guias, biblioteca, quiz, simulados (YAML)
   static/               interface (JS puro + Monaco)
   datagen.py            dados mockados com seed fixa
@@ -70,9 +78,10 @@ docs/                   documentação
 ## Testes e validação
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests/test_studio.py -q        # 96 testes do app
+.venv\Scripts\python.exe -m pytest tests/test_studio.py -q        # testes do app
 .venv\Scripts\python.exe -m studio.validate_content --spark       # todos os exercícios, inclusive Spark
 .venv\Scripts\python.exe -m studio.validate_content --guides      # guias (roda os exemplos) e biblioteca
+.venv\Scripts\python.exe -m studio.validate_content --links       # testa na web cada link da biblioteca
 .venv\Scripts\python.exe -m pytest tests/test_solutions.py        # soluções do Spark Lab (lento)
 ```
 

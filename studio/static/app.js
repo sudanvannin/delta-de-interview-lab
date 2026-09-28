@@ -28,8 +28,42 @@ const S = { boot: null, status: null, cleanups: [], timer: null, mock: null, tod
 try { S.lang = localStorage.getItem('onsite.lang') === 'pt' ? 'pt' : 'en'; } catch { /* sem storage */ }
 const LEVEL = { easy: 'Facil', medium: 'Medio', hard: 'Dificil' };
 const LEVEL_PT = { easy: 'Fácil', medium: 'Médio', hard: 'Difícil' };
-const ENGINE_LABEL = { sql: 'DuckDB SQL', python: 'Python 3.12', spark: 'PySpark 4.0', text: 'Markdown' };
-const TRACK_ICON = { sql: 'sql', python: 'python', spark: 'spark', etl: 'etl', modeling: 'modeling', design: 'design', behavioral: 'behavioral' };
+
+/* ------------------------------------------------------------------ motores de execucao (Strategy)
+ * Espelha studio/engines no servidor. Cada motor diz como aparece (label, linguagem do editor, nota do enunciado)
+ * e como se comporta (executa codigo? runtime pesado com estado proprio? aba de plano?). As telas perguntam ao
+ * motor em vez de testar o nome dele. Campos opcionais: note(ex), state(), ready(), waitHtml(). */
+const NOTE = (html) => `<p class="dim" style="font-size:12.5px">${html}</p>`;
+const ENGINES = {
+  sql: {
+    label: 'DuckDB SQL', monaco: 'sql', executes: true,
+    note: (ex) => NOTE(`Dialeto DuckDB (parecido com PostgreSQL). Cada execução começa num banco limpo com as tabelas mockadas; ${ex.check_mode === 'state' ? 'a verificação consulta as tabelas que o seu script criar' : 'a verificação compara o resultado do último SELECT (nomes de coluna não importam, ordem das colunas sim' + (ex.ordered ? ', ordem das linhas também' : '') + ')'}.`),
+  },
+  python: {
+    label: 'Python 3.12', monaco: 'python', executes: true,
+    note: () => NOTE('Python 3.12, só biblioteca padrão. <b>Executar</b> roda o arquivo (o bloco <code>if __name__ == "__main__"</code> também). <b>Verificar</b> roda os testes escondidos.'),
+  },
+  spark: {
+    label: 'PySpark 4.0', monaco: 'python', executes: true, heavy: true, planTab: true,
+    note: () => NOTE('Spark local de verdade. Prontos no editor: <code>spark</code>, <code>F</code> (functions), <code>W</code> (Window), <code>T</code> (types), <code>WORK</code> (pasta temporária) e cada tabela como DataFrame (<code>orders</code>, <code>trips</code>...). Atribua o DataFrame final a <code>result</code>.'),
+    state() {
+      const sp = S.status.spark || { state: 'off' };
+      return {
+        led: { ready: 'ok', busy: 'busy', starting: 'starting', error: 'error' }[sp.state] || '',
+        label: { ready: 'pronto', busy: 'executando', starting: `iniciando (${Math.round(sp.elapsed || 0)}s)`, error: 'erro', off: 'desligado' }[sp.state] || 'desligado',
+      };
+    },
+    ready: () => S.status?.spark?.state === 'ready',
+    waitHtml: () => sparkWaitHtml(),
+  },
+  text: { label: 'Markdown', monaco: 'markdown', executes: false, prose: true },
+};
+/** Estrategia do motor pelo nome (SQL quando desconhecido). */
+const engineOf = (name) => ENGINES[name] || ENGINES.sql;
+const ENGINE_LABEL = Object.fromEntries(Object.entries(ENGINES).map(([k, e]) => [k, e.label]));
+/** HTML de espera enquanto o motor trabalha: o do proprio motor (Spark mostra a subida da JVM) ou um spinner. */
+const waitHtml = (engine, label) => engineOf(engine).waitHtml?.() ?? `<div class="empty">${spinner(label)}</div>`;
+const TRACK_ICON = { sql: 'sql', python: 'python', spark: 'spark', streaming: 'mocks', etl: 'etl', modeling: 'modeling', design: 'design', behavioral: 'behavioral' };
 
 /* ------------------------------------------------------------------ icones (24x24, traco) */
 const ICONS = {
@@ -45,6 +79,8 @@ const ICONS = {
   theory: '<path d="M2 8.5l10-5 10 5-10 5z"/><path d="M6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5M22 8.5v6"/>',
   mocks: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2h5M12 2v3"/>',
   playground: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
+  ai: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
+  codex: '<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M8.5 10l2.5 2-2.5 2M12.5 14h3"/>',
   data: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/>',
   sparklab: '<path d="M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5z"/><path d="M9 3v18M12.5 8h3M12.5 12h3"/>',
   datacamp: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M10 8.5v7l6-3.5z"/>',
@@ -201,8 +237,6 @@ function setupMonaco(monaco) {
   });
 }
 
-function langOf(engine) { return engine === 'sql' ? 'sql' : engine === 'text' ? 'markdown' : 'python'; }
-
 async function createEditor(host, { value = '', engine = 'sql', onChange, onRun, onCheck, readOnly = false } = {}) {
   const monaco = await loadMonaco();
   if (!host.isConnected) return null;
@@ -218,14 +252,15 @@ async function createEditor(host, { value = '', engine = 'sql', onChange, onRun,
     });
     return { getValue: () => ta.value, setValue: (v) => { ta.value = v; }, focus: () => ta.focus(), dispose() {}, layout() {}, fallback: true };
   }
+  const prose = !!engineOf(engine).prose;
   const ed = monaco.editor.create(host, {
-    value, language: langOf(engine), theme: 'onsite', automaticLayout: true, readOnly,
+    value, language: engineOf(engine).monaco, theme: 'onsite', automaticLayout: true, readOnly,
     fontFamily: '"Geist Mono", Consolas, monospace', fontSize: 13.5, lineHeight: 21, fontLigatures: true,
     minimap: { enabled: false }, scrollBeyondLastLine: false, padding: { top: 14, bottom: 14 }, tabSize: 4,
     renderLineHighlight: 'all', smoothScrolling: !matchMedia('(prefers-reduced-motion: reduce)').matches,
-    cursorBlinking: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'solid' : 'smooth', wordWrap: engine === 'text' ? 'on' : 'off',
-    bracketPairColorization: { enabled: true }, guides: { indentation: true }, quickSuggestions: engine !== 'text',
-    suggest: { showWords: engine === 'text' }, stickyScroll: { enabled: false },
+    cursorBlinking: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'solid' : 'smooth', wordWrap: prose ? 'on' : 'off',
+    bracketPairColorization: { enabled: true }, guides: { indentation: true }, quickSuggestions: !prose,
+    suggest: { showWords: prose }, stickyScroll: { enabled: false },
   });
   ed.onDidChangeModelContent(() => onChange && onChange(ed.getValue()));
   if (onRun) ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => onRun());
@@ -299,7 +334,7 @@ function renderNav() {
     { label: 'Trilhas', items: tracks.map((t) => [TRACK_ICON[t.id], t.title, `#/track/${t.id}`, `${t.done}/${t.total}`]) },
     { label: 'Estudo', items: [['study', 'Guias e biblioteca', '#/study', S.boot.study ? `${S.boot.study.read}/${S.boot.study.total}` : '']] },
     { label: 'Treino', items: [['theory', 'Teoria', '#/quiz', `${S.boot.decks.reduce((a, d) => a + d.count, 0)}`], ['mocks', 'Simulados', '#/mocks'], ['playground', 'Playground', '#/playground'], ['data', 'Dados', '#/data']] },
-    { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp']] },
+    { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp'], ['ai', 'IA', '#/ai'], ['codex', 'Codex', '#/codex']] },
   ];
   $('#nav').innerHTML = groups.map((g) => `
     <div class="nav-group"><div class="nav-label">${g.label}</div>
@@ -334,12 +369,8 @@ async function refreshHud(todayData) {
 
 function engineState(engine) {
   if (!S.status) return { led: '', label: 'aguardando status' };
-  if (engine !== 'spark') return { led: 'ok', label: 'pronto' };
-  const sp = S.status.spark || { state: 'off' };
-  return {
-    led: { ready: 'ok', busy: 'busy', starting: 'starting', error: 'error' }[sp.state] || '',
-    label: { ready: 'pronto', busy: 'executando', starting: `iniciando (${Math.round(sp.elapsed || 0)}s)`, error: 'erro', off: 'desligado' }[sp.state] || 'desligado',
-  };
+  const e = engineOf(engine);
+  return e.state ? e.state() : { led: 'ok', label: 'pronto' };
 }
 function engineBadge(engine) {
   const state = engineState(engine);
@@ -407,6 +438,49 @@ function renderMockBar() {
   };
 }
 
+/* ------------------------------------------------------------------ tipos de item do plano (Strategy)
+ * Espelha studio/plan_items.py: cada tipo sabe seu rotulo, a linha de detalhes e o que abrir ao clicar. */
+const PLAN_KINDS = {
+  exercise: {
+    label: (it) => trackOf(it.track)?.short || it.track,
+    meta: (it) => `${levelChip(it.level)}${companyChips(it.companies, 2)}${it.review ? '<span class="chip">revisão</span>' : ''}`,
+    open: (it) => { location.hash = `#/ex/${encodeURIComponent(it.ref)}`; },
+  },
+  review: {
+    label: () => 'Revisão',
+    meta: (it) => `${levelChip(it.level)}<span>${it.relapse ? 'Você errou depois de ter acertado: refaça hoje' : `Refazer do zero · ${it.stage}ª revisão · acertou em ${esc(new Date(`${it.last_pass}T12:00:00`).toLocaleDateString('pt-BR'))}`}</span>`,
+    open: (it) => { location.hash = `#/review/${encodeURIComponent(it.ref)}`; },
+  },
+  quiz: {
+    label: () => 'Teoria',
+    meta: (it) => `<span class="tnum">${Math.min(it.progress || 0, it.size)}/${it.size} respondidas</span>`,
+    open: (it) => { location.hash = `#/quiz/${it.ref}`; },
+  },
+  guide: {
+    label: () => 'Estudo',
+    meta: (it) => `<span>${esc(it.reason || 'Guia de estudo')}</span>`,
+    open: (it) => { location.hash = `#/guide/${encodeURIComponent(it.ref)}`; },
+  },
+  mock: {
+    label: () => 'Simulado',
+    meta: () => '<span>Loop cronometrado</span>',
+    open: () => { location.hash = '#/mocks'; },
+  },
+  sparklab: {
+    label: () => 'Spark Lab',
+    meta: () => '<span>Notebook no JupyterLab (exercícios corrigidos por check())</span>',
+    open: (it) => window.open(it.notebook, '_blank', 'noopener'),
+  },
+  datacamp: {
+    label: () => 'DataCamp',
+    meta: (it) => (it.course ? `<span>${esc(it.course.title)}</span><span class="chip">${esc(it.course.area)}</span>` : '<span>Escolha um curso na aba DataCamp</span>'),
+    open: () => { location.hash = '#/datacamp'; },
+  },
+};
+const PLAN_KIND_FALLBACK = { label: (it) => it.kind, meta: () => '', open: () => {} };
+/** Estrategia do tipo do item (tipos desconhecidos so exibem o nome). */
+const planKind = (it) => PLAN_KINDS[it.kind] || PLAN_KIND_FALLBACK;
+
 /* ------------------------------------------------------------------ HOJE */
 async function viewToday() {
   crumbs(['Hoje']);
@@ -418,18 +492,11 @@ async function viewToday() {
   const weekNum = Math.min(ph.week, 4);
   const dayLabel = new Date(`${t.day}T12:00:00`).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' });
   const pct = t.total ? Math.round((100 * t.done) / t.total) : 0;
-  const kindLabel = (it) => (it.kind === 'exercise' ? (trackOf(it.track)?.short || it.track) : { quiz: 'Teoria', datacamp: 'DataCamp', mock: 'Simulado', sparklab: 'Spark Lab', guide: 'Estudo' }[it.kind]);
   const itemHtml = (it) => {
-    let meta = '';
-    if (it.kind === 'exercise') meta = `${levelChip(it.level)}${companyChips(it.companies, 2)}${it.review ? '<span class="chip">revisão</span>' : ''}`;
-    if (it.kind === 'quiz') meta = `<span class="tnum">${Math.min(it.progress || 0, it.size)}/${it.size} respondidas</span>`;
-    if (it.kind === 'datacamp') meta = it.course ? `<span>${esc(it.course.title)}</span><span class="chip">${esc(it.course.area)}</span>` : '<span>Escolha um curso na aba DataCamp</span>';
-    if (it.kind === 'mock') meta = '<span>Loop cronometrado</span>';
-    if (it.kind === 'sparklab') meta = '<span>Notebook no JupyterLab (exercícios corrigidos por check())</span>';
-    if (it.kind === 'guide') meta = `<span>${esc(it.reason || 'Guia de estudo')}</span>`;
+    const kind = planKind(it);
     return `<div class="plan-item ${it.done ? 'done' : ''}" data-key="${esc(it.key)}">
       <button class="check" title="Marcar como feito" data-check="${esc(it.key)}">${icon('check')}</button>
-      <div><div class="pi-title">${esc(it.title)}</div><div class="pi-meta"><span class="pi-kind k-${it.kind}">${esc(kindLabel(it))}</span>${meta}</div></div>
+      <div><div class="pi-title">${esc(it.title)}</div><div class="pi-meta"><span class="pi-kind k-${esc(it.kind)}">${esc(kind.label(it))}</span>${kind.meta(it)}</div></div>
       <div class="pi-right"><span>${it.minutes} min</span>${icon('right')}</div>
     </div>`;
   };
@@ -481,12 +548,7 @@ async function viewToday() {
     const it = t.items.find((x) => x.key === row.dataset.key);
     row.addEventListener('click', (e) => {
       if (e.target.closest('[data-check]')) return;
-      if (it.kind === 'exercise') location.hash = `#/ex/${encodeURIComponent(it.ref)}`;
-      else if (it.kind === 'quiz') location.hash = `#/quiz/${it.ref}`;
-      else if (it.kind === 'datacamp') location.hash = '#/datacamp';
-      else if (it.kind === 'mock') location.hash = '#/mocks';
-      else if (it.kind === 'sparklab') window.open(it.notebook, '_blank', 'noopener');
-      else if (it.kind === 'guide') location.hash = `#/guide/${encodeURIComponent(it.ref)}`;
+      planKind(it).open(it);
     });
   });
   $$('[data-check]', V).forEach((b) => b.addEventListener('click', async () => {
@@ -556,10 +618,7 @@ function problemHead(ex) {
 }
 
 function engineNote(ex) {
-  if (ex.engine === 'sql') return `<p class="dim" style="font-size:12.5px">Dialeto DuckDB (parecido com PostgreSQL). Cada execução começa num banco limpo com as tabelas mockadas; ${ex.check_mode === 'state' ? 'a verificação consulta as tabelas que o seu script criar' : 'a verificação compara o resultado do último SELECT (nomes de coluna não importam, ordem das colunas sim' + (ex.ordered ? ', ordem das linhas também' : '') + ')'}.</p>`;
-  if (ex.engine === 'spark') return '<p class="dim" style="font-size:12.5px">Spark local de verdade. Prontos no editor: <code>spark</code>, <code>F</code> (functions), <code>W</code> (Window), <code>T</code> (types), <code>WORK</code> (pasta temporária) e cada tabela como DataFrame (<code>orders</code>, <code>trips</code>...). Atribua o DataFrame final a <code>result</code>.</p>';
-  if (ex.engine === 'python') return '<p class="dim" style="font-size:12.5px">Python 3.12, só biblioteca padrão. <b>Executar</b> roda o arquivo (o bloco <code>if __name__ == "__main__"</code> também). <b>Verificar</b> roda os testes escondidos.</p>';
-  return '';
+  return engineOf(ex.engine).note?.(ex) || '';
 }
 
 function studyTab(ex) {
@@ -625,7 +684,7 @@ function renderProblemTab(ex, tab, body) {
       return;
     }
     const sol = S.solutions[ex.id];
-    const lang = ex.engine === 'sql' ? 'sql' : 'python';
+    const lang = engineOf(ex.engine).monaco;
     body.innerHTML = `<div class="md"><div class="row" style="justify-content:space-between"><h3>Solução de referência</h3><button class="btn sm" id="use-sol">${icon('copy')} Copiar para o editor</button></div>
       <pre><code class="language-${lang}">${esc(sol.solution)}</code></pre>
       ${sol.explain_html ? `<h3>Como pensar</h3>${sol.explain_html}` : ''}</div>`;
@@ -646,7 +705,7 @@ function wireTabs(container, onTab) {
 function consoleHtml(engine) {
   return `<div class="console"><div class="tabs" id="ctabs">
       <button class="tab on" data-c="result">Resultado</button><button class="tab" data-c="output">Saída</button>
-      <button class="tab" data-c="check">Verificação</button>${engine === 'spark' ? '<button class="tab" data-c="plan">Plano</button>' : ''}
+      <button class="tab" data-c="check">Verificação</button>${engineOf(engine).planTab ? '<button class="tab" data-c="plan">Plano</button>' : ''}
       <span class="console-status" id="cstat"></span></div>
     <div class="console-body" id="cbody"></div></div>`;
 }
@@ -662,6 +721,11 @@ function makeConsole(engine) {
   wireTabs($('#ctabs'), show);
   show('result');
   return { state, show, set(tab, html, focus = false) { state[tab] = html; if (focus || state.cur === tab) show(tab); }, status(txt) { const s = $('#cstat'); if (s) s.innerHTML = txt; } };
+}
+
+/** Botao que abre o painel de IA com uma tarefa (ai.js cuida do clique). ``from`` pega o contexto do estado da tela. */
+function aiButton(task, title, { from = '', payload = {} } = {}) {
+  return `<div class="ai-inline"><button class="btn sm" data-ai-task="${task}" data-ai-title="${esc(title)}" data-ai-from="${from}" data-ai-payload='${esc(JSON.stringify(payload))}'>${icon('study')} ${esc(title)}</button></div>`;
 }
 
 function verdictHtml(res, engine) {
@@ -690,12 +754,13 @@ function sparkWaitHtml() {
 
 async function runEngine({ engine, code, id, cons, buttons }) {
   buttons.forEach((b) => { b.disabled = true; });
-  cons.set('result', engine === 'spark' ? sparkWaitHtml() : `<div class="empty">${spinner('Executando...')}</div>`, true);
-  const wait = engine === 'spark' ? setInterval(() => cons.state.cur === 'result' && cons.set('result', sparkWaitHtml()), 1000) : null;
+  cons.set('result', waitHtml(engine, 'Executando...'), true);
+  const wait = engineOf(engine).heavy ? setInterval(() => cons.state.cur === 'result' && cons.set('result', waitHtml(engine, 'Executando...')), 1000) : null;
   try {
     const res = await api.post('/api/run', { id, engine, code });
+    S.lastRun = { engine, code, result: res };
     let main;
-    if (!res.ok) main = `<pre class="out err">${esc(res.error)}</pre>`;
+    if (!res.ok) main = `<pre class="out err">${esc(res.error)}</pre>${aiButton('playground.explain', 'Explicar o erro com IA', { from: 'lastRun' })}`;
     else if (res.result) main = renderTable(res.result, { ms: res.ms });
     else if (res.text) main = `<pre class="out">${esc(res.text)}</pre>`;
     else main = `<div class="empty">${esc(res.notice || 'Executado.')}${res.ms != null ? ` <span class="mono">(${fmtMs(res.ms)})</span>` : ''}</div>`;
@@ -714,14 +779,16 @@ async function runEngine({ engine, code, id, cons, buttons }) {
   }
 }
 
-async function viewExercise(rawId) {
+/** Tela do exercicio. Com ``review``, e uma revisao espacada: o editor comeca do codigo inicial (o rascunho antigo
+ * fica guardado ate voce digitar) para refazer sem olhar. */
+async function viewExercise(rawId, { review = false } = {}) {
   const id = decodeURIComponent(rawId);
   const ex = await api.get(`/api/exercise/${encodeURIComponent(id)}`);
   if (!S.boot) await refreshBoot();
   const tr = trackOf(ex.track);
-  crumbs([{ label: tr?.title || ex.track, href: `#/track/${ex.track}` }, ex.title]);
+  crumbs([{ label: tr?.title || ex.track, href: `#/track/${ex.track}` }, review ? `Revisão · ${ex.title}` : ex.title]);
   markNav();
-  if (ex.engine === 'text') return viewTextExercise(ex);
+  if (!engineOf(ex.engine).executes) return viewTextExercise(ex);
   V.classList.add('full');
   const tabs = [['prompt', 'Enunciado'], ...(ex.tables.length ? [['tables', 'Tabelas', ex.tables.length]] : []), ['hints', 'Dicas', ex.hints.length], ...studyTab(ex), ['solution', 'Solução']];
   V.innerHTML = `<div class="ex-layout" id="exl">${problemPane(ex, tabs)}<div class="gutter" id="gut"></div>
@@ -733,6 +800,7 @@ async function viewExercise(rawId) {
         ${ex.prev ? `<a class="btn ghost sm" href="#/ex/${encodeURIComponent(ex.prev)}" title="Anterior">${icon('left')}</a>` : ''}${ex.next ? `<a class="btn ghost sm" href="#/ex/${encodeURIComponent(ex.next)}" title="Próximo">${icon('right')}</a>` : ''}
         <button class="btn ghost sm" id="b-reset" title="Voltar ao código inicial" aria-label="Voltar ao código inicial">${icon('reset')}</button>
         <button class="btn sm" id="b-timer" title="Cronômetro com o tempo de entrevista">${icon('mocks')} ${ex.minutes}m</button>
+        <button class="btn sm" data-ai-task="exercise.hint" data-ai-title="Dica" data-ai-from="editor" data-ai-payload='${esc(JSON.stringify({ exercise_id: ex.id }))}' title="Dica da IA sem entregar a solução">${icon('study')}<span class="lbl">Dica IA</span></button>
         <button class="btn" id="b-run" title="Executar (Ctrl+Enter)">${icon('play')}<span class="lbl">Executar</span></button>
         <button class="btn primary" id="b-check" title="Verificar (Ctrl+Shift+Enter)">${icon('check')}<span class="lbl">Verificar</span></button>
       </div>
@@ -754,10 +822,14 @@ async function viewExercise(rawId) {
   const run = () => runEngine({ engine: ex.engine, code: S.editor.getValue(), id: ex.id, cons, buttons: [btnRun, btnCheck] });
   const check = async () => {
     btnRun.disabled = btnCheck.disabled = true;
-    cons.set('check', ex.engine === 'spark' ? sparkWaitHtml() : `<div class="empty">${spinner('Corrigindo...')}</div>`, true);
+    cons.set('check', waitHtml(ex.engine, 'Corrigindo...'), true);
     try {
-      const res = await api.post('/api/check', { id: ex.id, code: S.editor.getValue() });
-      cons.set('check', verdictHtml(res, ex.engine), true);
+      const code = S.editor.getValue();
+      const res = await api.post('/api/check', { id: ex.id, code });
+      S.lastCheck = { exercise_id: ex.id, code, result: res };
+      cons.set('check', verdictHtml(res, ex.engine) + (res.passed
+        ? aiButton('exercise.review_code', 'Revisar meu código com IA', { from: 'editor', payload: { exercise_id: ex.id } })
+        : aiButton('exercise.explain_error', 'Explicar o erro com IA', { from: 'lastCheck' })), true);
       cons.status(res.passed ? '<span style="color:var(--ok)">aprovado</span>' : '<span style="color:var(--bad)">reprovado</span>');
       $('#ex-state').className = `state ${res.passed ? 'done' : ex.state === 'done' ? 'done' : 'tried'}`;
       if (res.passed) {
@@ -771,7 +843,7 @@ async function viewExercise(rawId) {
       cons.set('check', `<pre class="out err">${esc(e.message)}</pre>`, true);
     } finally { btnRun.disabled = btnCheck.disabled = false; }
   };
-  S.editor = await createEditor($('#editor'), { value: ex.draft ?? ex.starter, engine: ex.engine, onChange: saveDraft, onRun: run, onCheck: check });
+  S.editor = await createEditor($('#editor'), { value: review ? ex.starter : (ex.draft ?? ex.starter), engine: ex.engine, onChange: saveDraft, onRun: run, onCheck: check });
   if (!S.editor) return;
   onCleanup(() => { S.editor?.dispose(); S.editor = null; });
   btnRun.onclick = run;
@@ -781,16 +853,37 @@ async function viewExercise(rawId) {
   const keys = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.target.closest('.monaco-editor, textarea')) { e.preventDefault(); (e.shiftKey ? check : run)(); } };
   window.addEventListener('keydown', keys);
   onCleanup(() => window.removeEventListener('keydown', keys));
-  if (ex.engine === 'spark' && S.status?.spark?.state !== 'ready') cons.status('Spark ligando...');
+  const eng = engineOf(ex.engine);
+  if (eng.heavy && !eng.ready()) cons.status(`${eng.label} ligando...`);
+  if (review) {
+    cons.status('Revisão: refaça sem olhar a solução');
+    toast('<b>Revisão espaçada.</b> O editor começou do zero; tente resolver sem abrir a solução.');
+  }
   S.editor.focus();
 }
 
 /* ------------------------------------------------------------------ EXERCICIO (texto: design, comportamental, modelagem conceitual) */
+/* Feedback de entrevistador (studio/reviewers.py): veredito, rubrica item a item, lacunas e follow-ups. */
+const VERDICT = { strong_hire: ['Strong hire', 'var(--ok)'], hire: ['Hire', 'var(--ok)'], lean_hire: ['Lean hire', 'var(--medium)'], lean_no_hire: ['Lean no hire', 'var(--bad)'], no_hire: ['No hire', 'var(--bad)'] };
+const MET = { yes: ['Cobriu', 'var(--ok)', 'check'], partial: ['Parcial', 'var(--medium)', 'eye'], no: ['Faltou', 'var(--bad)', 'x'] };
+function reviewHtml(last, stale) {
+  const r = last.review;
+  const [verdict, color] = VERDICT[r.verdict] || [r.verdict, 'var(--text)'];
+  const list = (title, items) => (items?.length ? `<h3>${title}</h3><ul>${items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '');
+  return `<div class="md">
+    <div class="row" style="justify-content:space-between;align-items:baseline"><h3 style="margin:0;color:${color}">${esc(verdict)} · ${r.score}/5</h3><span class="dim" style="font-size:12px">${esc(last.model)} · ${esc(ago(last.ts))}</span></div>
+    ${stale ? '<p class="dim" style="font-size:12.5px">Sua resposta mudou depois deste feedback. Peça de novo para avaliar a versão atual.</p>' : ''}
+    <p>${esc(r.summary)}</p>
+    <h3>Rubrica</h3><div class="rubric">${r.rubric.map((it) => { const [label, c, ic] = MET[it.met] || MET.no; return `<div style="display:grid;grid-template-columns:auto 1fr;gap:8px;padding:6px 0"><span title="${label}" style="color:${c}">${icon(ic)}</span><div><b style="font-weight:600">${esc(it.item)}</b><div class="dim" style="font-size:12.5px">${esc(it.comment)}</div></div></div>`; }).join('')}</div>
+    ${list('Pontos fortes', r.strengths)}${list('O que faltou', r.missing)}${list('Perguntas de follow-up (treine a resposta)', r.follow_ups)}${list('Próximos passos', r.next_steps)}
+  </div>`;
+}
+
 async function viewTextExercise(ex) {
   V.classList.add('full');
   const w = ex.writeup || {};
-  const state = { content: w.content ?? ex.template ?? '', rubric: new Set(w.rubric || []), score: w.self_score || null, done: !!w.done, mode: 'edit' };
-  const tabs = [['prompt', 'Enunciado'], ['rubric', 'Rubrica', ex.rubric.length], ['hints', 'Dicas', ex.hints.length], ...studyTab(ex), ['solution', 'Resposta modelo']];
+  const state = { content: w.content ?? ex.template ?? '', rubric: new Set(w.rubric || []), score: w.self_score || null, done: !!w.done, mode: 'edit', tab: 'prompt', poll: null };
+  const tabs = [['prompt', 'Enunciado'], ['rubric', 'Rubrica', ex.rubric.length], ['hints', 'Dicas', ex.hints.length], ...studyTab(ex), ['feedback', 'Feedback'], ['solution', 'Resposta modelo']];
   V.innerHTML = `<div class="ex-layout" id="exl">${problemPane(ex, tabs)}<div class="gutter" id="gut"></div>
     <section class="pane" id="ide" style="display:grid;grid-template-rows:auto minmax(0,1fr) auto">
       <div class="toolbar">
@@ -800,6 +893,7 @@ async function viewTextExercise(ex) {
         <span class="dim mono" id="saved" style="font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0"></span>
         ${ex.prev ? `<a class="btn ghost sm" href="#/ex/${encodeURIComponent(ex.prev)}">${icon('left')}</a>` : ''}${ex.next ? `<a class="btn ghost sm" href="#/ex/${encodeURIComponent(ex.next)}">${icon('right')}</a>` : ''}
         <button class="btn sm" id="b-timer">${icon('mocks')} ${ex.minutes} min</button>
+        <button class="btn sm" id="b-review" title="Feedback de entrevistador pelo Codex (1 a 3 min)">${icon('study')}<span class="lbl">Pedir feedback</span></button>
         <button class="btn primary" id="b-done" title="Marcar como feito">${icon('check')}<span class="lbl">${state.done ? 'Feito' : 'Marcar como feito'}</span></button>
       </div>
       <div style="position:relative;min-height:0"><div class="editor-host" id="editor" style="position:absolute;inset:0"></div><div class="preview md" id="preview" hidden style="position:absolute;inset:0"></div></div>
@@ -816,7 +910,24 @@ async function viewTextExercise(ex) {
     $('#saved').textContent = `salvo ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`;
   }, 900);
   const rubCount = () => { $('#rub-count').textContent = `rubrica ${state.rubric.size}/${ex.rubric.length}`; };
+  const feedbackUrl = `/api/writeup/${encodeURIComponent(ex.id)}/review`;
+  const renderFeedback = async () => {
+    clearTimeout(state.poll);
+    const st = await api.get(feedbackUrl);
+    if (state.tab !== 'feedback') return;
+    if (st.status === 'running') {
+      pbody.innerHTML = `<div class="warmup">${spinner(`O entrevistador está lendo sua resposta... ${Math.round(Date.now() / 1000 - st.started)}s`)}<span class="dim" style="font-size:12.5px">${esc(st.reviewer)}. Leva de 1 a 3 minutos; pode continuar escrevendo.</span></div>`;
+      state.poll = setTimeout(renderFeedback, 3000);
+      return;
+    }
+    const error = st.status === 'error' ? `<pre class="out err">${esc(st.error)}</pre>` : '';
+    if (st.last) { pbody.innerHTML = error + reviewHtml(st.last, st.stale); return; }
+    pbody.innerHTML = `${error}<div class="reveal">${icon('study').replace('<svg', '<svg style="width:28px;height:28px;color:var(--accent)"')}<div><b>Feedback de entrevistador</b><br><span class="dim">${st.available ? `Escreva sua resposta e clique em <b>Pedir feedback</b>. ${esc(st.reviewer)} avalia cada item da rubrica, aponta o que faltou e faz perguntas de follow-up.` : esc(st.reviewer)}</span></div></div>`;
+  };
+  onCleanup(() => clearTimeout(state.poll));
   const renderTab = (t) => {
+    state.tab = t;
+    if (t === 'feedback') { renderFeedback(); return; }
     if (t === 'rubric') {
       pbody.innerHTML = `<p class="dim" style="margin-top:0">O que o entrevistador procura. Marque o que a sua resposta cobre.</p><div class="rubric">${ex.rubric.map((r, i) => `<label class="${state.rubric.has(i) ? 'on' : ''}"><input type="checkbox" data-i="${i}" ${state.rubric.has(i) ? 'checked' : ''}><span>${esc(r)}</span></label>`).join('')}</div>`;
       $$('input', pbody).forEach((cb) => cb.onchange = () => { const i = +cb.dataset.i; cb.checked ? state.rubric.add(i) : state.rubric.delete(i); cb.parentElement.classList.toggle('on', cb.checked); rubCount(); save(); });
@@ -854,6 +965,13 @@ async function viewTextExercise(ex) {
   };
   $$('.score button').forEach((b) => b.onclick = () => { state.score = +b.dataset.s; $$('.score button').forEach((x) => x.classList.toggle('on', x === b)); save(); });
   $('#b-timer').onclick = () => Timer.start(ex.minutes * 60, ex.title.slice(0, 24));
+  $('#b-review').onclick = async () => {
+    try {
+      await api.put(`/api/writeup/${encodeURIComponent(ex.id)}`, { content: state.content, rubric: [...state.rubric], self_score: state.score, done: state.done });
+      await api.post(feedbackUrl, { content: state.content });
+      $('#ptabs [data-t="feedback"]').click();
+    } catch (e) { toast(esc(e.message), 'err'); }
+  };
   $('#b-done').onclick = async () => {
     state.done = !state.done;
     $('#b-done span').textContent = state.done ? 'Feito' : 'Marcar como feito';
@@ -878,7 +996,7 @@ async function viewPlayground() {
     S.editor?.dispose();
     V.innerHTML = `<section class="pane ide" id="ide" style="height:100%">
       <div class="toolbar">
-        ${['sql', 'python', 'spark'].map((e) => `<button class="chip ${e === engine ? 'on' : ''}" data-e="${e}" aria-pressed="${e === engine}" title="${ENGINE_LABEL[e]}">${engineBadge(e)}</button>`).join('')}
+        ${Object.keys(ENGINES).filter((e) => ENGINES[e].executes).map((e) => `<button class="chip ${e === engine ? 'on' : ''}" data-e="${e}" aria-pressed="${e === engine}" title="${ENGINE_LABEL[e]}">${engineBadge(e)}</button>`).join('')}
         <span class="spacer"></span>
         <button class="btn ghost sm" id="b-reset" title="Restaurar exemplo" aria-label="Restaurar exemplo">${icon('reset')}</button>
         <button class="btn" id="b-run" title="Executar (Ctrl+Enter)">${icon('play')}<span class="lbl">Executar</span></button>
@@ -926,7 +1044,8 @@ function renderLang() {
 const ROUTES = [
   [/^#\/today$/, viewToday],
   [/^#\/track\/([\w-]+)$/, viewTrack],
-  [/^#\/ex\/(.+)$/, viewExercise],
+  [/^#\/ex\/(.+)$/, (id) => viewExercise(id)],
+  [/^#\/review\/(.+)$/, (id) => viewExercise(id, { review: true })],
   [/^#\/playground$/, viewPlayground],
 ];
 function registerView(re, fn) { ROUTES.push([re, fn]); }
@@ -938,7 +1057,7 @@ async function route() {
   V.classList.remove('full');
   V.scrollTop = 0;
   const hash = location.hash || '#/today';
-  document.body.classList.toggle('focus-mode', /^#\/ex\//.test(hash) || hash === '#/playground');
+  document.body.classList.toggle('focus-mode', /^#\/(ex|review)\//.test(hash) || hash === '#/playground');
   markNav();
   renderMockBar();
   for (const [re, fn] of ROUTES) {
@@ -973,6 +1092,6 @@ window.App = {
   LIB_KIND, renderStudyTab,
   $, $$, esc, api, S, V, icon, toast, crumbs, levelChip, companyChips, trackOf, exIndex, fmtMs, ago, debounce, spinner, ring,
   renderTable, createEditor, colorize, makeResizable, Timer, registerView, onCleanup, refreshBoot, refreshHud, saveMock,
-  renderMockBar, LEVEL_PT, ENGINE_LABEL, consoleHtml, makeConsole, runEngine,
+  renderMockBar, LEVEL_PT, ENGINE_LABEL, ENGINES, engineOf, consoleHtml, makeConsole, runEngine,
 };
 document.addEventListener('DOMContentLoaded', () => setTimeout(boot, 0));

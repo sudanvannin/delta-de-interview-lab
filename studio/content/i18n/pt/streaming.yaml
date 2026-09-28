@@ -1,0 +1,141 @@
+exercises:
+  streaming.file-to-delta:
+    title: Grave eventos válidos no Delta
+    prompt: |
+      Construa um job de ingestão incremental. O setup grava quatro registros JSON em `f"{WORK}/input"` e fornece
+      `schema`: ID do evento, plataforma e duração inteira em segundos. Mantenha apenas durações positivas e
+      projete o ID e a plataforma em maiúsculas. Não deduplique nem agregue.
+      Defina a fonte streaming com schema explícito como `source`, usando `spark.readStream.schema(schema)`.
+      Grave com `outputMode("append")` no Delta em `f"{WORK}/out"`, com checkpoint em `f"{WORK}/checkpoint"`.
+      Guarde a consulta em `query`, use `trigger(availableNow=True)` e chame `query.awaitTermination()`.
+      Todos os caminhos devem ficar dentro de `WORK`. O check verifica um stream real concluído e seu checkpoint.
+
+      **Saída:** colunas Delta `event_id`, `platform`; linhas `(1, "IOS")`, `(4, "WEB")`.
+      Defina `result` como a leitura do sink ordenada por `event_id`; não é necessário arredondar.
+
+  streaming.tumbling-counts:
+    title: Publique janelas de event time encerradas
+    prompt: |
+      Conte eventos em janelas tumbling de cinco minutos por event time. O setup fornece `schema` e dois
+      arquivos JSON ordenados em `f"{WORK}/input"`: eventos às 00:01, 00:04 e 00:06, seguidos por um evento
+      às 00:20 que avança o relógio, todos em 2026-06-01 UTC. Esse último evento avança o watermark; não é um temporizador.
+      Defina `source` com schema explícito, `readStream` e `maxFilesPerTrigger=1`.
+      Aplique um watermark de dois minutos em `event_ts` antes de agrupar com `F.window`.
+      Use `outputMode("append")` e mantenha apenas janelas que começam antes de 00:10, filtrando APÓS a agregação
+      para que o evento de 00:20 ainda avance o watermark. Grave Delta em `f"{WORK}/out"` com checkpoint
+      `f"{WORK}/checkpoint"`. Guarde `query`, use `trigger(availableNow=True)` e `query.awaitTermination()`.
+      Todos os caminhos devem ficar dentro de `WORK`; o check exige estado de streaming e watermark de event time.
+
+      **Saída:** `window_start`, `window_end` (timestamps), `events` (contagem inteira).
+      As duas linhas são [00:00, 00:05) com 2 e [00:05, 00:10) com 1, em 2026-06-01 UTC.
+      Defina `result` como a leitura do sink Delta ordenada por `window_start`; não é necessário arredondar.
+
+  streaming.late-data:
+    title: Comprove o descarte de um evento expirado
+    prompt: |
+      Implemente contagens por event time em janelas de dez minutos com watermark de cinco minutos. O setup fornece
+      `schema` e quatro arquivos JSON em `f"{WORK}/input"`, com horários de modificação estritamente crescentes:
+      o arquivo 0 tem 00:01 e 00:02; o arquivo 1 tem 00:20; o arquivo 2 tem 00:21 dentro do prazo;
+      o arquivo 3 tem 00:03 atrasado e 00:40. Todos os timestamps são de 2026-06-01 UTC.
+      Defina `source` usando `readStream` com schema explícito, `maxFilesPerTrigger=1` e watermark em
+      `event_ts`. Mantenha a ordem padrão, do arquivo mais antigo para o mais recente. O registro de 00:03 deve
+      chegar após o avanço do watermark e ser descartado pelo operador com estado, não por um filtro fixo de timestamp.
+      Agregue com `F.window` e depois mantenha janelas que começam antes de 00:30. Use `outputMode("append")`,
+      sink Delta `f"{WORK}/out"`, checkpoint `f"{WORK}/checkpoint"` e guarde a consulta como `query`.
+      Use `trigger(availableNow=True)` e `query.awaitTermination()`; mantenha todos os caminhos dentro de `WORK`.
+      O check inspeciona as métricas de descarte pelo watermark e também o sink.
+
+      **Saída:** `window_start`, `window_end` (timestamps), `events` (contagem inteira).
+      Espere [00:00, 00:10) com 2, NÃO 3, e [00:20, 00:30) com 2, em 2026-06-01 UTC.
+      Defina `result` como a leitura do sink ordenada por `window_start`; não é necessário arredondar.
+
+  streaming.deduplicate-events:
+    title: Remova reenvios duplicados entre micro-batches
+    prompt: |
+      Um produtor reenvia eventos com o mesmo ID, mas um timestamp ligeiramente diferente. O setup fornece `schema`
+      e dois arquivos JSON ordenados em `f"{WORK}/input"`: o primeiro contém os IDs a e b; o segundo reenvia a
+      dois minutos depois e adiciona c. Todos os eventos estão dentro de um intervalo de dez minutos.
+      Defina `source` com `readStream` de schema explícito e `maxFilesPerTrigger=1`. Use um watermark de dez minutos
+      em `event_ts` e `dropDuplicatesWithinWatermark(["event_id"])` para manter uma entrega por ID
+      entre micro-batches com estado limitado. Defina `output` projetando apenas ID e valor após
+      a deduplicação; não deduplique cada batch
+      separadamente. Grave Delta com `outputMode("append")` em `f"{WORK}/out"`, com checkpoint em
+      `f"{WORK}/checkpoint"`. Guarde `query`, use `trigger(availableNow=True)` e `query.awaitTermination()`.
+      Mantenha todos os caminhos dentro de `WORK`; o check verifica o estado de deduplicação streaming e o watermark.
+
+      **Saída:** `event_id`, `amount` (centavos inteiros), exatamente `("a", 10)`, `("b", 20)`, `("c", 30)`.
+      Defina `result` como a leitura do sink Delta ordenada por `event_id`; não é necessário arredondar.
+
+  streaming.enrich-users:
+    title: Enriqueça um stream com uma dimensão de usuários
+    prompt: |
+      Conte entregas por país do usuário após enriquecer um stream de arquivos com a tabela mock estática `users`.
+      O setup fornece `schema` e JSON em `f"{WORK}/input"`: IDs de usuário 1, 1, 2, 3 e o ID desconhecido -1.
+      Defina `source` usando `readStream` com schema explícito. Faça inner join com `users` por `user_id`, descarte
+      o ID desconhecido pelo join e conte todas as entregas correspondentes por `country` (não deduplique o usuário 1).
+      Defina a agregação streaming como `output`. Grave a agregação inteira usando `outputMode("complete")`
+      no Delta em `f"{WORK}/out"`, com checkpoint em `f"{WORK}/checkpoint"`. Não é necessário watermark para essa
+      agregação de todo o histórico com um conjunto pequeno e fixo de países; seu estado é mantido.
+      Guarde `query`, use `trigger(availableNow=True)` e `query.awaitTermination()`; todos os caminhos ficam dentro de `WORK`.
+
+      **Saída:** `country`, `events` (contagem inteira), uma linha por país representado na dimensão mock.
+      A soma das contagens é 4; países compartilhados pelos usuários 1, 2 e 3 são combinados em uma linha.
+      Defina `result` como a leitura do sink Delta ordenada por `country`; não é necessário arredondar.
+
+  streaming.merge-upserts:
+    title: Torne upserts em foreachBatch seguros para replay
+    prompt: |
+      Aplique atualizações versionadas de pedidos de JSON em `f"{WORK}/input"` a um alvo Delta existente em
+      `f"{WORK}/out"`. O setup fornece `schema`, dois arquivos ordenados por horário de modificação e uma linha
+      no alvo para o pedido 1 na versão 0. O arquivo 0 contém o pedido 1 nas versões 1 e 2 e o pedido 2 na versão 1;
+      o arquivo 1 contém o pedido 1 desatualizado na versão 1 e o pedido 3 na versão 1. Valores são centavos inteiros.
+      Defina `source` streaming com schema explícito e `maxFilesPerTrigger=1`. Implemente
+      `upsert_batch(batch_df, batch_id)` e use em `foreachBatch`: mantenha a maior `version` por
+      `order_id` em cada batch e depois faça Delta `MERGE` por ID. Atualize apenas para uma versão estritamente
+      mais recente; insira IDs ausentes. As versões são únicas por ID dentro de cada arquivo, sem necessidade de desempate.
+      Use checkpoint `f"{WORK}/checkpoint"`, guarde `query`, execute `trigger(availableNow=True)` e
+      `query.awaitTermination()`. Todos os caminhos ficam dentro de `WORK`.
+      O check chama seu callback novamente com o arquivo 0 e batch ID 0 e verifica que todo o alvo
+      permanece inalterado. Replays não podem duplicar linhas nem fazer um valor mais recente regredir.
+
+      **Saída:** colunas Delta `order_id`, `version`, `amount`, exatamente `(1, 2, 120)`, `(2, 1, 50)`, `(3, 1, 70)`.
+      Defina `result` como a leitura do sink ordenada por `order_id`; não é necessário arredondar.
+
+  streaming.checkpoint-restart:
+    title: Retome um stream de arquivos pelo checkpoint
+    prompt: |
+      Demonstre recuperação sem ingerir arquivos antigos novamente. O setup fornece `schema`, um arquivo JSON
+      inicial com IDs de evento 1 e 2 em `f"{WORK}/input"` e um arquivo preparado com IDs 3 e 4 em
+      `f"{WORK}/pending/001.json"`. Defina `source` como um `readStream` com schema explícito sobre o diretório de entrada.
+      Primeiro execute uma consulta append para Delta em `f"{WORK}/out"` com checkpoint `f"{WORK}/checkpoint"`, guardando
+      `first_query`; use `trigger(availableNow=True)` e `first_query.awaitTermination()`.
+      Somente depois que ela terminar, copie o arquivo preparado para `f"{WORK}/input/001.json"` usando `shutil.copyfile`.
+      Reinicie a mesma consulta lógica com o MESMO checkpoint e sink, guardando `query`; novamente use
+      `trigger(availableNow=True)` e `query.awaitTermination()`. Não apague arquivos, sobrescreva o sink nem
+      deduplique: a recuperação pelo checkpoint deve impedir o replay. Mantenha todos os caminhos dentro de `WORK`.
+      O check compara IDs persistentes das consultas, IDs das execuções, métricas de entrada e o sink final.
+
+      **Saída:** coluna Delta `event_id`, exatamente 1, 2, 3, 4, uma vez cada.
+      Defina `result` como a leitura do sink ordenada por `event_id`; não é necessário arredondar.
+
+  streaming.session-windows:
+    title: Una sessões entre micro-batches
+    prompt: |
+      Construa sessões por usuário usando `F.session_window` com intervalo de inatividade de cinco minutos e watermark
+      de dez minutos em `event_ts`. O setup fornece `schema` e três arquivos JSON ordenados em `f"{WORK}/input"`.
+      O arquivo 0 tem o usuário 1 às 00:00, 00:04 e 00:12 e o usuário 2 às 00:02. O arquivo 1 tem o usuário 1 às 00:08:
+      esse evento fora de ordem conecta as duas sessões existentes do usuário 1. O arquivo 2 tem o usuário 99 às 00:40
+      para avançar o event time. Todos os timestamps são de 2026-06-01 UTC.
+      Defina `source` com schema explícito usando `readStream`, `maxFilesPerTrigger=1` e o watermark.
+      Defina `output` agrupando por usuário e sessão, contando eventos e projetando os limites da sessão.
+      Mantenha apenas sessões que terminam antes de 00:30 APÓS a agregação, excluindo o usuário 99 e permitindo
+      que seu evento avance o watermark. Não filtre por ID de usuário: o otimizador pode mover esse filtro para antes do watermark.
+      O fim da sessão inclui o
+      intervalo de inatividade: é o horário do último evento mais cinco minutos, não o horário do último evento em si.
+      Grave usando `outputMode("append")` no Delta em `f"{WORK}/out"` com checkpoint
+      `f"{WORK}/checkpoint"`. Guarde `query`, use `trigger(availableNow=True)` e `query.awaitTermination()`.
+      Mantenha todos os caminhos dentro de `WORK`; o check exige agregação de sessões com estado streaming e watermark.
+
+      **Saída:** `user_id`, `session_start`, `session_end` (timestamps), `events` (contagem inteira).
+      Espere usuário 1: [00:00, 00:17), 4 eventos; usuário 2: [00:02, 00:07), 1 evento, em 2026-06-01 UTC.
+      Defina `result` como a leitura do sink ordenada por `user_id` e depois `session_start`; não é necessário arredondar.
