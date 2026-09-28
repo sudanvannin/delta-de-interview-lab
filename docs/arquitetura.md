@@ -37,6 +37,8 @@ flowchart LR
 | `studio/plan_items.py` | tipos de item do plano (Strategy): criar, dizer se foi cumprido e completar para a tela |
 | `studio/spaced.py` | revisão espaçada: quando cada exercício aprovado volta (3, 7, 21 e 60 dias; recaída no dia seguinte) |
 | `studio/insights.py` | pontos fracos: taxa de acerto das tentativas por assunto (tag) |
+| `studio/codex_status.py` | aba Codex: lê `~/.codex` (modelos, último retrato de limites de uso das sessões, versão) e `codex login status`; nunca lê credenciais |
+| `studio/weblinks.py` | validação na web dos links da biblioteca (HTTP 200, `<meta refresh>`, soft 404, título coerente), usada por `validate_content --links` |
 | `studio/reviewers.py` | feedback de entrevistador para respostas escritas (Strategy): `CodexReviewer` chama o Codex CLI local com saída em JSON Schema; roda em segundo plano |
 | `studio/store.py` | SQLite com tentativas, rascunhos, textos, feedbacks, respostas do quiz, plano do dia, leituras de guias e simulados; schema versionado (`PRAGMA user_version` + `MIGRATIONS`), backup diário e exportar/importar |
 | `studio/datagen.py` | gera os dados mockados com seed fixa em DuckDB e Parquet |
@@ -59,7 +61,7 @@ o método; adicionar um tipo novo é escrever uma classe e registrá-la, sem toc
 | `planner` | ordem de prioridade | `candidates` (cadeia: a primeira fonte com guia não lido vence) | `RecentFailures`, `WrongQuizDecks`, `WeakTopics`, `PhaseStudy` |
 | `reviewers` | disponibilidade do Codex | `available`, `review` | `CodexReviewer`, `UnavailableReviewer` |
 | `api/quiz` | deck pedido | função de seleção | `review`, `mix`, deck |
-| `validate_content` | flag da CLI | `(Options) -> int` | exercícios, `--guides`, `--i18n` |
+| `validate_content` | flag da CLI | `(Options) -> int` | exercícios, `--guides`, `--i18n`, `--links` |
 | `app.js` | `engine` / `kind` | mapas `ENGINES` e `PLAN_KINDS` (espelham os do servidor) | rótulo, linguagem do editor, nota, espera; rótulo, detalhes e destino do item |
 
 Motores com runtime caro são marcados `heavy` (hoje, só o Spark): ligam sozinhos apenas com `auto_spark` ativo e a

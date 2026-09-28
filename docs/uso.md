@@ -74,13 +74,13 @@ feedback fica salvo na aba **Feedback** e avisa quando a resposta mudou depois d
 
 ![Estudo](img/estudo.png)
 
-Em **Guias e biblioteca**: 40 guias em português, cada um com exemplos que rodam no próprio app (*Rodar aqui* ou
+Em **Guias e biblioteca**: 45 guias em português, cada um com exemplos que rodam no próprio app (*Rodar aqui* ou
 *Abrir no Playground*), pontos para levar à entrevista, pegadinhas, os exercícios que praticam o assunto e as
 **referências** (autor, título e o trecho exato para ler).
 
 ![Guia](img/guia.png)
 
-A **Biblioteca** tem 127 recursos com filtros por trilha, tipo e "só grátis":
+A **Biblioteca** tem 160 recursos, todos testados na web, com filtros por trilha, tipo e "só grátis":
 
 ![Biblioteca](img/biblioteca.png)
 
@@ -102,6 +102,14 @@ Sequência de dias, heatmap de 26 semanas, progresso por trilha e nível, acerto
 histórico dos simulados, **pontos fracos** (os assuntos com menor taxa de acerto, com exercícios e o guia para atacar
 cada um) e quantas revisões estão pendentes.
 
+## Codex
+
+A aba **Codex** (em Recursos) mostra se o Codex desta máquina está instalado e conectado, o plano da conta, quanto
+resta da janela de 5 horas e da semanal (com o horário em que cada uma reinicia), os modelos disponíveis e o
+histórico de feedbacks pedidos pelo delta. Ali também se escolhe o modelo e o esforço do botão **Pedir feedback**.
+Tudo é lido dos arquivos locais do Codex (`~/.codex`); abrir a aba não gasta cota. O retrato de uso é o da última
+execução do Codex nesta máquina.
+
 ## Seus dados
 
 Tudo o que você faz fica salvo em `data/studio/onsite.db` (SQLite, fora do git): cada verificação com acerto ou erro,
@@ -121,6 +129,7 @@ autoavaliação e o feedback, itens marcados no plano, guias lidos e simulados.
 .venv\Scripts\python.exe -m studio.validate_content --spark spark   # inclui os exercícios de Spark
 .venv\Scripts\python.exe -m studio.validate_content --guides        # guias (roda todos os exemplos) e biblioteca
 .venv\Scripts\python.exe -m studio.validate_content --i18n          # traduções
+.venv\Scripts\python.exe -m studio.validate_content --links         # testa na web cada link da biblioteca
 .venv\Scripts\python.exe -m studio.datagen --force                  # regera os dados mockados
 .venv\Scripts\python.exe -m studio.docs                             # regera os catálogos em docs/
 ```
