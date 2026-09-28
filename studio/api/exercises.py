@@ -129,10 +129,11 @@ def _reviewer() -> reviewers.WriteupReviewer:
 def get_review(eid: str):
     """Feedback de entrevistador mais recente, estado da avaliacao em andamento e se o revisor esta disponivel."""
     ex_or_404(eid)
+    job = reviewers.jobs.status(eid)  # antes do banco: "done" aqui garante que o feedback ja foi gravado
     ok, label = _reviewer().available()
     last = store.latest_review(eid)
     current = (store.get_writeup(eid) or {}).get("content") or ""
-    return {**reviewers.jobs.status(eid), "available": ok, "reviewer": label, "last": last,
+    return {**job, "available": ok, "reviewer": label, "last": last,
             "stale": bool(last) and last["content_hash"] != reviewers.content_hash(current)}
 
 
