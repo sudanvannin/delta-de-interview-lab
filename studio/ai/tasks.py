@@ -21,10 +21,10 @@ from studio import insights, planner, spaced, store
 from studio.ai.providers import AIError
 from studio.paths import ROOT
 
-TUTOR = ("Voce e o tutor do delta, um app de preparacao para entrevistas de Data Engineering em empresas como Meta, "
-         "Amazon, Airbnb, Uber, Netflix, Google e Databricks. Responda em portugues do Brasil, em markdown, de forma "
-         "direta e especifica: cite nomes de colunas, funcoes e trechos do codigo do aluno. Termos tecnicos e codigo "
-         "ficam em ingles. Nao invente dados que nao estao no contexto.")
+TUTOR = ("Você é o tutor do delta, um app de preparação para entrevistas de Data Engineering em empresas como Meta, "
+         "Amazon, Airbnb, Uber, Netflix, Google e Databricks. Responda em português do Brasil, com acentuação "
+         "correta, em markdown, de forma direta e específica: cite nomes de colunas, funções e trechos do código do "
+         "aluno. Termos técnicos e código ficam em inglês. Não invente dados que não estão no contexto.")
 MAX_CODE = 12_000
 MAX_TEXT = 8_000
 

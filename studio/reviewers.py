@@ -49,6 +49,32 @@ REVIEW_SCHEMA: dict = {
 }
 
 
+#: Papel do revisor: formato exato da resposta (reduz as tentativas de saida estruturada).
+REVIEW_SYSTEM = ("Você é um entrevistador sênior de Data Engineering. Responda somente com o objeto JSON pedido: "
+                 "verdict (strong_hire, hire, lean_hire, lean_no_hire ou no_hire), score (inteiro de 1 a 5), summary "
+                 "(texto), rubric (lista com um objeto {item, met, comment} por item da rubrica, na mesma ordem, met = "
+                 "yes, partial ou no), strengths, missing, follow_ups e next_steps (listas de textos). Todos os campos "
+                 "são obrigatórios e não há outros. Os textos vão em português do Brasil, com acentuação correta.")
+JSON_ONLY = ("\n\nResponda APENAS com um objeto JSON valido com os campos verdict, score, summary, rubric, strengths, "
+             "missing, follow_ups e next_steps, sem texto antes ou depois e sem bloco de codigo.")
+
+
+def parse_json_object(text: str) -> dict | None:
+    """Extrai o primeiro objeto JSON de um texto (aceita cercas de codigo e texto em volta).
+
+    :param text: resposta do modelo.
+    :returns: o objeto, ou ``None`` se nao houver JSON valido.
+    """
+    start, end = (text or "").find("{"), (text or "").rfind("}")
+    if start < 0 or end <= start:
+        return None
+    try:
+        value = json.loads(text[start:end + 1])
+    except ValueError:
+        return None
+    return value if isinstance(value, dict) else None
+
+
 class ReviewError(Exception):
     """A avaliacao nao pode ser feita (revisor indisponivel, tempo esgotado, resposta invalida)."""
 
@@ -72,15 +98,15 @@ def build_prompt(ex: dict, answer: str) -> str:
     kind = "comportamental (STAR)" if ex.get("track") == "behavioral" else "de system design de dados"
     companies = ", ".join(ex.get("companies") or []) or "big tech"
     rubric = "\n".join(f"{i + 1}. {item}" for i, item in enumerate(ex.get("rubric") or []))
-    return f"""Voce e um entrevistador senior de Data Engineering ({companies}) avaliando uma resposta {kind}.
-Nivel do exercicio: {ex.get("level")}. Seja especifico e exigente como numa entrevista real para nivel senior:
-cite trechos da resposta, aponte lacunas concretas (numeros, trade-offs, falhas, custo, backfill, SLA, dono da
-decisao, resultado mensuravel) e nao elogie por educacao. Nao reescreva a resposta inteira.
+    return f"""Você é um entrevistador sênior de Data Engineering ({companies}) avaliando uma resposta {kind}.
+Nível do exercício: {ex.get("level")}. Seja específico e exigente como numa entrevista real para nível sênior:
+cite trechos da resposta, aponte lacunas concretas (números, trade-offs, falhas, custo, backfill, SLA, dono da
+decisão, resultado mensurável) e não elogie por educação. Não reescreva a resposta inteira.
 
-Escreva todo o texto em portugues do Brasil. Em `rubric`, avalie cada item da rubrica abaixo, na mesma ordem, com
-`met` = yes, partial ou no. `score` vai de 1 (fraco) a 5 (excelente). `follow_ups` sao 2 a 4 perguntas que voce faria
-em seguida. `next_steps` sao ate 4 acoes concretas para a proxima versao. Nao execute comandos nem leia arquivos:
-tudo o que voce precisa esta aqui.
+Escreva todo o texto em português do Brasil, com acentuação correta. Em `rubric`, avalie cada item da rubrica abaixo,
+na mesma ordem, com `met` = yes, partial ou no. `score` vai de 1 (fraco) a 5 (excelente). `follow_ups` são 2 a 4
+perguntas que você faria em seguida. `next_steps` são até 4 ações concretas para a próxima versão. Não execute
+comandos nem leia arquivos: tudo o que você precisa está aqui.
 
 ## Enunciado
 {ex.get("prompt", "").strip()}
@@ -88,7 +114,7 @@ tudo o que voce precisa esta aqui.
 ## Rubrica do entrevistador
 {rubric}
 
-## Resposta modelo (referencia, nao a unica certa)
+## Resposta modelo (referência, não a única certa)
 {(ex.get("reference") or "").strip()}
 
 ## Resposta do candidato
@@ -159,19 +185,25 @@ class ProviderReviewer(WriteupReviewer):
         return (True, f"{self.provider.label} · {self.model} ({self.effort})") if ok else (False, why)
 
     def review(self, ex: dict, answer: str) -> dict:
+        """Avalia pedindo a resposta no :data:`REVIEW_SCHEMA`; se o provedor esgotar as tentativas de saida
+        estruturada, pede o mesmo JSON como texto e valida aqui (:func:`validate_review`).
+        """
         from studio.ai.providers import AIError
 
+        prompt = build_prompt(ex, answer)
+        kwargs = {"system": REVIEW_SYSTEM, "model": self.model, "effort": self.effort, "timeout": self.timeout}
         try:
-            result = self.provider.complete(build_prompt(ex, answer), schema=REVIEW_SCHEMA, model=self.model,
-                                            effort=self.effort, timeout=self.timeout)
+            try:
+                result = self.provider.complete(prompt, schema=REVIEW_SCHEMA, **kwargs)
+            except AIError as e:
+                if "structured_output" not in str(e):
+                    raise
+                result = self.provider.complete(prompt + JSON_ONLY, **kwargs)
         except AIError as e:
             raise ReviewError(str(e)) from None
-        data = result.data
+        data = result.data if result.data is not None else parse_json_object(result.text)
         if data is None:
-            try:
-                data = json.loads(result.text)
-            except ValueError:
-                raise ReviewError("a avaliacao veio fora do formato esperado") from None
+            raise ReviewError("a avaliacao veio fora do formato esperado")
         return validate_review(data, len(ex.get("rubric") or []))
 
 

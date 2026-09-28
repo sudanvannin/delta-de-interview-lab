@@ -808,3 +808,27 @@ def test_writeup_reviewer_uses_the_default_ai_provider(fake_ai: FakeAIProvider) 
     assert isinstance(reviewer, reviewers.ProviderReviewer) and reviewer.available()[0]
     review = reviewer.review(ex, "resposta longa " * 20)
     assert review["verdict"] == "lean_hire" and fake_ai.prompts[-1][2] == reviewers.REVIEW_SCHEMA
+
+
+def test_writeup_reviewer_falls_back_to_plain_json() -> None:
+    import json as _json
+
+    from studio.ai.providers import AIError, AIResult
+
+    ex = next(e for e in CATALOG.exercises.values() if e["track"] == "design")
+
+    class FlakySchemaProvider:
+        label = "Flaky"
+
+        def available(self):
+            return True, "Flaky"
+
+        def complete(self, prompt, *, system="", schema=None, **kwargs):
+            if schema:
+                raise AIError("Claude: error_max_structured_output_retries")
+            assert "APENAS com um objeto JSON" in prompt and "entrevistador" in system
+            body = _json.dumps(_fake_review(len(ex["rubric"])))
+            return AIResult(text=f"```json\n{body}\n```")
+
+    review = reviewers.ProviderReviewer(FlakySchemaProvider(), "m", "low").review(ex, "resposta " * 50)
+    assert review["verdict"] == "lean_hire" and len(review["rubric"]) == len(ex["rubric"])
