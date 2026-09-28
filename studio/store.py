@@ -392,6 +392,28 @@ def latest_review(exercise_id: str) -> dict | None:
     return r
 
 
+def review_history(limit: int = 20) -> list[dict]:
+    """Feedbacks de entrevistador pedidos pelo app, do mais recente para o mais antigo.
+
+    :param limit: maximo de linhas.
+    :returns: ``exercise_id``, ``model``, ``ts``, ``verdict`` e ``score`` de cada feedback.
+    """
+    out = []
+    for r in _read("SELECT exercise_id, model, ts, review FROM writeup_reviews ORDER BY id DESC LIMIT ?", (limit,)):
+        review = json.loads(r["review"] or "{}")
+        out.append({"exercise_id": r["exercise_id"], "model": r["model"], "ts": r["ts"],
+                    "verdict": review.get("verdict"), "score": review.get("score")})
+    return out
+
+
+def review_count() -> int:
+    """Quantos feedbacks de entrevistador ja foram pedidos pelo app.
+
+    :returns: total.
+    """
+    return _read("SELECT COUNT(*) n FROM writeup_reviews")[0]["n"]
+
+
 # ------------------------------------------------------------------ quiz
 def record_answer(qid: str, deck: str, correct: bool) -> None:
     """Registra uma resposta do quiz.

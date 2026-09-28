@@ -79,6 +79,7 @@ const ICONS = {
   theory: '<path d="M2 8.5l10-5 10 5-10 5z"/><path d="M6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5M22 8.5v6"/>',
   mocks: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2h5M12 2v3"/>',
   playground: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
+  codex: '<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M8.5 10l2.5 2-2.5 2M12.5 14h3"/>',
   data: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/>',
   sparklab: '<path d="M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5z"/><path d="M9 3v18M12.5 8h3M12.5 12h3"/>',
   datacamp: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M10 8.5v7l6-3.5z"/>',
@@ -332,7 +333,7 @@ function renderNav() {
     { label: 'Trilhas', items: tracks.map((t) => [TRACK_ICON[t.id], t.title, `#/track/${t.id}`, `${t.done}/${t.total}`]) },
     { label: 'Estudo', items: [['study', 'Guias e biblioteca', '#/study', S.boot.study ? `${S.boot.study.read}/${S.boot.study.total}` : '']] },
     { label: 'Treino', items: [['theory', 'Teoria', '#/quiz', `${S.boot.decks.reduce((a, d) => a + d.count, 0)}`], ['mocks', 'Simulados', '#/mocks'], ['playground', 'Playground', '#/playground'], ['data', 'Dados', '#/data']] },
-    { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp']] },
+    { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp'], ['codex', 'Codex', '#/codex']] },
   ];
   $('#nav').innerHTML = groups.map((g) => `
     <div class="nav-group"><div class="nav-label">${g.label}</div>

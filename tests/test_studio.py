@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 _TEST_DIR = Path(tempfile.mkdtemp(prefix="onsite-tests-"))
 os.environ["ONSITE_STORE_DB"] = str(_TEST_DIR / "onsite.db")
 
-from studio import content, engines, insights, plan_items, planner, reviewers, server, spaced, store  # noqa: E402
+from studio import codex_status, content, engines, insights, plan_items, planner, reviewers, server, spaced, store  # noqa: E402
 from studio.runners import py_runner, sql_runner  # noqa: E402
 from studio.runners.common import compare  # noqa: E402
 from studio.validate_content import check_exercise  # noqa: E402
@@ -585,3 +585,60 @@ def test_backup_is_taken_before_migrating(scratch: Path, monkeypatch: pytest.Mon
     with sqlite3.connect(copy) as con:
         assert con.execute("PRAGMA user_version").fetchone()[0] == 0  # copia fiel do banco antigo
     assert store.schema_version() == store.SCHEMA_VERSION
+
+
+
+def _fake_codex_home(root: Path) -> Path:
+    import json
+
+    home = root / "codex"
+    (home / "sessions" / "2026" / "09" / "27").mkdir(parents=True)
+    (home / "models_cache.json").write_text(json.dumps({"models": [
+        {"slug": "gpt-6-astra", "display_name": "GPT-6-Astra", "visibility": "list", "description": "top",
+         "default_reasoning_level": "low",
+         "supported_reasoning_levels": [{"effort": "low"}, {"effort": "medium"}, {"effort": "high"}]},
+        {"slug": "hidden-model", "display_name": "Hidden", "visibility": "hide", "supported_reasoning_levels": []},
+    ]}), encoding="utf-8")
+    (home / "version.json").write_text(json.dumps({"latest_version": "9.9.9"}), encoding="utf-8")
+    events = [
+        {"timestamp": "2026-09-27T10:00:00Z", "type": "event_msg", "payload": {"type": "agent_message"}},
+        {"timestamp": "2026-09-27T10:05:00Z", "type": "event_msg", "payload": {"type": "token_count", "rate_limits": {
+            "primary": {"used_percent": 85.0, "window_minutes": 300, "resets_at": 4102444800},
+            "secondary": {"used_percent": 10.0, "window_minutes": 10080, "resets_at": 1000},
+            "credits": {"has_credits": False, "balance": "0"}, "plan_type": "plus"}}},
+    ]
+    rollout = home / "sessions" / "2026" / "09" / "27" / "rollout-x.jsonl"
+    rollout.write_text("\n".join(json.dumps(e) for e in events) + "\n", encoding="utf-8")
+    (home / "auth.json").write_text("{\"secret\": \"never read\"}", encoding="utf-8")
+    return home
+
+
+def test_codex_status_reads_local_files(scratch: Path) -> None:
+    home = _fake_codex_home(scratch)
+    info = codex_status.status(executable="", home=home, use_cache=False)
+    assert info["cli"]["installed"] is False
+    assert [m["slug"] for m in info["models"]] == ["gpt-6-astra"]
+    assert info["models"][0]["efforts"] == ["low", "medium", "high"]
+    limits = info["limits"]
+    assert limits["plan_type"] == "plus" and limits["captured_at"] == "2026-09-27T10:05:00Z"
+    assert limits["primary"]["used_percent"] == 85.0 and limits["primary"]["reset_passed"] is False
+    assert limits["secondary"]["reset_passed"] is True  # janela semanal ja reiniciou
+    assert info["availability"]["level"] == "low"
+    assert codex_status.availability(None)["level"] == "unknown"
+
+
+def test_api_codex_tab_and_reviewer_settings(api_client: TestClient, scratch: Path,
+                                            monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CODEX_HOME", str(_fake_codex_home(scratch)))
+    monkeypatch.setattr(codex_status, "_cache", {})
+    data = api_client.get("/api/codex?refresh=true").json()
+    assert data["limits"]["plan_type"] == "plus"
+    assert data["reviewer"]["model"] == reviewers.DEFAULT_MODEL
+    assert isinstance(data["usage"]["reviews"], int)
+
+    assert api_client.put("/api/codex/settings", json={"model": "nao-existe", "effort": "low"}).status_code == 400
+    assert api_client.put("/api/codex/settings", json={"model": "gpt-6-astra", "effort": "ultra"}).status_code == 400
+    saved = api_client.put("/api/codex/settings", json={"model": "gpt-6-astra", "effort": "high"}).json()
+    assert saved == {"model": "gpt-6-astra", "effort": "high"}
+    assert store.get_setting("review_effort") == "high"
+    store.set_setting("review_effort", reviewers.DEFAULT_EFFORT)

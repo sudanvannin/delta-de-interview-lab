@@ -9,10 +9,11 @@ Modulo             Rotas
 ``plan``           plano do dia, progresso, Spark Lab
 ``practice``       simulados e DataCamp
 ``study``          guias e biblioteca
+``codex``          estado do Codex, limites de uso e revisor do feedback
 =================  ==============================================================
 """
 from __future__ import annotations
 
-from studio.api import exercises, plan, practice, quiz, study, system
+from studio.api import codex, exercises, plan, practice, quiz, study, system
 
-ROUTERS = [system.router, exercises.router, quiz.router, plan.router, practice.router, study.router]
+ROUTERS = [system.router, exercises.router, quiz.router, plan.router, practice.router, study.router, codex.router]
