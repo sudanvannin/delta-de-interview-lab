@@ -74,15 +74,35 @@ da aba **IA**.
 
 ![Estudo](img/estudo.png)
 
-Em **Guias e biblioteca**: 45 guias em português, cada um com exemplos que rodam no próprio app (*Rodar aqui* ou
+Em **Guias e biblioteca**: 54 guias em português, cada um com exemplos que rodam no próprio app (*Rodar aqui* ou
 *Abrir no Playground*), pontos para levar à entrevista, pegadinhas, os exercícios que praticam o assunto e as
 **referências** (autor, título e o trecho exato para ler).
 
 ![Guia](img/guia.png)
 
-A **Biblioteca** tem 160 recursos, todos testados na web, com filtros por trilha, tipo e "só grátis":
+A **Biblioteca** tem 200 recursos, todos testados na web, com filtros por trilha, tipo e "só grátis":
 
 ![Biblioteca](img/biblioteca.png)
+
+## AWS
+
+A aba **AWS** (em Estudo) é um roteiro de AWS para engenharia de dados, pensado para quem já domina Spark, Kafka,
+Airflow e SQL:
+
+- **O que você já sabe, na AWS**: cada serviço ligado ao equivalente open source (Glue Data Catalog ≈ Hive
+  Metastore, Athena ≈ Trino, Kinesis ≈ Kafka, MWAA ≈ Airflow...).
+- **9 módulos** na ordem de estudo: fundamentos e IAM, S3 como data lake, Glue e catálogo, Athena e Redshift, EMR,
+  streaming com Kinesis e MSK, orquestração, segurança e governança, custo e operação. Cada módulo tem os serviços, o
+  guia, os exercícios, uma pergunta típica de entrevista e o botão *Treinar com a IA*.
+- **Exercícios sem conta AWS** (13): a lógica dos serviços em Python e SQL (avaliador de política IAM,
+  dimensionamento de shards do Kinesis, custo do Athena por bytes lidos, partições do Glue, logs do CloudTrail e do
+  S3) e designs de arquitetura com feedback da IA.
+- **Quiz de AWS** (24 perguntas no estilo da certificação) e o mapa dos 4 domínios da **AWS Certified Data
+  Engineer - Associate (DEA-C01)**, com os pesos do guia oficial do exame.
+- **Recursos oficiais**: documentação da AWS e lentes do Well-Architected, todos testados na web.
+
+AWS entra no plano nas semanas 2 e 3 e na manutenção. No painel de IA da aba, o *Tutor de AWS* monta plano de
+estudo, faz perguntas de entrevista e explica serviços comparando com o que você já sabe.
 
 ## Treino
 

@@ -4,11 +4,11 @@
 
 | Conteúdo | Quantidade |
 |---|---|
-| Exercícios | 141: SQL 40, Python 23, Spark 20, Streaming 8, ETL/ELT 10, Modelagem 8, System Design 14, Comportamental 18 |
-| Traduções para português | 141 exercícios e 70 perguntas |
-| Guias de estudo | 45, com 71 exemplos executáveis e 204 referências |
-| Biblioteca | 160 recursos, todos testados na web |
-| Quiz de teoria | 70 perguntas em 6 decks |
+| Exercícios | 154: SQL 40, Python 23, Spark 20, Streaming 8, ETL/ELT 10, Modelagem 8, AWS 13, System Design 14, Comportamental 18 |
+| Traduções para português | 154 exercícios e 94 perguntas |
+| Guias de estudo | 54, com 80 exemplos executáveis e 250 referências |
+| Biblioteca | 200 recursos, todos testados na web |
+| Quiz de teoria | 94 perguntas em 7 decks (inclui AWS) |
 | Simulados | 6 loops por empresa |
 | Dados mockados | 28 tabelas, ~250 mil linhas |
 
@@ -25,6 +25,7 @@ Tudo é YAML em `studio/content/`. O formato completo está em [studio/content/R
 | `theory.yaml` | quiz |
 | `mocks.yaml` | simulados |
 | `datacamp.yaml` | cursos do DataCamp |
+| `aws_roadmap.yaml` | roteiro da aba AWS (módulos, equivalentes open source, domínios da certificação) |
 | `TAGS.txt` | vocabulário de assuntos que liga exercícios, guias e biblioteca |
 
 ## Validações (o que garante a qualidade)
@@ -32,7 +33,7 @@ Tudo é YAML em `studio/content/`. O formato completo está em [studio/content/R
 Nenhum conteúdo entra sem passar pelo validador (`python -m studio.validate_content`) e pelos testes (`pytest`):
 
 1. **Exercícios**: a solução de referência passa na própria correção **e o código inicial não passa**, para cada um
-   dos 141 (os de Spark e Streaming rodam num Spark real com `--spark`). Uma solução que retorna zero linhas é rejeitada.
+   dos 154 (os de Spark e Streaming rodam num Spark real com `--spark`). Uma solução que retorna zero linhas é rejeitada.
 2. **Traduções**: todo trecho entre crases (tabelas, colunas, valores) e todo bloco de código precisa ficar idêntico ao
    original; listas (rubricas, alternativas) mantêm tamanho e ordem.
 3. **Guias**: todo exemplo roda (SQL precisa devolver linhas); exercícios citados precisam existir; no mínimo três

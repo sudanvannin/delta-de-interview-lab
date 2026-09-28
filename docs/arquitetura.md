@@ -38,6 +38,7 @@ flowchart LR
 | `studio/spaced.py` | revisão espaçada: quando cada exercício aprovado volta (3, 7, 21 e 60 dias; recaída no dia seguinte) |
 | `studio/insights.py` | pontos fracos: taxa de acerto das tentativas por assunto (tag) |
 | `studio/ai/` | apoio de IA (Strategy): `providers.py` (Claude pelo `claude -p`, Codex pelo `codex exec`, os dois sem ferramentas e sem sessão), `tasks.py` (uma tarefa por funcionalidade, com o contexto montado no servidor), `settings.py` (provedor padrão, modelo e esforço) e `service.py` (pedidos em segundo plano e histórico) |
+| `studio/content/aws_roadmap.yaml`, `studio/api/aws.py`, `studio/static/aws.js` | aba AWS: roteiro por módulo (serviços, equivalentes open source, guias, exercícios, domínio do exame), validado em `content.validate_aws_roadmap` |
 | `studio/codex_status.py` | aba Codex: lê `~/.codex` (modelos, último retrato de limites de uso das sessões, versão) e `codex login status`; nunca lê credenciais |
 | `studio/weblinks.py` | validação na web dos links da biblioteca (HTTP 200, `<meta refresh>`, soft 404, título coerente), usada por `validate_content --links` |
 | `studio/reviewers.py` | feedback de entrevistador para respostas escritas (Strategy): `CodexReviewer` chama o Codex CLI local com saída em JSON Schema; roda em segundo plano |
