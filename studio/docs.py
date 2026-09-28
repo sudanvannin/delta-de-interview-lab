@@ -1,5 +1,7 @@
 """Gera a documentacao de catalogo em docs/ a partir do conteudo (exercicios, guias, biblioteca, quiz, dados).
 
+Uso::
+
     python -m studio.docs
 
 Os arquivos gerados comecam com um aviso; edite o YAML em studio/content e rode de novo.
@@ -23,16 +25,30 @@ ENGINE = {"sql": "SQL (DuckDB)", "python": "Python", "spark": "PySpark", "text":
 
 
 def md_escape(text: str) -> str:
+    """Escapa texto para uma celula de tabela markdown.
+
+    :param text: texto.
+    :returns: texto sem ``|`` nem quebras de linha.
+    """
     return str(text).replace("|", "\\|").replace("\n", " ")
 
 
 def write(name: str, body: str) -> None:
+    """Grava um documento gerado em ``docs/`` com o aviso de arquivo gerado.
+
+    :param name: nome do arquivo.
+    :param body: conteudo markdown.
+    """
     DOCS.mkdir(exist_ok=True)
     (DOCS / name).write_text(AUTO + body.rstrip() + "\n", encoding="utf-8")
     print("docs/" + name)
 
 
 def exercises_doc(cat: content.Catalog) -> None:
+    """Gera ``docs/exercicios.md``: exercicios por trilha e simulados.
+
+    :param cat: catalogo.
+    """
     out = ["# Catálogo de exercícios\n",
            f"{len(cat.exercises)} exercícios em {len(content.TRACKS)} trilhas. Os enunciados estão em inglês, como na "
            "entrevista, com tradução para português no app (botão PT). Cada exercício tem solução de referência, "
@@ -60,6 +76,10 @@ def exercises_doc(cat: content.Catalog) -> None:
 
 
 def guides_doc(cat: content.Catalog) -> None:
+    """Gera ``docs/estudo.md``: guias com pontos-chave, exercicios e referencias.
+
+    :param cat: catalogo.
+    """
     total_refs = sum(len(g["references"]) for g in cat.guides.values())
     out = ["# Guias de estudo\n",
            f"{len(cat.guides)} guias em português, {sum(len(g['examples']) for g in cat.guides.values())} exemplos "
@@ -92,6 +112,10 @@ def guides_doc(cat: content.Catalog) -> None:
 
 
 def library_doc(cat: content.Catalog) -> None:
+    """Gera ``docs/biblioteca.md``: recursos por trilha e tipo.
+
+    :param cat: catalogo.
+    """
     items = list(cat.library.values())
     kinds = Counter(it["kind"] for it in items)
     out = ["# Biblioteca\n",
@@ -117,6 +141,10 @@ def library_doc(cat: content.Catalog) -> None:
 
 
 def theory_doc(cat: content.Catalog) -> None:
+    """Gera ``docs/teoria.md``: perguntas do quiz por deck.
+
+    :param cat: catalogo.
+    """
     out = ["# Quiz de teoria\n",
            f"{len(cat.questions)} perguntas de múltipla escolha em {len(cat.theory)} decks, com explicação em português "
            "do porquê da resposta certa e do erro mais comum. As perguntas erradas voltam na revisão e trazem o guia "
@@ -130,6 +158,7 @@ def theory_doc(cat: content.Catalog) -> None:
 
 
 def data_doc() -> None:
+    """Gera ``docs/dados.md``: tabelas mockadas, colunas e volumes."""
     con = duckdb.connect(str(DUCKDB_FILE), read_only=True)
     out = ["# Dados mockados\n",
            "Gerados por `python -m studio.datagen` com seed fixa (sempre os mesmos dados), gravados em DuckDB "
@@ -155,15 +184,17 @@ def data_doc() -> None:
     write("dados.md", "\n".join(out))
 
 
+#: Geradores de documento; cada um recebe o catalogo e grava o seu arquivo em ``docs/``.
+GENERATORS = [exercises_doc, guides_doc, library_doc, theory_doc, lambda _cat: data_doc()]
+
+
 def main() -> None:
+    """Valida o catalogo e gera todos os documentos de :data:`GENERATORS`."""
     cat = content.load()
     if cat.errors:
         raise SystemExit("Conteudo com erros; rode python -m studio.validate_content:\n" + "\n".join(cat.errors[:10]))
-    exercises_doc(cat)
-    guides_doc(cat)
-    library_doc(cat)
-    theory_doc(cat)
-    data_doc()
+    for generate in GENERATORS:
+        generate(cat)
 
 
 if __name__ == "__main__":

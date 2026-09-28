@@ -48,7 +48,7 @@ LESSONS: dict[str, list] = {}
 
 # =====================================================================================  00
 LESSONS["00_setup"] = [
-    (M, f"""# 00 - Setup e SparkSession
+    (M, """# 00 - Setup e SparkSession
 
 **Ao final deste notebook voce vai saber:**
 - o que e o Spark e quando vale a pena usar;
@@ -265,7 +265,7 @@ print("conteudo de cada particao:", rdd.glom().collect())
 dobrados_maiores_que_10 = rdd.map(lambda x: x * 2).filter(lambda x: x > 10)   # transformacoes
 print(dobrados_maiores_que_10.collect())                                      # acao"""),
 
-    (M, f"""## Transformacoes x Acoes (lazy evaluation)
+    (M, """## Transformacoes x Acoes (lazy evaluation)
 - **Transformacoes** (`select`, `filter`, `withColumn`, `join`, `groupBy`...) so **anotam** o que fazer e devolvem
   um novo DataFrame. Nada e executado.
 - **Acoes** (`count`, `show`, `collect`, `take`, `write`...) disparam a execucao de um **job**.
@@ -285,7 +285,7 @@ t0 = time.time()
 n = cancelados.count()
 print(f"acao count(): {n} linhas em {time.time() - t0:.2f}s  -> um job rodou (veja na Spark UI)")"""),
 
-    (M, f"""## Narrow x Wide
+    (M, """## Narrow x Wide
 ```
 NARROW (filter, select, withColumn)        WIDE (groupBy, join, distinct, orderBy)
 cada particao gera a sua saida             dados de todas as particoes se misturam
@@ -1111,7 +1111,7 @@ Guarda o resultado de um DataFrame para reaproveitar sem recalcular.
                "Olhe a aba **Storage** da Spark UI."]),
     (C, "resposta.unpersist()"),
 
-    (M, f"""## Partition pruning e predicate pushdown
+    (M, """## Partition pruning e predicate pushdown
 - **Partition pruning:** filtro na **coluna de particao** -> pastas inteiras nao sao lidas (`PartitionFilters` no plano).
 - **Predicate pushdown:** filtro em colunas normais e empurrado para o leitor Parquet, que pula *row groups* pelas
   estatisticas min/max (`PushedFilters`).
@@ -1665,7 +1665,7 @@ na fonte; e cada camada tem um publico (engenharia, analistas, BI).
 {leia(("Databricks: arquitetura medallion", f"{DBX}/lakehouse/medallion"))}"""),
     (C, "@setup\nfrom delta.tables import DeltaTable"),
 
-    (M, f"""## Bronze
+    (M, """## Bronze
 Colunas de auditoria sao essenciais para depurar um pipeline ("de qual arquivo veio essa linha? quando foi carregada?").
 - `F.current_timestamp()` da o horario da carga;
 - a coluna oculta **`_metadata`** existe em toda leitura de arquivo e traz `file_path`, `file_name`,

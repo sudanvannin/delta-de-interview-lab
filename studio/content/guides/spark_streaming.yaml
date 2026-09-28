@@ -660,7 +660,7 @@ guides:
       - "Agregar por processing time e ter números que mudam com a rede."
       - "Streaming com estado sem watermark: memória cresce sem limite."
       - "Não ter plano para eventos que chegam depois da watermark."
-    exercises: [spark.event-time-tumbling-10m, py.event-windows, py.sessionize, spark.sessionize]
+    exercises: [spark.event-time-tumbling-10m, py.event-windows, py.sessionize, spark.sessionize, streaming.tumbling-counts, streaming.late-data, streaming.deduplicate-events, streaming.session-windows]
     decks: [streaming]
     tags: [event time, watermark, windows, late data, streaming]
     references:
@@ -727,7 +727,7 @@ guides:
           print(f"entregas: {len(entregues)} para {len(eventos)} eventos")
           print(f"soma ingênua: {soma_ingenua} | soma com sink idempotente: {sum(tabela.values())}")
     takeaways:
-      - Exactly-once na prática é efeito único: at-least-once + idempotência.
+      - "Exactly-once na prática é efeito único: at-least-once + idempotência."
       - Sinks idempotentes escrevem por chave determinística.
       - Dedupe por id precisa de watermark para limitar estado.
       - Checkpoints guardam offsets e estado para retomar após falha.
@@ -735,7 +735,7 @@ guides:
       - "Prometer exactly-once sem dizer como as duplicatas são tratadas."
       - "Chave de upsert gerada no processamento (UUID aleatório) em vez de vir do evento."
       - "Trocar a lógica do job e reaproveitar um checkpoint incompatível."
-    exercises: [etl.dedupe-payments, spark.dedupe-payments, py.dedupe-latest, etl.retry-backoff]
+    exercises: [etl.dedupe-payments, spark.dedupe-payments, py.dedupe-latest, etl.retry-backoff, streaming.deduplicate-events, streaming.merge-upserts, streaming.checkpoint-restart]
     decks: [streaming, pipelines]
     tags: [exactly-once, idempotency, deduplication, checkpointing, streaming]
     references:
@@ -786,7 +786,7 @@ guides:
     pitfalls:
       - "Propor streaming para um relatório diário."
       - "Não ter caminho de reprocessamento quando a lógica muda."
-    exercises: [design.ride-metrics-streaming, design.ad-click-aggregation, design.netflix-viewing-history]
+    exercises: [design.ride-metrics-streaming, design.ad-click-aggregation, design.netflix-viewing-history, streaming.file-to-delta, streaming.enrich-users, streaming.checkpoint-restart, design.clickstream-logging]
     decks: [streaming]
     tags: [streaming, batch, lambda, kappa, architecture]
     references:
