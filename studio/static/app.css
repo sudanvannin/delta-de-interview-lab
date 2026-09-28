@@ -220,6 +220,7 @@ select { padding-right: 26px; }
 .pi-kind.k-datacamp { color: var(--text); }
 .pi-kind.k-mock { color: var(--text); }
 .pi-kind.k-sparklab { color: var(--text); }
+.pi-kind.k-review { color: var(--accent); }
 .pi-title { font-weight: 500; }
 .pi-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 3px; align-items: center; color: var(--muted); font-size: 12px; }
 .pi-right { display: flex; align-items: center; gap: 10px; white-space: nowrap; color: var(--muted); font: 400 12px var(--font-mono); }

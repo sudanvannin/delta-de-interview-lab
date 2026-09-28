@@ -4,7 +4,6 @@
   const A = window.App;
   const { $, $$, esc, api, icon } = A;
   const V = A.V;
-  const ENGINE = { sql: 'DuckDB SQL', python: 'Python', spark: 'PySpark' };
   const TRACK_ICON = { sql: 'sql', python: 'python', spark: 'spark', etl: 'etl', modeling: 'modeling', streaming: 'mocks', design: 'design', behavioral: 'behavioral' };
 
   function errorPanel(e) {
@@ -134,8 +133,8 @@
 
         ${g.examples.length ? `<section class="guide-section"><h2>Rode os exemplos</h2>
           ${g.examples.map((ex, i) => `<div class="example" data-i="${i}">
-            <div class="example-head"><b>${esc(ex.title)}</b><span class="dim" style="font-size:12px">${ENGINE[ex.engine] || ex.engine}</span></div>
-            <div class="md"><pre><code class="language-${ex.engine === 'sql' ? 'sql' : 'python'}">${esc(ex.code)}</code></pre></div>
+            <div class="example-head"><b>${esc(ex.title)}</b><span class="dim" style="font-size:12px">${esc(A.engineOf(ex.engine).label)}</span></div>
+            <div class="md"><pre><code class="language-${A.engineOf(ex.engine).monaco}">${esc(ex.code)}</code></pre></div>
             ${ex.note ? `<p class="dim example-note">${esc(ex.note)}</p>` : ''}
             <div class="row" style="gap:8px">
               <button class="btn sm cyan" data-run="${i}">${icon('play')}<span>Rodar aqui</span></button>
@@ -203,8 +202,9 @@
       const out = $(`#ex-out-${i}`);
       out.hidden = false;
       b.disabled = true;
-      out.innerHTML = ex.engine === 'spark' && A.S.status?.spark?.state !== 'ready'
-        ? `<div class="empty">${A.spinner('Ligando o Spark local (~30 s na primeira vez)...')}</div>` : `<div class="empty">${A.spinner('Rodando...')}</div>`;
+      const engine = A.engineOf(ex.engine);
+      out.innerHTML = engine.heavy && !engine.ready()
+        ? `<div class="empty">${A.spinner(`Ligando ${engine.label} (~30 s na primeira vez)...`)}</div>` : `<div class="empty">${A.spinner('Rodando...')}</div>`;
       try {
         const res = await api.post('/api/run', { engine: ex.engine, code: ex.code });
         let html = '';

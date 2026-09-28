@@ -132,7 +132,7 @@ EXPLAIN, predicados sargable, pruning e o que muda entre um banco de linhas e um
 - Comece pelo plano (EXPLAIN / EXPLAIN ANALYZE), não por palpite.
 - Não envolva a coluna filtrada em função; filtre por intervalos.
 - Em colunar, leia só as colunas e partições necessárias.
-- {'Otimize na ordem': 'dado lido, joins, agregações, depois índices e materialização.'}
+- Otimize na ordem: dado lido, joins, agregações, depois índices e materialização.
 
 **Pratique:** `sql.monthly-revenue`, `sql.cancel-rate-city`
 
@@ -178,7 +178,7 @@ Hash join, ordenar e varrer, intervalos, streaming com estado e como narrar a so
 
 **Leve para a entrevista:**
 
-- {'Tabela pequena num dict, grande percorrida uma vez': 'hash join.'}
+- Tabela pequena num dict, grande percorrida uma vez: hash join.
 - Ordenar e varrer transforma muitos problemas em O(n log n).
 - Streaming exige decidir o estado mínimo a guardar.
 - Narre entrada, bordas, abordagem e complexidade antes de codar.
@@ -389,7 +389,7 @@ O princípio que separa pipelines que você dorme tranquilo de pipelines que dup
 - Idempotente = rodar N vezes dá o mesmo estado que rodar uma.
 - Cada execução reconstrói a sua partição inteira.
 - Receba o intervalo como parâmetro; nunca dependa de 'hoje'.
-- {'Planeje backfill': 'parâmetro de data, lotes, custo e troca atômica.'}
+- Planeje backfill: parâmetro de data, lotes, custo e troca atômica.
 
 **Pratique:** `etl.idempotent-partition`, `etl.incremental-watermark`
 
@@ -456,7 +456,7 @@ Os testes que todo pipeline deveria ter, contratos com produtores e o que fazer 
 
 - Cheque freshness, volume, schema e conteúdo.
 - Cada teste é uma query que conta violações.
-- {'Decida por severidade': 'bloquear, quarentenar ou alertar.'}
+- Decida por severidade: bloquear, quarentenar ou alertar.
 - Contratos de dados tornam mudanças de schema explícitas e versionadas.
 
 **Pratique:** `etl.data-quality-report`, `py.validate-schema`, `py.reconcile-datasets`, `sql.dup-emails`
@@ -549,8 +549,8 @@ Transacional, snapshot periódico e snapshot acumulado, e por que saldo não se 
 **Leve para a entrevista:**
 
 - Transacional para eventos, periódico para estado no tempo, acumulado para processos com etapas.
-- {'Saldos e estoques são semi-aditivos': 'não se somam no tempo.'}
-- {'Razões são não aditivas': 'guarde numerador e denominador.'}
+- Saldos e estoques são semi-aditivos: não se somam no tempo.
+- Razões são não aditivas: guarde numerador e denominador.
 
 **Pratique:** `model.accumulating-snapshot`, `model.periodic-snapshot`, `model.design-rides-marketplace`
 
@@ -645,7 +645,7 @@ Por que o horário do evento importa mais que o do processamento, e como waterma
 - Janela emite quando a watermark passa do seu fim; o estado é liberado.
 - Tolerância maior dá completude e custa latência e memória.
 
-**Pratique:** `spark.event-time-tumbling-10m`, `py.event-windows`, `py.sessionize`, `spark.sessionize`
+**Pratique:** `spark.event-time-tumbling-10m`, `py.event-windows`, `py.sessionize`, `spark.sessionize`, `streaming.tumbling-counts`, `streaming.late-data`, `streaming.deduplicate-events`, `streaming.session-windows`
 
 **Referências:**
 
@@ -662,12 +662,12 @@ O que cada garantia significa de verdade e por que idempotência é o que torna 
 
 **Leve para a entrevista:**
 
-- {'Exactly-once na prática é efeito único': 'at-least-once + idempotência.'}
+- Exactly-once na prática é efeito único: at-least-once + idempotência.
 - Sinks idempotentes escrevem por chave determinística.
 - Dedupe por id precisa de watermark para limitar estado.
 - Checkpoints guardam offsets e estado para retomar após falha.
 
-**Pratique:** `etl.dedupe-payments`, `spark.dedupe-payments`, `py.dedupe-latest`, `etl.retry-backoff`
+**Pratique:** `etl.dedupe-payments`, `spark.dedupe-payments`, `py.dedupe-latest`, `etl.retry-backoff`, `streaming.deduplicate-events`, `streaming.merge-upserts`, `streaming.checkpoint-restart`
 
 **Referências:**
 
@@ -690,7 +690,7 @@ Lambda, Kappa, micro-batch, Flink x Spark, e quando NÃO usar streaming.
 - Spark micro-batch para lakehouse; Flink para latência de milissegundos.
 - Reconciliação batch continua valendo para dinheiro.
 
-**Pratique:** `design.ride-metrics-streaming`, `design.ad-click-aggregation`, `design.netflix-viewing-history`
+**Pratique:** `design.ride-metrics-streaming`, `design.ad-click-aggregation`, `design.netflix-viewing-history`, `streaming.file-to-delta`, `streaming.enrich-users`, `streaming.checkpoint-restart`
 
 **Referências:**
 
@@ -714,7 +714,7 @@ Como dividir o tempo, o que dizer em cada fase e os sinais que separam pleno de 
 - Esclareça requisitos e escreva as suposições antes de desenhar.
 - Estime volume e custo com ordens de grandeza.
 - Cada componente responde a um requisito.
-- {'Reserve tempo para qualidade, falhas e backfill': 'é onde o sênior aparece.'}
+- Reserve tempo para qualidade, falhas e backfill: é onde o sênior aparece.
 
 **Pratique:** `design.ad-click-aggregation`, `design.airbnb-lakehouse`, `design.cdc-to-lakehouse`, `design.llm-document-pipeline`
 

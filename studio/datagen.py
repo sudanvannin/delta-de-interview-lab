@@ -117,15 +117,34 @@ LAST = ["Silva", "Santos", "Smith", "Johnson", "Garcia", "Muller", "Rossi", "Tan
 
 
 def rand_date(rng: random.Random, d0: date, d1: date) -> date:
+    """Data aleatoria no intervalo fechado.
+
+    :param rng: gerador com seed fixa.
+    :param d0: inicio.
+    :param d1: fim.
+    :returns: data.
+    """
     return d0 + timedelta(days=rng.randint(0, max(0, (d1 - d0).days)))
 
 
 def rand_ts(rng: random.Random, d0: date, d1: date) -> datetime:
+    """Instante aleatorio entre o inicio de ``d0`` e o fim de ``d1``.
+
+    :param rng: gerador com seed fixa.
+    :param d0: inicio.
+    :param d1: fim.
+    :returns: data e hora.
+    """
     d = rand_date(rng, d0, d1)
     return datetime.combine(d, time()) + timedelta(seconds=rng.randint(0, 86399))
 
 
 def person(rng: random.Random) -> tuple[str, str]:
+    """Nome e sobrenome aleatorios.
+
+    :param rng: gerador com seed fixa.
+    :returns: ``(nome, sobrenome)``.
+    """
     return rng.choice(FIRST), rng.choice(LAST)
 
 
@@ -146,6 +165,11 @@ ADJ = ["Nova", "Aero", "Terra", "Luma", "Vita", "Orbit", "Pixel", "Zen", "Atlas"
 
 
 def gen_ecommerce(rng: random.Random, t: dict) -> None:
+    """Gera o dominio de e-commerce e as tabelas cruas de ETL ligadas a ele.
+
+    :param rng: gerador com seed fixa.
+    :param t: linhas por tabela (preenchido no lugar).
+    """
     countries, cw = ["US", "BR", "UK", "DE", "IN", "CA", "MX"], [30, 20, 12, 10, 12, 8, 8]
     domains = ["gmail.com", "outlook.com", "yahoo.com", "proton.me", "icloud.com"]
     customers = []
@@ -318,6 +342,11 @@ def gen_ecommerce(rng: random.Random, t: dict) -> None:
 
 # ----------------------------------------------------------------------------------------------- social + ads
 def gen_social(rng: random.Random, t: dict) -> None:
+    """Gera o dominio de rede social (usuarios, eventos, amizades, posts).
+
+    :param rng: gerador com seed fixa.
+    :param t: linhas por tabela (preenchido no lugar).
+    """
     countries, cw = ["US", "BR", "IN", "UK", "MX", "DE", "NG", "ID"], [25, 20, 18, 8, 9, 6, 7, 7]
     users = []
     for uid in range(1, 1201):
@@ -437,6 +466,11 @@ def gen_social(rng: random.Random, t: dict) -> None:
 
 # ----------------------------------------------------------------------------------------------- rides
 def gen_rides(rng: random.Random, t: dict) -> None:
+    """Gera o dominio de corridas (motoristas e viagens, com skew por cidade).
+
+    :param rng: gerador com seed fixa.
+    :param t: linhas por tabela (preenchido no lugar).
+    """
     cities, cw = ["New York", "San Francisco", "London", "Sao Paulo", "Mexico City"], [40, 15, 15, 15, 15]
     vtypes, vw = ["UberX", "Comfort", "XL", "Black"], [55, 20, 15, 10]
     mult = {"UberX": 1.0, "Comfort": 1.25, "XL": 1.6, "Black": 2.2}
@@ -476,6 +510,11 @@ def gen_rides(rng: random.Random, t: dict) -> None:
 
 # ----------------------------------------------------------------------------------------------- stays
 def gen_stays(rng: random.Random, t: dict) -> None:
+    """Gera o dominio de hospedagem (anuncios, reservas, avaliacoes).
+
+    :param rng: gerador com seed fixa.
+    :param t: linhas por tabela (preenchido no lugar).
+    """
     hosts = []
     for hid in range(1, 181):
         f, l = person(rng)
@@ -532,6 +571,11 @@ def gen_stays(rng: random.Random, t: dict) -> None:
 
 # ----------------------------------------------------------------------------------------------- streaming + HR
 def gen_streaming_hr(rng: random.Random, t: dict) -> None:
+    """Gera os dominios de streaming, anuncios e RH.
+
+    :param rng: gerador com seed fixa.
+    :param t: linhas por tabela (preenchido no lugar).
+    """
     w1 = ["Last", "Silent", "Broken", "Hidden", "Golden", "Northern", "Electric", "Lost", "Midnight", "Paper",
           "Crimson", "Wild", "Hollow", "Distant", "Final"]
     w2 = ["Harbor", "Signal", "Kingdom", "Garden", "Frontier", "Protocol", "Summer", "River", "Empire", "Letters",
@@ -600,8 +644,17 @@ def gen_streaming_hr(rng: random.Random, t: dict) -> None:
 
 
 # ----------------------------------------------------------------------------------------------- escrita
+#: Geradores por dominio. Todos compartilham o mesmo ``rng``: a ordem faz parte da seed (mudar a ordem muda os
+#: dados e exige subir :data:`DATA_VERSION`).
+GENERATORS = [gen_ecommerce, gen_social, gen_rides, gen_stays, gen_streaming_hr]
+
+
 def build(force: bool = False) -> bool:
-    """Gera os dados se necessario. Retorna True se gerou."""
+    """Gera os dados mockados em DuckDB e Parquet, se ainda nao existem na versao atual.
+
+    :param force: gera de novo mesmo com a versao atual.
+    :returns: ``True`` se gerou.
+    """
     if not force and DUCKDB_FILE.exists():
         try:
             with duckdb.connect(str(DUCKDB_FILE), read_only=True) as con:
@@ -611,11 +664,8 @@ def build(force: bool = False) -> bool:
             pass
     rng = random.Random(2026)
     t: dict[str, list] = {}
-    gen_ecommerce(rng, t)
-    gen_social(rng, t)
-    gen_rides(rng, t)
-    gen_stays(rng, t)
-    gen_streaming_hr(rng, t)
+    for generate in GENERATORS:
+        generate(rng, t)
 
     STUDIO_DATA.mkdir(parents=True, exist_ok=True)
     tmp = DUCKDB_FILE.with_suffix(".tmp.duckdb")

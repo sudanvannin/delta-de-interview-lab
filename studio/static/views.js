@@ -625,6 +625,15 @@
     }).join('')}</div></section>`;
   }
 
+  /* Assuntos (tags) com menor taxa de acerto, com exercicios e guia para atacar cada um. */
+  function weakTopicsHtml(topics) {
+    if (!topics.length) return '<div class="empty">Ainda sem dados: aparecem aqui os assuntos em que você mais erra (a partir de 2 tentativas).</div>';
+    return `<div style="display:grid;gap:10px">${topics.map((t) => `<div class="row" style="justify-content:space-between;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border)">
+      <div><b>${A.esc(t.tag)}</b><div class="dim" style="font-size:12px">${t.solved}/${t.attempted} resolvidos · ${t.attempts} tentativas${t.guide ? ` · <a href="#/guide/${encodeURIComponent(t.guide.id)}">${A.esc(t.guide.title)}</a>` : ''}</div>
+      <div class="row" style="margin-top:6px">${t.exercises.map((id) => `<a class="chip" href="#/ex/${encodeURIComponent(id)}">${A.esc(A.exIndex(id)?.title || id)}</a>`).join('')}</div></div>
+      <b class="tnum" style="color:${t.accuracy < 0.5 ? 'var(--bad)' : 'var(--medium)'}">${Math.round(t.accuracy * 100)}%</b></div>`).join('')}</div>`;
+  }
+
   function recentAttemptsHtml(recent) {
     if (!recent?.length) return '<div class="empty">Ainda não há tentativas registradas.</div>';
     return `<div class="recent-list">${recent.map((attempt) => `<div class="recent-item"><span class="state ${attempt.passed ? 'done' : 'tried'}" title="${attempt.passed ? 'Aprovado' : 'Não aprovado'}"></span><div class="recent-title"><a href="#/ex/${encodeURIComponent(attempt.exercise_id)}">${A.esc(attempt.title || attempt.exercise_id)}</a><div class="dim" style="font-size:12px">${A.esc(attempt.track || '')}${attempt.reason ? ` · ${A.esc(attempt.reason)}` : ''}</div></div><div class="recent-meta"><span class="${attempt.passed ? 'recent-pass' : 'recent-fail'}">${attempt.passed ? 'passou' : 'falhou'}</span><span>${A.esc(A.ago(attempt.ts))}</span><span>${A.esc(A.fmtMs(attempt.ms))}</span></div></div>`).join('')}</div>`;
@@ -657,11 +666,40 @@
           <section class="panel hud-frame"><div class="panel-head"><h2>Atividade · 26 semanas</h2><span class="dim">${Number(data.active_days || 0)} dias ativos</span></div>${heatmapHtml(data.heatmap)} </section>
           <div class="progress-track-grid">${tracks.map(progressTrackHtml).join('')}</div>
           <div class="grid-2"><section class="panel"><div class="panel-head"><h2>Quiz por deck</h2><span class="dim tnum">${quiz.correct}/${quiz.answered}</span></div>${deckRows}</section><section class="panel"><div class="panel-head"><h2>Trilhas extras</h2></div><div class="row" style="justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)"><span><a href="#/sparklab">Spark Lab</a></span><b class="tnum">${spark.done}/${spark.total}</b></div><div class="row" style="justify-content:space-between;padding:10px 0"><span><a href="#/datacamp">DataCamp</a></span><b class="tnum">${datacamp.done} feitos · ${datacamp.doing} fazendo · ${datacamp.total} no total</b></div>${progressBar(spark.done, spark.total, 'cyan')}</section></div>
-          <div class="grid-2"><section class="panel"><div class="panel-head"><h2>Tentativas recentes</h2><span class="dim">${(data.recent || []).length}</span></div>${recentAttemptsHtml(data.recent || [])}</section><section class="panel"><div class="panel-head"><h2>Últimos simulados</h2><a class="btn ghost sm" href="#/mocks">Abrir simulados</a></div>${mockTable}</section></div>`);
+          <div class="grid-2"><section class="panel"><div class="panel-head"><h2>Tentativas recentes</h2><span class="dim">${(data.recent || []).length}</span></div>${recentAttemptsHtml(data.recent || [])}</section><section class="panel"><div class="panel-head"><h2>Últimos simulados</h2><a class="btn ghost sm" href="#/mocks">Abrir simulados</a></div>${mockTable}</section></div>
+          <section class="panel"><div class="panel-head"><h2>Pontos fracos</h2><span class="dim">${Number(data.reviews_due || 0)} revisão(ões) pendente(s)</span></div>${weakTopicsHtml(data.weak_topics || [])}</section>
+          <section class="panel" id="storage-panel"><div class="panel-head"><h2>Seus dados</h2><span class="dim" id="storage-version"></span></div><div id="storage-body" class="dim">Carregando...</div></section>`);
+        wireStorage();
       } catch (error) {
         renderPage(errorPanel(error));
       }
     })();
+  }
+
+  /* Painel "Seus dados": onde o progresso fica, backups diarios, exportar e importar. */
+  async function wireStorage() {
+    const body = document.getElementById('storage-body');
+    if (!body) return;
+    const info = await A.api.get('/api/storage');
+    const last = info.backups[info.backups.length - 1];
+    document.getElementById('storage-version').textContent = `schema v${info.schema_version}`;
+    body.innerHTML = `<p style="margin:0 0 10px">Cada verificação (acerto ou erro, tempo e motivo), rascunho, resposta do quiz, texto, simulado e guia lido fica salvo em <code>${A.esc(info.path)}</code>, fora do git.</p>
+      <p style="margin:0 0 12px">Backup automático diário em <code>${A.esc(info.backup_dir)}</code> (últimos 14 dias). ${last ? `Último: <b>${A.esc(last)}</b>.` : 'Nenhum ainda.'}</p>
+      <div class="row"><a class="btn sm" href="/api/export" download>${A.icon('external')} Exportar progresso (JSON)</a>
+      <label class="btn ghost sm" style="cursor:pointer">Importar...<input type="file" accept="application/json,.json" id="import-file" hidden></label></div>`;
+    document.getElementById('import-file').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (!confirm('Importar substitui o progresso atual por este arquivo. O banco atual vai antes para a pasta de backups. Continuar?')) return;
+      try {
+        const res = await A.api.post('/api/import', JSON.parse(await file.text()));
+        A.toast(`Progresso importado (${Object.values(res.tables).reduce((a, b) => a + b, 0)} registros).`, 'ok');
+        A.refreshBoot();
+        viewProgress();
+      } catch (error) {
+        A.toast(`Não consegui importar: ${A.esc(error.message)}`, 'err');
+      }
+    });
   }
 
   A.registerView(/^#\/quiz$/, viewQuizHome);

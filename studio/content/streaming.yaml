@@ -1,0 +1,616 @@
+track: streaming
+exercises:
+  - id: streaming.file-to-delta
+    title: Land valid events in Delta
+    level: easy
+    engine: spark
+    companies: [Amazon, Databricks]
+    tags: [streaming, json, filter, delta lake]
+    minutes: 15
+    conf: {spark.sql.shuffle.partitions: 1}
+    prompt: |
+      Build an incremental landing job. Setup writes four JSON records to `f"{WORK}/input"` and provides
+      `schema`: event ID, platform, and integer duration in seconds. Keep only positive durations and
+      project the ID and upper-case platform. Do not deduplicate or aggregate.
+      Define the explicit-schema streaming source as `source` using `spark.readStream.schema(schema)`.
+      Write with `outputMode("append")` to Delta at `f"{WORK}/out"`, checkpoint at `f"{WORK}/checkpoint"`.
+      Save the query as `query`, use `trigger(availableNow=True)`, and call `query.awaitTermination()`.
+      All paths must stay under `WORK`. The check verifies a real completed stream and its checkpoint.
+
+      **Output:** Delta columns `event_id`, `platform`; rows `(1, "IOS")`, `(4, "WEB")`.
+      Set `result` to the sink ordered by `event_id`; no rounding is needed.
+    setup: |
+      from pathlib import Path
+      Path(f"{WORK}/input").mkdir(parents=True)
+      Path(f"{WORK}/input/000.json").write_text(
+          '{"event_id":1,"platform":"ios","seconds":12}\n'
+          '{"event_id":2,"platform":"android","seconds":0}\n'
+          '{"event_id":3,"platform":"web","seconds":-2}\n'
+          '{"event_id":4,"platform":"web","seconds":7}\n', encoding="utf-8")
+      schema = "event_id LONG, platform STRING, seconds INT"
+    starter: |
+      source = spark.read.schema(schema).json(f"{WORK}/input")
+      output = source.filter("seconds > 0").select("event_id", F.upper("platform").alias("platform"))
+      output.write.format("delta").save(f"{WORK}/out")
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("event_id")
+    solution: |
+      source = spark.readStream.schema(schema).json(f"{WORK}/input")
+      output = source.filter("seconds > 0").select("event_id", F.upper("platform").alias("platform"))
+      query = (output.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("event_id")
+    check:
+      mode: assert
+      assert: |
+        from pathlib import Path
+        from pyspark.sql.streaming import StreamingQuery
+        assert source.isStreaming, "Use readStream: uma leitura batch nao pratica ingestao incremental."
+        assert isinstance(globals().get("query"), StreamingQuery), "Guarde a StreamingQuery em query."
+        assert not query.isActive and query.exception() is None, "Aguarde a conclusao da query sem erros."
+        assert (Path(f"{WORK}/checkpoint") / "commits" / "0").exists(), "Grave o checkpoint no caminho pedido."
+        actual = spark.read.format("delta").load(f"{WORK}/out")
+        assert actual.columns == ["event_id", "platform"], "Projete somente event_id e platform, nessa ordem."
+        assert [tuple(r) for r in actual.orderBy("event_id").collect()] == [(1, "IOS"), (4, "WEB")], "Filtre duracoes positivas e converta platform para maiusculas."
+    hints:
+      - "O starter ja transforma os dados, mas read e write executam em batch."
+      - "Troque para readStream/writeStream e informe checkpointLocation antes de start."
+      - "availableNow processa o backlog atual e termina; awaitTermination espera o commit antes da leitura."
+    explain: |
+      O schema explicito evita inferencia numa fonte continuamente alimentada. A projecao e o filtro sao
+      stateless; o checkpoint registra quais arquivos foram consumidos e o Delta confirma a escrita.
+      O starter produz as linhas certas, mas falha na verificacao estrutural porque nao faz streaming.
+      Follow-ups: o que ocorre se um arquivo ja consumido for alterado? Como tratar evolucao de schema?
+
+  - id: streaming.tumbling-counts
+    title: Publish closed event-time windows
+    level: medium
+    engine: spark
+    companies: [Netflix, Meta]
+    tags: [streaming, window, watermark, event time]
+    minutes: 20
+    conf: {spark.sql.shuffle.partitions: 1, spark.sql.session.timeZone: UTC}
+    prompt: |
+      Count events in five-minute tumbling event-time windows. Setup provides `schema` and two ordered
+      JSON files at `f"{WORK}/input"`: events at 00:01, 00:04, 00:06, followed by a clock-advancing event
+      at 00:20, all on 2026-06-01 UTC. That final event advances the watermark; it is not a wall-clock timer.
+      Define `source` with an explicit schema, `readStream`, and `maxFilesPerTrigger=1`.
+      Apply a two-minute watermark on `event_ts` before grouping with `F.window`.
+      Use `outputMode("append")` and retain only windows starting before 00:10, filtering AFTER aggregation
+      so the 00:20 event still advances the watermark. Write Delta to `f"{WORK}/out"` with checkpoint
+      `f"{WORK}/checkpoint"`. Save `query`, use `trigger(availableNow=True)`, and `query.awaitTermination()`.
+      All paths must stay under `WORK`; the check requires streaming state and an event-time watermark.
+
+      **Output:** `window_start`, `window_end` (timestamps), `events` (integer count).
+      The two rows are [00:00, 00:05) with 2 and [00:05, 00:10) with 1, on 2026-06-01 UTC.
+      Set `result` to the Delta sink ordered by `window_start`; no rounding is needed.
+    setup: |
+      import os
+      from pathlib import Path
+      Path(f"{WORK}/input").mkdir(parents=True)
+      files = [
+          '{"event_ts":"2026-06-01T00:01:00Z"}\n{"event_ts":"2026-06-01T00:04:00Z"}\n{"event_ts":"2026-06-01T00:06:00Z"}\n',
+          '{"event_ts":"2026-06-01T00:20:00Z"}\n',
+      ]
+      for i, payload in enumerate(files):
+          path = Path(f"{WORK}/input/{i:03d}.json")
+          path.write_text(payload, encoding="utf-8")
+          os.utime(path, (1700000000 + i, 1700000000 + i))
+      schema = "event_ts TIMESTAMP"
+    starter: |
+      source = spark.read.schema(schema).json(f"{WORK}/input")
+      output = source.groupBy(F.window("event_ts", "5 minutes")).agg(F.count("*").alias("events"))
+      output = output.select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "events")
+      output.write.format("delta").save(f"{WORK}/out")
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("window_start")
+    solution: |
+      source = (spark.readStream.schema(schema).option("maxFilesPerTrigger", 1)
+                .json(f"{WORK}/input").withWatermark("event_ts", "2 minutes"))
+      output = source.groupBy(F.window("event_ts", "5 minutes")).agg(F.count("*").alias("events"))
+      output = (output.select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "events")
+                .filter("window_start < timestamp '2026-06-01 00:10:00'"))
+      query = (output.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("window_start")
+    check:
+      mode: assert
+      assert: |
+        from pyspark.sql.streaming import StreamingQuery
+        assert source.isStreaming, "Use uma fonte streaming, nao uma agregacao batch."
+        assert isinstance(globals().get("query"), StreamingQuery), "Guarde a consulta em query."
+        assert not query.isActive and query.exception() is None, "Aguarde a query terminar sem erros."
+        assert any(p.get("eventTime", {}).get("watermark") and p.get("stateOperators") for p in query.recentProgress), "A agregacao deve manter estado e usar watermark."
+        actual = spark.read.format("delta").load(f"{WORK}/out")
+        assert actual.columns == ["window_start", "window_end", "events"], "Confira as tres colunas de saida."
+        rows = actual.selectExpr("date_format(window_start, 'yyyy-MM-dd HH:mm:ss')", "date_format(window_end, 'yyyy-MM-dd HH:mm:ss')", "events").orderBy("window_start").collect()
+        assert [tuple(r) for r in rows] == [("2026-06-01 00:00:00", "2026-06-01 00:05:00", 2), ("2026-06-01 00:05:00", "2026-06-01 00:10:00", 1)], "Publique somente as duas janelas fechadas, com contagens 2 e 1."
+    hints:
+      - "Watermark deve ser aplicado a event_ts antes do groupBy."
+      - "Append publica uma janela apenas quando o watermark ultrapassa seu fim; mantenha o evento de 00:20 na entrada."
+      - "Selecione window.start e window.end depois de contar; filtre a janela auxiliar somente nesse ponto."
+    explain: |
+      O watermark acompanha o maior event time observado menos o atraso permitido. O evento de 00:20 leva
+      esse limite a 00:18; um micro-batch posterior, inclusive vazio, pode publicar as duas janelas antigas.
+      availableNow nao fecha automaticamente todas as janelas: sem avanco de event time, as ultimas ficam abertas.
+      Follow-ups: qual a diferenca entre append e update? Como a tolerancia afeta latencia e tamanho do estado?
+
+  - id: streaming.late-data
+    title: Prove that an expired event is dropped
+    level: medium
+    engine: spark
+    companies: [Uber, Netflix]
+    tags: [streaming, watermark, late arriving data, window]
+    minutes: 25
+    conf: {spark.sql.shuffle.partitions: 1, spark.sql.session.timeZone: UTC}
+    prompt: |
+      Implement ten-minute event-time counts with a five-minute watermark. Setup provides `schema` and
+      four JSON files at `f"{WORK}/input"`, with strictly increasing modification times:
+      file 0 has 00:01 and 00:02; file 1 has 00:20; file 2 has timely 00:21;
+      file 3 has late 00:03 and 00:40. Every timestamp is on 2026-06-01 UTC.
+      Define `source` using explicit-schema `readStream`, `maxFilesPerTrigger=1`, and a watermark on
+      `event_ts`. Keep the default oldest-file-first order. The 00:03 record must arrive after the watermark
+      has advanced and must be dropped by the stateful operator, not by a hard-coded timestamp filter.
+      Aggregate with `F.window`, then retain windows starting before 00:30. Use `outputMode("append")`,
+      Delta sink `f"{WORK}/out"`, checkpoint `f"{WORK}/checkpoint"`, and save the query as `query`.
+      Use `trigger(availableNow=True)` and `query.awaitTermination()`; keep all paths under `WORK`.
+      The check inspects dropped-by-watermark metrics as well as the sink.
+
+      **Output:** `window_start`, `window_end` (timestamps), `events` (integer count).
+      Expect [00:00, 00:10) with 2, NOT 3, and [00:20, 00:30) with 2, on 2026-06-01 UTC.
+      Set `result` to the sink ordered by `window_start`; no rounding is needed.
+    setup: |
+      import os
+      from pathlib import Path
+      Path(f"{WORK}/input").mkdir(parents=True)
+      files = [
+          '{"event_ts":"2026-06-01T00:01:00Z"}\n{"event_ts":"2026-06-01T00:02:00Z"}\n',
+          '{"event_ts":"2026-06-01T00:20:00Z"}\n',
+          '{"event_ts":"2026-06-01T00:21:00Z"}\n',
+          '{"event_ts":"2026-06-01T00:03:00Z"}\n{"event_ts":"2026-06-01T00:40:00Z"}\n',
+      ]
+      for i, payload in enumerate(files):
+          path = Path(f"{WORK}/input/{i:03d}.json")
+          path.write_text(payload, encoding="utf-8")
+          os.utime(path, (1700000000 + i, 1700000000 + i))
+      schema = "event_ts TIMESTAMP"
+    starter: |
+      source = (spark.readStream.schema(schema).option("maxFilesPerTrigger", 1)
+                .json(f"{WORK}/input").withWatermark("event_ts", "1 hour"))
+      output = source.groupBy(F.window("event_ts", "10 minutes")).agg(F.count("*").alias("events"))
+      output = (output.select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "events")
+                .filter("window_start < timestamp '2026-06-01 00:30:00'"))
+      query = (output.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("window_start")
+    solution: |
+      source = (spark.readStream.schema(schema).option("maxFilesPerTrigger", 1)
+                .json(f"{WORK}/input").withWatermark("event_ts", "5 minutes"))
+      output = source.groupBy(F.window("event_ts", "10 minutes")).agg(F.count("*").alias("events"))
+      output = (output.select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "events")
+                .filter("window_start < timestamp '2026-06-01 00:30:00'"))
+      query = (output.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("window_start")
+    check:
+      mode: assert
+      assert: |
+        from pyspark.sql.streaming import StreamingQuery
+        assert source.isStreaming and isinstance(globals().get("query"), StreamingQuery), "Use readStream e guarde query."
+        assert not query.isActive and query.exception() is None, "Espere a consulta terminar sem erros."
+        progress = query.recentProgress
+        assert [p["numInputRows"] for p in progress if p["numInputRows"] > 0] == [2, 1, 1, 2], "Leia exatamente um arquivo por micro-batch, na ordem de chegada."
+        dropped = sum(op.get("numRowsDroppedByWatermark", 0) for p in progress for op in p.get("stateOperators", []))
+        assert dropped >= 1, "O operador deve descartar o evento atrasado pelo watermark de cinco minutos."
+        actual = spark.read.format("delta").load(f"{WORK}/out")
+        assert actual.columns == ["window_start", "window_end", "events"], "Confira as colunas da agregacao."
+        rows = actual.orderBy("window_start").selectExpr("date_format(window_start, 'yyyy-MM-dd HH:mm:ss')", "date_format(window_end, 'yyyy-MM-dd HH:mm:ss')", "events").collect()
+        assert [tuple(r) for r in rows] == [("2026-06-01 00:00:00", "2026-06-01 00:10:00", 2), ("2026-06-01 00:20:00", "2026-06-01 00:30:00", 2)], "A janela antiga deve ter 2 eventos, e a janela de 00:20 tambem deve ter 2."
+    hints:
+      - "O starter permite atraso demais: nenhuma janela fecha com watermark de uma hora."
+      - "O arquivo 1 avanca o watermark; o arquivo 2 da tempo para fechar a janela antiga antes do atraso no arquivo 3."
+      - "Nao filtre o evento de 00:40 antes da agregacao: ele permite fechar a janela de 00:20."
+    explain: |
+      A ordem dos arquivos e parte do teste: maxFilesPerTrigger=1 separa os avancos do watermark em batches.
+      O batch intermediario permite propagar o watermark de descarte, que pode diferir do usado para remover estado.
+      Uma leitura batch contaria tres eventos na primeira janela; o sink streaming deve mostrar apenas dois,
+      enquanto a metrica numRowsDroppedByWatermark comprova o descarte pelo operador de estado.
+      Follow-ups: como reconciliar eventos descartados? Por que watermark nao e uma garantia de aceitar todo atraso maior que o limite?
+
+  - id: streaming.deduplicate-events
+    title: Deduplicate retries across micro-batches
+    level: medium
+    engine: spark
+    companies: [Meta, Airbnb]
+    tags: [streaming, watermark, deduplication, idempotency]
+    minutes: 20
+    conf: {spark.sql.shuffle.partitions: 1, spark.sql.session.timeZone: UTC}
+    prompt: |
+      A producer retries events with the same ID but a slightly different timestamp. Setup provides `schema`
+      and two ordered JSON files at `f"{WORK}/input"`: the first contains IDs a and b; the second retries a
+      two minutes later and adds c. All events are within ten minutes of one another.
+      Define `source` with explicit-schema `readStream` and `maxFilesPerTrigger=1`. Use a ten-minute
+      watermark on `event_ts` and `dropDuplicatesWithinWatermark(["event_id"])` to retain one delivery per ID
+      across micro-batches with bounded state. Define `output` by projecting only the ID and amount after
+      deduplication; do not deduplicate each batch
+      separately. Write Delta with `outputMode("append")` to `f"{WORK}/out"`, checkpoint at
+      `f"{WORK}/checkpoint"`. Save `query`, use `trigger(availableNow=True)`, and `query.awaitTermination()`.
+      Keep all paths under `WORK`; the check verifies streaming deduplication state and the watermark.
+
+      **Output:** `event_id`, `amount` (integer cents), exactly `("a", 10)`, `("b", 20)`, `("c", 30)`.
+      Set `result` to the Delta sink ordered by `event_id`; no rounding is needed.
+    setup: |
+      import os
+      from pathlib import Path
+      Path(f"{WORK}/input").mkdir(parents=True)
+      files = [
+          '{"event_id":"a","event_ts":"2026-06-01T00:01:00Z","amount":10}\n{"event_id":"b","event_ts":"2026-06-01T00:02:00Z","amount":20}\n',
+          '{"event_id":"a","event_ts":"2026-06-01T00:03:00Z","amount":10}\n{"event_id":"c","event_ts":"2026-06-01T00:04:00Z","amount":30}\n',
+      ]
+      for i, payload in enumerate(files):
+          path = Path(f"{WORK}/input/{i:03d}.json")
+          path.write_text(payload, encoding="utf-8")
+          os.utime(path, (1700000000 + i, 1700000000 + i))
+      schema = "event_id STRING, event_ts TIMESTAMP, amount LONG"
+    starter: |
+      source = (spark.readStream.schema(schema).option("maxFilesPerTrigger", 1)
+                .json(f"{WORK}/input").withWatermark("event_ts", "10 minutes"))
+      output = source.select("event_id", "amount")
+      query = (output.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("event_id")
+    solution: |
+      source = (spark.readStream.schema(schema).option("maxFilesPerTrigger", 1)
+                .json(f"{WORK}/input").withWatermark("event_ts", "10 minutes"))
+      output = source.dropDuplicatesWithinWatermark(["event_id"]).select("event_id", "amount")
+      query = (output.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("event_id")
+    check:
+      mode: assert
+      assert: |
+        from pyspark.sql.streaming import StreamingQuery
+        assert source.isStreaming and isinstance(globals().get("query"), StreamingQuery), "Use uma fonte streaming e guarde query."
+        assert not query.isActive and query.exception() is None, "Aguarde a conclusao da consulta."
+        assert "DeduplicateWithinWatermark" in output._jdf.queryExecution().analyzed().toString(), "Use dropDuplicatesWithinWatermark por event_id antes da projecao."
+        assert any(p.get("eventTime", {}).get("watermark") and p.get("stateOperators") for p in query.recentProgress), "A deduplicacao deve usar estado com watermark."
+        actual = spark.read.format("delta").load(f"{WORK}/out")
+        assert actual.columns == ["event_id", "amount"], "O sink deve conter event_id e amount."
+        assert [tuple(r) for r in actual.orderBy("event_id").collect()] == [("a", 10), ("b", 20), ("c", 30)], "A repeticao de a no segundo batch nao pode gerar outra linha."
+    hints:
+      - "O watermark sozinho nao remove duplicatas; falta um operador de deduplicacao."
+      - "Deduplicate por event_id, sem incluir event_ts: o retry tem timestamp diferente."
+      - "dropDuplicatesWithinWatermark limita o estado mesmo quando o timestamp nao faz parte da chave."
+    explain: |
+      A deduplicacao precisa sobreviver entre micro-batches. Dentro de foreachBatch, dropDuplicates so
+      enxerga aquele batch. O operador WithinWatermark guarda IDs por um horizonte limitado, tolerando
+      timestamps diferentes nas entregas do mesmo evento. Ele nao garante unicidade por toda a historia.
+      Follow-ups: como escolher a tolerancia para retries? Quando uma chave unica persistente no sink seria necessaria?
+
+  - id: streaming.enrich-users
+    title: Enrich a stream with a user dimension
+    level: easy
+    engine: spark
+    companies: [Meta, Amazon]
+    tags: [streaming, join, aggregation, delta lake]
+    minutes: 20
+    tables: [users]
+    conf: {spark.sql.shuffle.partitions: 1}
+    prompt: |
+      Count deliveries by user country after enriching a file stream with the static mock table `users`.
+      Setup supplies `schema` and JSON at `f"{WORK}/input"`: user IDs 1, 1, 2, 3, and an unknown ID -1.
+      Define `source` using explicit-schema `readStream`. Inner-join to `users` on `user_id`, discard the
+      unknown ID through the join, and count all matched deliveries by `country` (do not deduplicate user 1).
+      Define the streaming aggregate as `output`. Write the full aggregate using `outputMode("complete")`
+      to Delta at `f"{WORK}/out"`, checkpoint at `f"{WORK}/checkpoint"`. No watermark is needed for this
+      all-time aggregate with a small fixed set of countries; its state is retained.
+      Save `query`, use `trigger(availableNow=True)`, and `query.awaitTermination()`; all paths stay under `WORK`.
+
+      **Output:** `country`, `events` (integer count), one row per represented country from the mock dimension.
+      The sum of counts is 4; countries shared by users 1, 2, and 3 combine into one row.
+      Set `result` to the Delta sink ordered by `country`; no rounding is needed.
+    setup: |
+      from pathlib import Path
+      Path(f"{WORK}/input").mkdir(parents=True)
+      Path(f"{WORK}/input/000.json").write_text(
+          '{"user_id":1}\n{"user_id":1}\n{"user_id":2}\n{"user_id":3}\n{"user_id":-1}\n', encoding="utf-8")
+      schema = "user_id INT"
+    starter: |
+      source = spark.read.schema(schema).json(f"{WORK}/input")
+      output = source.join(users.select("user_id", "country"), "user_id", "inner").groupBy("country").agg(F.count("*").alias("events"))
+      output.write.format("delta").save(f"{WORK}/out")
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("country")
+    solution: |
+      source = spark.readStream.schema(schema).json(f"{WORK}/input")
+      output = source.join(users.select("user_id", "country"), "user_id", "inner").groupBy("country").agg(F.count("*").alias("events"))
+      query = (output.writeStream.format("delta").outputMode("complete")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("country")
+    check:
+      mode: assert
+      assert: |
+        from pyspark.sql.streaming import StreamingQuery
+        assert source.isStreaming and output.isStreaming, "Faca o join e a agregacao sobre readStream."
+        assert isinstance(globals().get("query"), StreamingQuery), "Guarde a consulta em query."
+        assert not query.isActive and query.exception() is None, "Aguarde a consulta terminar sem erros."
+        assert "Join Inner" in output._jdf.queryExecution().analyzed().toString(), "Enriqueca com um inner join para users."
+        expected = (users.filter("user_id IN (1, 2, 3)").groupBy("country")
+                    .agg(F.sum(F.when(F.col("user_id") == 1, 2).otherwise(1)).alias("events")))
+        actual = spark.read.format("delta").load(f"{WORK}/out")
+        assert actual.columns == ["country", "events"], "O sink deve conter country e events."
+        assert actual.orderBy("country").collect() == expected.orderBy("country").collect(), "Conte as quatro entregas validas por country, preservando a repeticao do usuario 1."
+    hints:
+      - "A dimensao users continua sendo batch; somente a fonte de entregas usa readStream."
+      - "Um inner join remove o ID sem correspondencia. Conte linhas, nao usuarios distintos."
+      - "Uma agregacao all-time pode escrever o resultado completo no Delta com outputMode('complete')."
+    explain: |
+      O join stream-static usa a dimensao para enriquecer cada entrega sem manter estado de join entre duas
+      fontes streaming. A agregacao por pais mantem estado e complete substitui o resultado inteiro no sink.
+      Nao e uma solucao de historico SCD: os atributos refletem a dimensao lida pelo job.
+      Follow-ups: como lidar com mudancas da dimensao durante a execucao? Como preservar o pais vigente no momento do evento?
+
+  - id: streaming.merge-upserts
+    title: Make foreachBatch upserts replay-safe
+    level: hard
+    engine: spark
+    companies: [Databricks, Uber]
+    tags: [streaming, merge, upsert, idempotency, delta lake]
+    minutes: 35
+    conf: {spark.sql.shuffle.partitions: 1}
+    prompt: |
+      Apply versioned order updates from JSON at `f"{WORK}/input"` to an existing Delta target at
+      `f"{WORK}/out"`. Setup supplies `schema`, two files ordered by modification time, and a target row
+      for order 1 at version 0. File 0 contains order 1 at versions 1 and 2 plus order 2 at version 1;
+      file 1 contains stale order 1 at version 1 plus order 3 at version 1. Amounts are integer cents.
+      Define explicit-schema streaming `source` with `maxFilesPerTrigger=1`. Implement
+      `upsert_batch(batch_df, batch_id)` and use it in `foreachBatch`: keep the highest `version` per
+      `order_id` within each batch, then Delta `MERGE` by ID. Update only for a strictly newer version;
+      insert absent IDs. Versions are unique per ID within a file, so no additional tie-break is needed.
+      Use checkpoint `f"{WORK}/checkpoint"`, save `query`, run `trigger(availableNow=True)` and
+      `query.awaitTermination()`. All paths stay under `WORK`.
+      The check calls your callback again with file 0 and batch ID 0 and verifies that the entire target
+      remains unchanged. Replays must neither duplicate rows nor roll a newer value back.
+
+      **Output:** Delta columns `order_id`, `version`, `amount`, exactly `(1, 2, 120)`, `(2, 1, 50)`, `(3, 1, 70)`.
+      Set `result` to the sink ordered by `order_id`; no rounding is needed.
+    setup: |
+      import os
+      from pathlib import Path
+      Path(f"{WORK}/input").mkdir(parents=True)
+      files = [
+          '{"order_id":1,"version":1,"amount":100}\n{"order_id":1,"version":2,"amount":120}\n{"order_id":2,"version":1,"amount":50}\n',
+          '{"order_id":1,"version":1,"amount":100}\n{"order_id":3,"version":1,"amount":70}\n',
+      ]
+      for i, payload in enumerate(files):
+          path = Path(f"{WORK}/input/{i:03d}.json")
+          path.write_text(payload, encoding="utf-8")
+          os.utime(path, (1700000000 + i, 1700000000 + i))
+      schema = "order_id LONG, version LONG, amount LONG"
+      spark.sql("SELECT 1L AS order_id, 0L AS version, 90L AS amount").write.format("delta").save(f"{WORK}/out")
+    starter: |
+      def upsert_batch(batch_df, batch_id):
+          batch_df.write.format("delta").mode("append").save(f"{WORK}/out")
+      source = spark.readStream.schema(schema).option("maxFilesPerTrigger", 1).json(f"{WORK}/input")
+      query = (source.writeStream.foreachBatch(upsert_batch)
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start())
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("order_id")
+    solution: |
+      from delta.tables import DeltaTable
+      def upsert_batch(batch_df, batch_id):
+          latest = (batch_df.withColumn("rn", F.row_number().over(W.partitionBy("order_id").orderBy(F.desc("version"))))
+                    .filter("rn = 1").drop("rn"))
+          (DeltaTable.forPath(spark, f"{WORK}/out").alias("t")
+           .merge(latest.alias("s"), "t.order_id = s.order_id")
+           .whenMatchedUpdateAll(condition="s.version > t.version")
+           .whenNotMatchedInsertAll().execute())
+      source = spark.readStream.schema(schema).option("maxFilesPerTrigger", 1).json(f"{WORK}/input")
+      query = (source.writeStream.foreachBatch(upsert_batch)
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start())
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("order_id")
+    check:
+      mode: assert
+      assert: |
+        from delta.tables import DeltaTable
+        from pyspark.sql.streaming import StreamingQuery
+        assert source.isStreaming and isinstance(globals().get("query"), StreamingQuery), "Execute foreachBatch a partir de readStream."
+        assert not query.isActive and query.exception() is None, "Espere a query terminar sem erros."
+        assert callable(globals().get("upsert_batch")), "Defina upsert_batch(batch_df, batch_id) para testar replay."
+        actual = spark.read.format("delta").load(f"{WORK}/out")
+        assert actual.columns == ["order_id", "version", "amount"], "Confira o schema do alvo."
+        before = [tuple(r) for r in actual.orderBy("order_id").collect()]
+        assert before == [(1, 2, 120), (2, 1, 50), (3, 1, 70)], "Mantenha somente a versao mais recente por order_id, inclusive entre batches."
+        assert DeltaTable.forPath(spark, f"{WORK}/out").history().filter("operation = 'MERGE'").limit(1).count() == 1, "Use Delta MERGE no callback."
+        replay = spark.read.schema(schema).json(f"{WORK}/input/000.json")
+        upsert_batch(replay, 0)
+        after = [tuple(r) for r in spark.read.format("delta").load(f"{WORK}/out").orderBy("order_id").collect()]
+        assert after == before, "Reexecutar o batch 0 deve preservar todas as linhas e valores do alvo."
+    hints:
+      - "Append duplica entregas. O alvo precisa de upsert por order_id."
+      - "Use row_number por ID e version decrescente dentro do callback para evitar multiplos matches no MERGE."
+      - "Condicione o update a s.version > t.version: um evento antigo nao pode desfazer uma atualizacao."
+    explain: |
+      foreachBatch pode reaplicar um batch apos uma falha. O MERGE deve produzir o mesmo estado em retries:
+      uma chave estavel evita duplicatas, e a comparacao de versoes evita regressao por chegada fora de ordem.
+      O callback recebe um DataFrame batch, permitindo row_number antes do MERGE. O check reaplica o primeiro
+      arquivo e compara valores e cardinalidade, nao apenas a contagem.
+      Follow-ups: como representar deletes? Como resolver duas atualizacoes conflitantes com a mesma versao?
+
+  - id: streaming.checkpoint-restart
+    title: Resume a file stream from its checkpoint
+    level: medium
+    engine: spark
+    companies: [Amazon, Databricks]
+    tags: [streaming, reliability, incremental loads, delta lake]
+    minutes: 25
+    conf: {spark.sql.shuffle.partitions: 1}
+    prompt: |
+      Demonstrate recovery without re-ingesting old files. Setup provides `schema`, an initial JSON file
+      with event IDs 1 and 2 at `f"{WORK}/input"`, and a staged file with IDs 3 and 4 at
+      `f"{WORK}/pending/001.json"`. Define `source` as an explicit-schema `readStream` over the input directory.
+      First run an append Delta query to `f"{WORK}/out"` with checkpoint `f"{WORK}/checkpoint"`, saving
+      `first_query`; use `trigger(availableNow=True)` and `first_query.awaitTermination()`.
+      Only after it finishes, copy the staged file to `f"{WORK}/input/001.json"` using `shutil.copyfile`.
+      Restart the same logical query against the SAME checkpoint and sink, saving `query`; again use
+      `trigger(availableNow=True)` and `query.awaitTermination()`. Do not delete files, overwrite the sink,
+      or deduplicate: checkpoint recovery must prevent replay. Keep every path under `WORK`.
+      The check compares persistent query IDs, run IDs, input metrics, and the final sink.
+
+      **Output:** Delta column `event_id`, exactly 1, 2, 3, 4, each once.
+      Set `result` to the sink ordered by `event_id`; no rounding is needed.
+    setup: |
+      from pathlib import Path
+      Path(f"{WORK}/input").mkdir(parents=True)
+      Path(f"{WORK}/pending").mkdir()
+      Path(f"{WORK}/input/000.json").write_text('{"event_id":1}\n{"event_id":2}\n', encoding="utf-8")
+      Path(f"{WORK}/pending/001.json").write_text('{"event_id":3}\n{"event_id":4}\n', encoding="utf-8")
+      schema = "event_id LONG"
+    starter: |
+      import shutil
+      source = spark.readStream.schema(schema).json(f"{WORK}/input")
+      first_query = (source.writeStream.format("delta").outputMode("append")
+                     .option("checkpointLocation", f"{WORK}/checkpoint")
+                     .trigger(availableNow=True).start(f"{WORK}/out"))
+      first_query.awaitTermination()
+      shutil.copyfile(f"{WORK}/pending/001.json", f"{WORK}/input/001.json")
+      query = (source.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint_new")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("event_id")
+    solution: |
+      import shutil
+      source = spark.readStream.schema(schema).json(f"{WORK}/input")
+      first_query = (source.writeStream.format("delta").outputMode("append")
+                     .option("checkpointLocation", f"{WORK}/checkpoint")
+                     .trigger(availableNow=True).start(f"{WORK}/out"))
+      first_query.awaitTermination()
+      shutil.copyfile(f"{WORK}/pending/001.json", f"{WORK}/input/001.json")
+      query = (source.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("event_id")
+    check:
+      mode: assert
+      assert: |
+        from pyspark.sql.streaming import StreamingQuery
+        assert source.isStreaming, "A fonte deve usar readStream."
+        assert all(isinstance(globals().get(name), StreamingQuery) for name in ("first_query", "query")), "Guarde as duas consultas em first_query e query."
+        assert all(not q.isActive and q.exception() is None for q in (first_query, query)), "Aguarde ambas as consultas terminarem sem erros."
+        assert first_query.id == query.id and first_query.runId != query.runId, "Reinicie com o mesmo checkpoint: id persiste e runId muda."
+        assert sum(p["numInputRows"] for p in first_query.recentProgress) == 2, "A primeira execucao deve consumir apenas os dois eventos iniciais."
+        assert sum(p["numInputRows"] for p in query.recentProgress) == 2, "A segunda execucao deve ler somente os dois eventos novos."
+        actual = spark.read.format("delta").load(f"{WORK}/out")
+        assert actual.columns == ["event_id"], "O sink deve conter apenas event_id."
+        assert [r.event_id for r in actual.orderBy("event_id").collect()] == [1, 2, 3, 4], "O Delta final deve conter os quatro eventos uma unica vez."
+    hints:
+      - "Um checkpoint novo inicia outra identidade de consulta e relera arquivos antigos."
+      - "Use exatamente o mesmo checkpointLocation nas duas chamadas a start."
+      - "O id da query persiste no checkpoint; runId identifica cada execucao individual."
+    explain: |
+      O checkpoint preserva offsets da fonte e commits da consulta; o Delta coordena commits pelo ID e batch.
+      A segunda execucao conhece o arquivo 000 e so consome 001. Um checkpoint novo perde esse historico;
+      deduplicar depois esconderia a releitura, por isso o check tambem compara as metricas de entrada.
+      Follow-ups: quais mudancas de plano sao incompativeis com o checkpoint? Como planejar um replay intencional?
+
+  - id: streaming.session-windows
+    title: Merge sessions across micro-batches
+    level: hard
+    engine: spark
+    companies: [Netflix, Airbnb]
+    tags: [streaming, sessionization, window, watermark]
+    minutes: 35
+    conf: {spark.sql.shuffle.partitions: 1, spark.sql.session.timeZone: UTC}
+    prompt: |
+      Build per-user sessions using `F.session_window` with a five-minute inactivity gap and a ten-minute
+      watermark on `event_ts`. Setup supplies `schema` and three ordered JSON files at `f"{WORK}/input"`.
+      File 0 has user 1 at 00:00, 00:04, 00:12 and user 2 at 00:02. File 1 has user 1 at 00:08: this
+      out-of-order event bridges user 1's two existing sessions. File 2 has user 99 at 00:40 to advance
+      event time. All timestamps are on 2026-06-01 UTC.
+      Define explicit-schema `source` using `readStream`, `maxFilesPerTrigger=1`, and the watermark.
+      Define `output` by grouping on user and session, counting events, and projecting the session bounds.
+      Retain only sessions ending before 00:30 AFTER aggregation, excluding user 99 while letting its event
+      advance the watermark. Do not filter on user ID: the optimizer can push that filter below the watermark.
+      Session end includes the
+      inactivity gap: it is the last event time plus five minutes, not the last event time itself.
+      Write using `outputMode("append")` to Delta at `f"{WORK}/out"` with checkpoint
+      `f"{WORK}/checkpoint"`. Save `query`, use `trigger(availableNow=True)`, and `query.awaitTermination()`.
+      Keep all paths under `WORK`; the check requires session aggregation with streaming state and watermark.
+
+      **Output:** `user_id`, `session_start`, `session_end` (timestamps), `events` (integer count).
+      Expect user 1: [00:00, 00:17), 4 events; user 2: [00:02, 00:07), 1 event, on 2026-06-01 UTC.
+      Set `result` to the sink ordered by `user_id`, then `session_start`; no rounding is needed.
+    setup: |
+      import os
+      from pathlib import Path
+      Path(f"{WORK}/input").mkdir(parents=True)
+      files = [
+          '{"user_id":1,"event_ts":"2026-06-01T00:00:00Z"}\n{"user_id":1,"event_ts":"2026-06-01T00:04:00Z"}\n{"user_id":1,"event_ts":"2026-06-01T00:12:00Z"}\n{"user_id":2,"event_ts":"2026-06-01T00:02:00Z"}\n',
+          '{"user_id":1,"event_ts":"2026-06-01T00:08:00Z"}\n',
+          '{"user_id":99,"event_ts":"2026-06-01T00:40:00Z"}\n',
+      ]
+      for i, payload in enumerate(files):
+          path = Path(f"{WORK}/input/{i:03d}.json")
+          path.write_text(payload, encoding="utf-8")
+          os.utime(path, (1700000000 + i, 1700000000 + i))
+      schema = "user_id INT, event_ts TIMESTAMP"
+    starter: |
+      source = (spark.readStream.schema(schema).option("maxFilesPerTrigger", 1)
+                .json(f"{WORK}/input").withWatermark("event_ts", "10 minutes"))
+      output = source.groupBy("user_id", F.window("event_ts", "5 minutes").alias("session")).agg(F.count("*").alias("events"))
+      output = (output.select("user_id", F.col("session.start").alias("session_start"), F.col("session.end").alias("session_end"), "events")
+                .filter("session_end < timestamp '2026-06-01 00:30:00'"))
+      query = (output.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("user_id", "session_start")
+    solution: |
+      source = (spark.readStream.schema(schema).option("maxFilesPerTrigger", 1)
+                .json(f"{WORK}/input").withWatermark("event_ts", "10 minutes"))
+      output = source.groupBy("user_id", F.session_window("event_ts", "5 minutes").alias("session")).agg(F.count("*").alias("events"))
+      output = (output.select("user_id", F.col("session.start").alias("session_start"), F.col("session.end").alias("session_end"), "events")
+                .filter("session_end < timestamp '2026-06-01 00:30:00'"))
+      query = (output.writeStream.format("delta").outputMode("append")
+               .option("checkpointLocation", f"{WORK}/checkpoint")
+               .trigger(availableNow=True).start(f"{WORK}/out"))
+      query.awaitTermination()
+      result = spark.read.format("delta").load(f"{WORK}/out").orderBy("user_id", "session_start")
+    check:
+      mode: assert
+      assert: |
+        from pyspark.sql.streaming import StreamingQuery
+        assert source.isStreaming and isinstance(globals().get("query"), StreamingQuery), "Use readStream e guarde query."
+        assert not query.isActive and query.exception() is None, "Aguarde a consulta terminar sem erros."
+        assert "session_window" in output._jdf.queryExecution().analyzed().toString(), "Use session_window para unir sessoes, nao uma janela tumbling."
+        assert any(p.get("eventTime", {}).get("watermark") and p.get("stateOperators") for p in query.recentProgress), "As sessoes devem usar estado e watermark."
+        actual = spark.read.format("delta").load(f"{WORK}/out")
+        assert actual.columns == ["user_id", "session_start", "session_end", "events"], "Confira as quatro colunas de saida."
+        rows = actual.orderBy("user_id", "session_start").selectExpr("user_id", "date_format(session_start, 'yyyy-MM-dd HH:mm:ss')", "date_format(session_end, 'yyyy-MM-dd HH:mm:ss')", "events").collect()
+        assert [tuple(r) for r in rows] == [(1, "2026-06-01 00:00:00", "2026-06-01 00:17:00", 4), (2, "2026-06-01 00:02:00", "2026-06-01 00:07:00", 1)], "Una as sessoes do usuario 1 e inclua o gap de cinco minutos no fim de cada sessao."
+    hints:
+      - "Uma janela tumbling tem fronteiras fixas; uma sessao cresce com a atividade do usuario."
+      - "Troque F.window por F.session_window e mantenha user_id no groupBy."
+      - "O evento de 00:08 une os intervalos [00:00, 00:09) e [00:12, 00:17); aguarde o watermark para publica-los."
+    explain: |
+      Cada evento estende a sessao ate event_ts mais o gap; intervalos sobrepostos do mesmo usuario se unem.
+      O evento fora de ordem de 00:08 ainda esta dentro da tolerancia e conecta duas sessoes guardadas no estado.
+      Append publica somente sessoes encerradas pelo watermark. O evento auxiliar avanca o relogio de eventos;
+      exclui-lo antes do watermark impediria a finalizacao.
+      Follow-ups: por que update nao e suportado nessa agregacao de sessoes? Como um gap dinamico mudaria a regra de negocio?
