@@ -1,21 +1,20 @@
 # Como usar
 
-## Instalar (uma vez)
+## Abrir com dois cliques
 
-Windows, PowerShell, na pasta do projeto:
+Dê dois cliques no **`Delta.exe`**, na pasta do projeto, ou no atalho **delta** da Área de Trabalho (com o ícone δ).
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\setup.ps1
-```
+- **Na primeira vez** ele instala tudo sozinho: baixa um JDK 21 portátil (o Java do sistema não é alterado),
+  `winutils`/`hadoop.dll`, cria o `.venv`, instala PySpark 4, Delta Lake 4, DuckDB e o resto das dependências e roda um
+  teste rápido do Spark. Leva alguns minutos e precisa de internet só dessa vez.
+- **Depois**, sobe o app e o JupyterLab e abre o navegador assim que o servidor responde (uns 10 segundos).
+- **Se o delta já estiver aberto**, só abre o navegador de novo.
+- **Fechar a janela do delta desliga tudo**: app, JupyterLab e o Spark local (Java). Nada fica rodando escondido,
+  porque os processos ficam presos a um Job Object do Windows.
 
-O `setup.ps1` baixa um JDK 21 portátil (o Java do sistema não é alterado), `winutils`/`hadoop.dll`, cria o `.venv`,
-instala PySpark 4, Delta Lake 4, DuckDB e o resto das dependências, e roda um teste rápido do Spark.
-
-## Abrir
-
-```powershell
-powershell -ExecutionPolicy Bypass -File .\start.ps1
-```
+Pelo terminal, o equivalente é `powershell -ExecutionPolicy Bypass -File .\start.ps1` (só a instalação:
+`.\setup.ps1`). O `Delta.exe` é gerado por `launcher\build.ps1` com o compilador C# que já vem no Windows; rode
+`powershell -ExecutionPolicy Bypass -File .\launcher\build.ps1 -Shortcut` para recompilar e recriar o atalho.
 
 - **delta** em http://localhost:8000
 - **JupyterLab** (trilha de notebooks do Spark Lab) em http://localhost:8888

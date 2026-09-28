@@ -39,14 +39,18 @@ semanas.
 
 ## Começar
 
-Windows, PowerShell, na pasta do projeto:
+**Dois cliques no `Delta.exe`** (na pasta do projeto, ou no atalho *delta* da Área de Trabalho). Na primeira vez ele
+instala tudo sozinho (JDK portátil, `.venv`, PySpark, Delta, DuckDB); depois sobe o app e o JupyterLab e abre o
+navegador quando o servidor estiver pronto. **Fechar a janela desliga tudo**, inclusive o Spark (Java).
+
+Pelo terminal, o equivalente é:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File .\setup.ps1   # uma vez: JDK portátil, .venv, PySpark, Delta, DuckDB
-powershell -ExecutionPolicy Bypass -File .\start.ps1   # abre o delta (8000) e o JupyterLab (8888)
+powershell -ExecutionPolicy Bypass -File .\start.ps1   # instala na primeira vez, abre o delta (8000) e o JupyterLab (8888)
 ```
 
-O Spark local liga em segundo plano (~30 s na primeira vez). Detalhes em [docs/uso.md](docs/uso.md).
+O Spark local liga em segundo plano (~30 s). Para recompilar o `Delta.exe` ou recriar o atalho:
+`powershell -ExecutionPolicy Bypass -File .\launcher\build.ps1 -Shortcut`. Detalhes em [docs/uso.md](docs/uso.md).
 
 ## Documentação
 
@@ -59,6 +63,8 @@ O Spark local liga em segundo plano (~30 s na primeira vez). Detalhes em [docs/u
 ## Estrutura
 
 ```
+Delta.exe               lançador de dois cliques (instala, abre e desliga tudo)
+launcher/               código do lançador (Delta.cs), ícone e build.ps1
 studio/                 o app delta
   server.py             fábrica do app FastAPI (studio.server:app)
   api/                  routers por domínio (exercícios, quiz, plano, estudo, ...)
