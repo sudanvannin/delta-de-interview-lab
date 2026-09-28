@@ -63,7 +63,7 @@ const engineOf = (name) => ENGINES[name] || ENGINES.sql;
 const ENGINE_LABEL = Object.fromEntries(Object.entries(ENGINES).map(([k, e]) => [k, e.label]));
 /** HTML de espera enquanto o motor trabalha: o do proprio motor (Spark mostra a subida da JVM) ou um spinner. */
 const waitHtml = (engine, label) => engineOf(engine).waitHtml?.() ?? `<div class="empty">${spinner(label)}</div>`;
-const TRACK_ICON = { sql: 'sql', python: 'python', spark: 'spark', streaming: 'mocks', etl: 'etl', modeling: 'modeling', design: 'design', behavioral: 'behavioral' };
+const TRACK_ICON = { sql: 'sql', python: 'python', spark: 'spark', streaming: 'mocks', aws: 'aws', etl: 'etl', modeling: 'modeling', design: 'design', behavioral: 'behavioral' };
 
 /* ------------------------------------------------------------------ icones (24x24, traco) */
 const ICONS = {
@@ -79,6 +79,7 @@ const ICONS = {
   theory: '<path d="M2 8.5l10-5 10 5-10 5z"/><path d="M6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5M22 8.5v6"/>',
   mocks: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2h5M12 2v3"/>',
   playground: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
+  aws: '<path d="M7 18.5h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.75 4.75 0 0 0 7 18.5z"/>',
   ai: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
   codex: '<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M8.5 10l2.5 2-2.5 2M12.5 14h3"/>',
   data: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/>',
@@ -332,7 +333,7 @@ function renderNav() {
   const groups = [
     { label: 'Painel', items: [['today', 'Hoje', '#/today'], ['progress', 'Progresso', '#/progress']] },
     { label: 'Trilhas', items: tracks.map((t) => [TRACK_ICON[t.id], t.title, `#/track/${t.id}`, `${t.done}/${t.total}`]) },
-    { label: 'Estudo', items: [['study', 'Guias e biblioteca', '#/study', S.boot.study ? `${S.boot.study.read}/${S.boot.study.total}` : '']] },
+    { label: 'Estudo', items: [['study', 'Guias e biblioteca', '#/study', S.boot.study ? `${S.boot.study.read}/${S.boot.study.total}` : ''], ['aws', 'AWS', '#/aws']] },
     { label: 'Treino', items: [['theory', 'Teoria', '#/quiz', `${S.boot.decks.reduce((a, d) => a + d.count, 0)}`], ['mocks', 'Simulados', '#/mocks'], ['playground', 'Playground', '#/playground'], ['data', 'Dados', '#/data']] },
     { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp'], ['ai', 'IA', '#/ai'], ['codex', 'Codex', '#/codex']] },
   ];

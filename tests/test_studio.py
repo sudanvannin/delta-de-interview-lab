@@ -751,6 +751,7 @@ def test_every_ai_task_builds_a_prompt_from_server_context() -> None:
         "playground.explain": {"engine": "sql", "code": "SELECT 1", "result": {"ok": True, "text": "1"}},
         "data.questions": {"table": "orders"},
         "chat": {"page": "Hoje", "question": "Por onde comeco?"},
+        "aws.tutor": {"question": "Kinesis ou MSK?", "module_id": "streaming"},
     }
     tables = runner.schema()
     assert set(payloads) | {"mock.debrief"} == set(ai_tasks.TASKS)
@@ -832,3 +833,17 @@ def test_writeup_reviewer_falls_back_to_plain_json() -> None:
 
     review = reviewers.ProviderReviewer(FlakySchemaProvider(), "m", "low").review(ex, "resposta " * 50)
     assert review["verdict"] == "lean_hire" and len(review["rubric"]) == len(ex["rubric"])
+
+
+
+def test_aws_roadmap_links_real_content(api_client: TestClient) -> None:
+    roadmap = CATALOG.aws
+    assert roadmap["modules"] and {d["id"] for d in roadmap["exam"]["domains"]} == {"d1", "d2", "d3", "d4"}
+    assert sum(d["weight"] for d in roadmap["exam"]["domains"]) == 100
+    assert content.validate_aws_roadmap(roadmap, CATALOG) == []
+    for m in roadmap["modules"]:
+        assert m["guides"] and m["exercises"], m["id"]
+    data = api_client.get("/api/aws").json()
+    assert len(data["modules"]) == len(roadmap["modules"]) and data["total"] > 0
+    assert data["quiz"]["count"] >= 20 and data["library"] and data["exam"]["source"]["url"].startswith("https://")
+    assert all(m["guides"] and m["exercises"] for m in data["modules"])

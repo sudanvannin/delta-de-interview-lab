@@ -1,0 +1,122 @@
+# Roteiro da aba AWS (#/aws). Cada modulo junta servicos, guias, exercicios e o dominio da certificacao
+# AWS Certified Data Engineer - Associate (DEA-C01). Os ids de guias e exercicios sao conferidos ao carregar.
+title: AWS para engenharia de dados
+summary: >-
+  O que a AWS cobra de um engenheiro de dados, na ordem em que faz sentido aprender, sempre ligando cada serviço ao
+  conceito open source que você já pratica no delta (Spark, Kafka, Airflow, Hive, Trino). Tudo roda sem conta AWS:
+  exercícios em Python e SQL que reproduzem a lógica dos serviços, designs de arquitetura corrigidos pela IA e um quiz
+  no estilo da certificação.
+exam:
+  name: AWS Certified Data Engineer - Associate (DEA-C01)
+  source: aws-dea-exam-guide
+  domains:
+    - {id: d1, title: Ingestão e transformação de dados, weight: 34}
+    - {id: d2, title: Gerenciamento de armazenamento de dados, weight: 26}
+    - {id: d3, title: Operação e suporte de dados, weight: 22}
+    - {id: d4, title: Segurança e governança de dados, weight: 18}
+analogs:
+  - {aws: Amazon S3, oss: HDFS / object storage, note: "O data lake: arquivos imutáveis em prefixos, sem servidor para gerenciar."}
+  - {aws: AWS Glue Data Catalog, oss: Hive Metastore, note: "Mesmo papel: nomes de tabelas, schemas e partições apontando para o S3."}
+  - {aws: AWS Glue ETL, oss: Spark job gerenciado, note: "Spark (ou Python shell) sem cluster para administrar, cobrado por DPU-hora."}
+  - {aws: Amazon EMR, oss: Cluster Spark/Hadoop, note: "Spark, Hive, Trino e Flink com controle de versão, instâncias e Spot."}
+  - {aws: Amazon Athena, oss: Trino / Presto, note: "SQL direto no S3, cobrado por bytes lidos: partição e Parquet viram dinheiro."}
+  - {aws: Amazon Redshift, oss: Warehouse MPP (Snowflake, BigQuery), note: "Colunar e massivamente paralelo; distribuição e ordenação importam."}
+  - {aws: Amazon Kinesis Data Streams, oss: Tópico Kafka, note: "Shard é a partição: ordem por chave e limite de vazão por shard."}
+  - {aws: Amazon MSK, oss: Apache Kafka, note: "Kafka gerenciado, com as mesmas APIs e o ecossistema do Kafka."}
+  - {aws: Amazon Data Firehose, oss: Kafka Connect (sink), note: "Entrega gerenciada para S3, Redshift e outros destinos, em lotes."}
+  - {aws: Amazon Managed Service for Apache Flink, oss: Apache Flink, note: "Processamento de streams com estado, sem gerenciar o cluster."}
+  - {aws: AWS Step Functions, oss: Máquina de estados / workflow, note: "Orquestração serverless de passos com retry e ramificações."}
+  - {aws: Amazon MWAA, oss: Apache Airflow, note: "Airflow gerenciado: os mesmos DAGs, sem manter o scheduler."}
+  - {aws: AWS Lake Formation, oss: Apache Ranger, note: "Permissões de tabela, coluna e linha sobre o catálogo."}
+  - {aws: AWS CloudTrail, oss: Log de auditoria, note: "Quem chamou qual API, quando e de onde; fonte de investigação e compliance."}
+modules:
+  - id: foundations
+    title: Fundamentos, contas e IAM
+    domain: d4
+    summary: >-
+      Contas, regiões e zonas de disponibilidade, e o IAM que decide quem pode fazer o quê. Toda pergunta de AWS em
+      entrevista de dados passa por aqui: roles para os jobs, menor privilégio e como uma requisição é autorizada.
+    services: [AWS IAM, AWS Organizations, AWS CloudTrail]
+    interview: Como um job no EMR ou no Glue ganha acesso a um bucket, e por que um Deny explícito sempre vence?
+    guides: [aws.foundations]
+    exercises: [aws.iam-policy-evaluator]
+  - id: s3-lake
+    title: S3 como data lake
+    domain: d2
+    summary: >-
+      Buckets, prefixos, layout de partições, Parquet, arquivos pequenos, classes de armazenamento e ciclo de vida,
+      versionamento e criptografia. É a base de tudo o que vem depois.
+    services: [Amazon S3, S3 Lifecycle, S3 Storage Classes]
+    interview: Como você organiza as partições no S3 para que o Athena leia pouco, e como controla o custo de dados antigos?
+    guides: [aws.s3-data-lake]
+    exercises: [aws.s3-partition-keys, aws.s3-lifecycle-plan, aws.s3-access-hot-prefixes]
+  - id: glue
+    title: Glue e o catálogo de dados
+    domain: d1
+    summary: >-
+      O Glue Data Catalog como metastore, crawlers ou DDL explícita, partition projection, jobs Glue em Spark,
+      bookmarks para cargas incrementais e a decisão entre Glue e EMR.
+    services: [AWS Glue Data Catalog, AWS Glue ETL, Glue crawlers]
+    interview: Crawler ou DDL? Como evitar que um crawler mude o schema de uma tabela crítica?
+    guides: [aws.glue-catalog]
+    exercises: [aws.glue-schema-merge]
+  - id: query
+    title: Athena e Redshift
+    domain: d2
+    summary: >-
+      Consultar o lake com Athena (pago por bytes lidos) ou carregar num warehouse com Redshift (distribuição,
+      ordenação, Serverless e Spectrum). Quando cada um compensa.
+    services: [Amazon Athena, Amazon Redshift, Redshift Spectrum]
+    interview: Um time de BI com 200 usuários simultâneos e consultas ad hoc no lake; Athena, Redshift ou os dois?
+    guides: [aws.athena-redshift]
+    exercises: [aws.athena-cost, aws.athena-partition-pruning, aws.design-warehouse-choice]
+  - id: emr
+    title: EMR e Spark na AWS
+    domain: d1
+    summary: >-
+      EMR em EC2, EMR Serverless e EMR on EKS; instâncias Spot nos nós de tarefa, S3 como armazenamento e o que muda
+      no Spark quando ele roda na nuvem.
+    services: [Amazon EMR, EMR Serverless, Amazon EC2 Spot]
+    interview: Quando você usaria Glue, EMR Serverless ou um cluster EMR com Spot para o batch noturno?
+    guides: [aws.emr-spark]
+    exercises: [aws.design-batch-platform]
+  - id: streaming
+    title: Streaming com Kinesis e MSK
+    domain: d1
+    summary: >-
+      Kinesis Data Streams (shards, limites, sob demanda ou provisionado), Firehose para entrega, MSK para quem já usa
+      Kafka e Managed Flink para processamento com estado.
+    services: [Amazon Kinesis Data Streams, Amazon Data Firehose, Amazon MSK, Amazon Managed Service for Apache Flink]
+    interview: Quantos shards para 20 mil eventos por segundo de 1 KB com 3 consumidores? Kinesis ou MSK?
+    guides: [aws.streaming]
+    exercises: [aws.kinesis-shard-sizing, aws.design-kinesis-pipeline]
+  - id: orchestration
+    title: Orquestração
+    domain: d3
+    summary: >-
+      Step Functions, MWAA (Airflow), EventBridge e Lambda, com os limites que importam para dados, retries,
+      reprocessamento e escolha do orquestrador.
+    services: [AWS Step Functions, Amazon MWAA, Amazon EventBridge, AWS Lambda]
+    interview: Por que não rodar a transformação pesada dentro de uma Lambda, e como orquestrar com retry e backfill?
+    guides: [aws.orchestration]
+    exercises: [aws.design-batch-platform]
+  - id: security
+    title: Segurança e governança
+    domain: d4
+    summary: >-
+      Avaliação de políticas IAM, políticas de recurso, KMS, permissões do Lake Formation por tabela, coluna e linha,
+      acesso entre contas e auditoria com CloudTrail.
+    services: [AWS Lake Formation, AWS KMS, AWS CloudTrail, VPC endpoints]
+    interview: Como dar a um time acesso só às colunas sem PII de uma tabela, em outra conta, com auditoria?
+    guides: [aws.security-governance]
+    exercises: [aws.cloudtrail-access-denied, aws.design-data-lake]
+  - id: cost
+    title: Custo e operação
+    domain: d3
+    summary: >-
+      Para onde vai o dinheiro numa plataforma de dados na AWS (armazenamento, requisições, transferência, bytes
+      lidos, computação), tags de alocação de custo, CloudWatch e a lente de analytics do Well-Architected.
+    services: [AWS Cost Explorer, Cost allocation tags, Amazon CloudWatch]
+    interview: A conta do Athena triplicou no mês; como você descobre o motivo e o que muda?
+    guides: [aws.cost-operations]
+    exercises: [aws.athena-cost, aws.s3-lifecycle-plan]

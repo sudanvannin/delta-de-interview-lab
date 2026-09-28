@@ -24,19 +24,19 @@ PHASES = [
      "study": ["sql", "modeling", "python"]},
     {"week": 2, "title": "Spark + ETL/ELT", "focus": "PySpark, joins e planos, Delta MERGE, cargas incrementais e idempotencia.",
      "extra": ["spark|streaming", "etl"], "decks": ["spark", "pipelines", "storage"], "datacamp": ["spark", "etl"],
-     "study": ["spark", "etl", "streaming"]},
+     "study": ["spark", "etl", "streaming", "aws"]},
     {"week": 3, "title": "System Design", "focus": "Batch x streaming, lakehouse, CDC, qualidade. Um design por dia com timer.",
-     "extra": ["design", "spark|etl|streaming"], "decks": ["streaming", "storage", "pipelines"], "datacamp": ["etl", "design"],
-     "study": ["design", "streaming"]},
+     "extra": ["design", "spark|etl|streaming|aws"], "decks": ["streaming", "storage", "pipelines", "aws"],
+     "datacamp": ["etl", "design"], "study": ["design", "aws", "streaming"]},
     {"week": 4, "title": "Simulados + Comportamental", "focus": "Loops cronometrados por empresa e historias STAR ensaiadas.",
      "extra": ["mock|behavioral", "behavioral"], "decks": ["spark", "sql", "modeling", "streaming"],
      "datacamp": ["python", "sql"], "study": ["behavioral", "design"]},
 ]
 MAINTENANCE = {"week": 5, "title": "Manutencao", "focus": "Mistura diaria para nao enferrujar ate o dia da entrevista.",
-               "extra": ["spark|etl|modeling|streaming", "design|behavioral"],
-               "decks": ["spark", "sql", "modeling", "storage", "streaming", "pipelines"],
+               "extra": ["spark|etl|modeling|streaming|aws", "design|behavioral"],
+               "decks": ["spark", "sql", "modeling", "storage", "streaming", "pipelines", "aws"],
                "datacamp": ["sql", "python", "spark", "etl", "modeling", "design"],
-               "study": ["sql", "spark", "etl", "modeling", "streaming", "design", "python", "behavioral"]}
+               "study": ["sql", "spark", "etl", "modeling", "streaming", "aws", "design", "python", "behavioral"]}
 #: Trilhas fixas de todo dia, antes das extras da fase.
 DAILY_TRACKS = ["sql", "sql", "python"]
 #: Semana em que o Spark Lab entra no plano.

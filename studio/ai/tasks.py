@@ -343,6 +343,32 @@ class DataQuestions(AITask):
                 "exata esperada (colunas e ordenacao) e uma dica curta cada. Nao de as solucoes.")
 
 
+class AwsTutor(AITask):
+    """Tutor de AWS para dados, com o roteiro da aba AWS e o progresso do aluno em cada modulo."""
+
+    name, title, feature, asks = "aws.tutor", "Tutor de AWS", "AWS", True
+
+    def build(self, ctx):
+        roadmap = getattr(ctx.cat, "aws", None) or {}
+        st, reads = store.status(), store.guide_reads()
+        lines = []
+        for m in roadmap.get("modules") or []:
+            guides = [g for g in m.get("guides") or [] if g in ctx.cat.guides]
+            exs = [e for e in m.get("exercises") or [] if e in ctx.cat.exercises]
+            done = sum(g in reads for g in guides) + sum(bool(st.get(e, {}).get("passed")) for e in exs)
+            lines.append(f"- {m['id']}: {m['title']} ({', '.join(m.get('services') or [])}); feito {done}/"
+                         f"{len(guides) + len(exs)}. Pergunta tipica: {m.get('interview', '')}")
+        analogs = "; ".join(f"{a['aws']} = {a['oss']}" for a in roadmap.get("analogs") or [])
+        focus = ctx.payload.get("module_id")
+        focus_line = f"Módulo em foco: {focus}\n" if focus else ""
+        roadmap_text = "\n".join(lines)
+        return (f"## Roteiro AWS do aluno\n{roadmap_text}\n\nEquivalentes open source: {analogs}\n{focus_line}\n"
+                f"## Pergunta do aluno\n{ctx.question()}\n\n"
+                "Responda como um engenheiro de dados sênior que usa AWS em produção: ligue cada serviço ao conceito "
+                "open source equivalente, cite limites e trade-offs reais e diga quando NÃO usar o serviço. Se pedirem "
+                "uma pergunta de entrevista, faça uma de cada vez e espere a resposta. Máximo 300 palavras.")
+
+
 class Chat(AITask):
     """Pergunta livre, com o contexto da tela onde o aluno esta."""
 
@@ -358,7 +384,7 @@ class Chat(AITask):
 
 TASKS: dict[str, AITask] = {t.name: t for t in (
     ExerciseHint(), ExerciseExplainError(), ExerciseReview(), QuizExplain(), GuideAsk(), SparkLabAsk(),
-    MockDebrief(), CoachPlan(), DataCampAdvice(), PlaygroundExplain(), DataQuestions(), Chat())}
+    MockDebrief(), CoachPlan(), DataCampAdvice(), PlaygroundExplain(), DataQuestions(), AwsTutor(), Chat())}
 
 
 def get(name: str) -> AITask:

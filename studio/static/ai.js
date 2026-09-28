@@ -69,6 +69,13 @@
       re: /^#\/sparklab$/, label: 'Spark Lab', ask: 'sparklab.ask', placeholder: 'Pergunte sobre o módulo atual do Spark Lab...',
       askPayload: () => ({ module_id: A.S.sparklabModule || 'm00' }), actions: () => [],
     },
+    {
+      re: /^#\/aws$/, label: 'AWS', ask: 'aws.tutor', askPayload: () => ({}), placeholder: 'Pergunte sobre AWS para dados...',
+      actions: () => [
+        { task: 'aws.tutor', title: 'Plano de estudo de AWS', payload: () => ({ question: 'Monte um plano de estudo de AWS para mim nas próximas 2 semanas, a partir do meu progresso no roteiro.' }) },
+        { task: 'aws.tutor', title: 'Pergunta de entrevista', payload: () => ({ question: 'Me faça uma pergunta de entrevista de AWS para engenharia de dados, no nível sênior, e espere minha resposta.' }) },
+      ],
+    },
     { re: /^#\/datacamp$/, label: 'DataCamp', actions: () => [{ task: 'datacamp.advice', title: 'Sugerir próximos cursos' }] },
     { re: /^#\/(?:ai|codex)$/, label: 'IA', actions: () => [] },
   ];

@@ -11,11 +11,12 @@ Modulo             Rotas
 ``study``          guias e biblioteca
 ``codex``          estado do Codex e limites de uso
 ``ai``             apoio de IA (Claude ou Codex): provedores, pedidos e historico
+``aws``            aba AWS: roteiro, dominios do exame, quiz e recursos oficiais
 =================  ==============================================================
 """
 from __future__ import annotations
 
-from studio.api import ai, codex, exercises, plan, practice, quiz, study, system
+from studio.api import ai, aws, codex, exercises, plan, practice, quiz, study, system
 
 ROUTERS = [system.router, exercises.router, quiz.router, plan.router, practice.router, study.router, codex.router,
-           ai.router]
+           ai.router, aws.router]
