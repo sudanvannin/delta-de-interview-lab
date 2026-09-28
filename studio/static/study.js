@@ -159,6 +159,7 @@
         </section>` : ''}
 
         <footer class="guide-foot">
+          <button class="btn" onclick="App.ai.open()" title="Perguntar à IA sobre este guia">${icon('study')}<span>Perguntar à IA</span></button>
           <button class="btn ${g.read ? '' : 'primary'}" id="mark-read">${icon('check')}<span>${g.read ? 'Lido' : 'Marcar como lido'}</span></button>
           <span style="flex:1"></span>
           ${g.prev ? `<a class="btn ghost" href="#/guide/${encodeURIComponent(g.prev)}">${icon('left')}<span>Anterior</span></a>` : ''}

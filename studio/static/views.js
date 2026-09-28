@@ -292,7 +292,10 @@
             const result = await A.api.post('/api/quiz/answer', { qid: questions[state.index].id, choice });
             state.results[state.index] = { choice, correct: !!result.correct, answer: Number(result.answer) };
             if (result.correct) state.score += 1;
+            A.S.lastAnswer = { question_id: questions[state.index].id, choice };
             draw();
+            const next = A.$('#quiz-next', stage);
+            if (next) next.insertAdjacentHTML('beforebegin', `<button class="btn sm" data-ai-task="quiz.explain" data-ai-title="Explicar com IA" data-ai-payload='${A.esc(JSON.stringify(A.S.lastAnswer))}'>${A.icon('study')} Explicar com IA</button>`);
           } catch (error) {
             state.busy = false;
             buttons.forEach((button) => { button.disabled = false; });
@@ -474,6 +477,7 @@
         };
         try {
           const table = await A.api.get(`/api/table/${encodeURIComponent(name)}?limit=50`);
+          A.S.lastTable = { table: name, sample: { columns: table.columns, rows: table.rows.slice(0, 5), row_count: table.row_count } };
           if (token !== drawToken || location.hash !== routeHash) return;
           const sample = A.$('.data-sample', A.V);
           if (sample) sample.innerHTML = A.renderTable(table, { maxHeight: '520px' });
@@ -495,6 +499,7 @@
         const data = await A.api.get('/api/sparklab');
         const modules = data.modules || [];
         const next = data.next;
+        A.S.sparklabModule = next?.module || data.modules?.[0]?.id;
         const warning = data.jupyter ? '' : `<section class="panel" style="border-color:var(--border);background:var(--accent-soft)"><div class="eyebrow">JupyterLab desligado</div><h2>Inicie o ambiente do Spark Lab</h2><p class="lead">O notebook track precisa do JupyterLab na porta 8888. O comando abaixo inicia o JupyterLab e este app.</p><pre class="out">powershell -ExecutionPolicy Bypass -File .\\start.ps1</pre></section>`;
         renderPage(`<div><div class="eyebrow">Trilha de notebooks · Spark</div><h1>Spark Lab</h1><p class="lead">Esta é a trilha de notebooks do Spark Lab anterior: use o JupyterLab para estudar e resolva os exercícios autocorrigidos com <code>check()</code>.</p></div>${warning}
           <div class="stack">${modules.map((module) => `<section class="panel module ${next?.module === module.id ? 'is-next' : ''}">

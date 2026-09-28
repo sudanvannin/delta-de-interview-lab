@@ -79,6 +79,7 @@ const ICONS = {
   theory: '<path d="M2 8.5l10-5 10 5-10 5z"/><path d="M6 10.5V16c0 1.5 2.7 3 6 3s6-1.5 6-3v-5.5M22 8.5v6"/>',
   mocks: '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2h5M12 2v3"/>',
   playground: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/>',
+  ai: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
   codex: '<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M8.5 10l2.5 2-2.5 2M12.5 14h3"/>',
   data: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/>',
   sparklab: '<path d="M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5z"/><path d="M9 3v18M12.5 8h3M12.5 12h3"/>',
@@ -333,7 +334,7 @@ function renderNav() {
     { label: 'Trilhas', items: tracks.map((t) => [TRACK_ICON[t.id], t.title, `#/track/${t.id}`, `${t.done}/${t.total}`]) },
     { label: 'Estudo', items: [['study', 'Guias e biblioteca', '#/study', S.boot.study ? `${S.boot.study.read}/${S.boot.study.total}` : '']] },
     { label: 'Treino', items: [['theory', 'Teoria', '#/quiz', `${S.boot.decks.reduce((a, d) => a + d.count, 0)}`], ['mocks', 'Simulados', '#/mocks'], ['playground', 'Playground', '#/playground'], ['data', 'Dados', '#/data']] },
-    { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp'], ['codex', 'Codex', '#/codex']] },
+    { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp'], ['ai', 'IA', '#/ai'], ['codex', 'Codex', '#/codex']] },
   ];
   $('#nav').innerHTML = groups.map((g) => `
     <div class="nav-group"><div class="nav-label">${g.label}</div>
@@ -722,6 +723,11 @@ function makeConsole(engine) {
   return { state, show, set(tab, html, focus = false) { state[tab] = html; if (focus || state.cur === tab) show(tab); }, status(txt) { const s = $('#cstat'); if (s) s.innerHTML = txt; } };
 }
 
+/** Botao que abre o painel de IA com uma tarefa (ai.js cuida do clique). ``from`` pega o contexto do estado da tela. */
+function aiButton(task, title, { from = '', payload = {} } = {}) {
+  return `<div class="ai-inline"><button class="btn sm" data-ai-task="${task}" data-ai-title="${esc(title)}" data-ai-from="${from}" data-ai-payload='${esc(JSON.stringify(payload))}'>${icon('study')} ${esc(title)}</button></div>`;
+}
+
 function verdictHtml(res, engine) {
   const pass = !!res.passed;
   let html = `<div class="verdict ${pass ? 'pass' : 'fail'}"><span class="icon">${icon(pass ? 'check' : 'x')}</span><div>
@@ -752,8 +758,9 @@ async function runEngine({ engine, code, id, cons, buttons }) {
   const wait = engineOf(engine).heavy ? setInterval(() => cons.state.cur === 'result' && cons.set('result', waitHtml(engine, 'Executando...')), 1000) : null;
   try {
     const res = await api.post('/api/run', { id, engine, code });
+    S.lastRun = { engine, code, result: res };
     let main;
-    if (!res.ok) main = `<pre class="out err">${esc(res.error)}</pre>`;
+    if (!res.ok) main = `<pre class="out err">${esc(res.error)}</pre>${aiButton('playground.explain', 'Explicar o erro com IA', { from: 'lastRun' })}`;
     else if (res.result) main = renderTable(res.result, { ms: res.ms });
     else if (res.text) main = `<pre class="out">${esc(res.text)}</pre>`;
     else main = `<div class="empty">${esc(res.notice || 'Executado.')}${res.ms != null ? ` <span class="mono">(${fmtMs(res.ms)})</span>` : ''}</div>`;
@@ -793,6 +800,7 @@ async function viewExercise(rawId, { review = false } = {}) {
         ${ex.prev ? `<a class="btn ghost sm" href="#/ex/${encodeURIComponent(ex.prev)}" title="Anterior">${icon('left')}</a>` : ''}${ex.next ? `<a class="btn ghost sm" href="#/ex/${encodeURIComponent(ex.next)}" title="Próximo">${icon('right')}</a>` : ''}
         <button class="btn ghost sm" id="b-reset" title="Voltar ao código inicial" aria-label="Voltar ao código inicial">${icon('reset')}</button>
         <button class="btn sm" id="b-timer" title="Cronômetro com o tempo de entrevista">${icon('mocks')} ${ex.minutes}m</button>
+        <button class="btn sm" data-ai-task="exercise.hint" data-ai-title="Dica" data-ai-from="editor" data-ai-payload='${esc(JSON.stringify({ exercise_id: ex.id }))}' title="Dica da IA sem entregar a solução">${icon('study')}<span class="lbl">Dica IA</span></button>
         <button class="btn" id="b-run" title="Executar (Ctrl+Enter)">${icon('play')}<span class="lbl">Executar</span></button>
         <button class="btn primary" id="b-check" title="Verificar (Ctrl+Shift+Enter)">${icon('check')}<span class="lbl">Verificar</span></button>
       </div>
@@ -816,8 +824,12 @@ async function viewExercise(rawId, { review = false } = {}) {
     btnRun.disabled = btnCheck.disabled = true;
     cons.set('check', waitHtml(ex.engine, 'Corrigindo...'), true);
     try {
-      const res = await api.post('/api/check', { id: ex.id, code: S.editor.getValue() });
-      cons.set('check', verdictHtml(res, ex.engine), true);
+      const code = S.editor.getValue();
+      const res = await api.post('/api/check', { id: ex.id, code });
+      S.lastCheck = { exercise_id: ex.id, code, result: res };
+      cons.set('check', verdictHtml(res, ex.engine) + (res.passed
+        ? aiButton('exercise.review_code', 'Revisar meu código com IA', { from: 'editor', payload: { exercise_id: ex.id } })
+        : aiButton('exercise.explain_error', 'Explicar o erro com IA', { from: 'lastCheck' })), true);
       cons.status(res.passed ? '<span style="color:var(--ok)">aprovado</span>' : '<span style="color:var(--bad)">reprovado</span>');
       $('#ex-state').className = `state ${res.passed ? 'done' : ex.state === 'done' ? 'done' : 'tried'}`;
       if (res.passed) {
