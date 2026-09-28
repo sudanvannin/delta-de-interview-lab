@@ -12,6 +12,14 @@ HARNESS = Path(__file__).with_name("py_harness.py")
 
 
 def _run(mode: str, code: str, tests: list[dict] | None, timeout: float) -> dict:
+    """Roda o harness num subprocesso isolado (``-I``) com timeout.
+
+    :param mode: ``run`` ou ``check``.
+    :param code: codigo do aluno.
+    :param tests: testes (so em ``check``).
+    :param timeout: segundos.
+    :returns: resposta do harness com ``ms``; em falha do processo, ``ok`` falso e ``error``.
+    """
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix="onsite_py_") as tmp:
         job, out = Path(tmp) / "job.json", Path(tmp) / "out.json"
@@ -33,10 +41,23 @@ def _run(mode: str, code: str, tests: list[dict] | None, timeout: float) -> dict
 
 
 def run(code: str, timeout: float = 15) -> dict:
+    """Executa o codigo do aluno (com ``__name__ == '__main__'``).
+
+    :param code: codigo.
+    :param timeout: segundos.
+    :returns: ``ok``, ``stdout``, ``error`` e ``ms``.
+    """
     return _run("run", code, None, timeout)
 
 
 def check(code: str, tests: list[dict], timeout: float = 20) -> dict:
+    """Corrige o codigo do aluno com os testes escondidos.
+
+    :param code: codigo.
+    :param tests: testes ``{name, code}`` executados no namespace do aluno.
+    :param timeout: segundos.
+    :returns: ``passed``, ``reason``, ``tests`` (resultado de cada um), ``stdout`` e ``ms``.
+    """
     res = _run("check", code, tests, timeout)
     if not res["ok"]:
         return {"passed": False, "reason": res["error"], "tests": [], "stdout": res.get("stdout", ""),

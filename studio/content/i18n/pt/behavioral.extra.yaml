@@ -1,0 +1,203 @@
+exercises:
+  beh.insist-highest-standards:
+    title: Conte sobre uma vez em que voce elevou o padrao de qualidade quando o suficiente parecia tentador
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que voce elevou o padrao de qualidade de um produto, pipeline ou contrato de dados quando uma solucao “boa o suficiente” teria sido mais rapida.
+
+      **Mapeamento:** Principio de Lideranca da Amazon: **Insist on the Highest Standards** — “Leaders have relentlessly high standards” e garantem que defeitos nao avancem pelo fluxo e sejam corrigidos de forma permanente.
+
+      **Possiveis perguntas de aprofundamento:**
+      - Qual defeito, risco de SLA ou problema de revisao tornou o padrao existente inaceitavel?
+      - Como voce convenceu quem queria entregar a versao mais simples?
+      - Quais verificacoes provam que o padrao mais alto permaneceu depois do lancamento?
+
+      **O que buscamos:** Uma resposta forte mostra julgamento sobre qualidade, responsabilidade pessoal pelo padrao, desafio respeitoso e melhoria mensuravel que dura alem de uma revisao.
+    rubric:
+      - Define o risco de qualidade, correcao ou SLA em um contexto concreto de engenharia.
+      - Explica por que o padrao mais baixo parecia razoavel diante do prazo ou da restricao de recursos.
+      - Usa “eu” para identificar a decisao de qualidade e as acoes pessoais do candidato.
+      - Escolhe testes, revisoes, validacoes ou monitoramento especificos e ligados ao modo de falha real.
+      - Lida com resistencia usando evidencia e um plano de entrega viavel, em vez de moralizar sobre qualidade.
+      - Quantifica a linha de base e o resultado para defeitos, atualizacao, falhas, retrabalho ou impacto nos consumidores.
+      - Mostra que a correcao se tornou duradoura por meio de automacao, responsabilidade, documentacao ou gate obrigatorio.
+      - Reflete sobre um padrao ou trade-off que o candidato melhoraria na proxima vez.
+    reference: |
+      **Situacao:** Nossa plataforma de analytics estava substituindo um fluxo diario legado de receita por um pipeline Spark incremental. A migracao estava marcada para o inicio do fechamento trimestral, e o criterio de aceitacao proposto era a nova tabela ficar dentro de 1% do total legado. As primeiras execucoes shadow ficaram dentro de 0,7%, entao o time estava pronto para virar. Percebi que a tolerancia poderia esconder um erro concentrado: um pais ausente poderia ser compensado por uma duplicata em outro.
+
+      **Tarefa:** Eu era responsavel pela validacao dos dados para a virada. Precisava proteger o fechamento de Financas sem transformar uma migracao de duas semanas em uma reescrita sem fim. Minha recomendacao precisava ser especifica o bastante para o time ainda entregar no prazo.
+
+      **Acao:** Analisei as diferencas por dia, pais, moeda e metodo de pagamento, em vez de aceitar o limite agregado. Isso revelou 0,4% de linhas duplicadas em um pais de alto volume e uma perda separada de 0,3% causada por uma particao atrasada. Escrevi uma proposta curta com tres gates: uma linha por chave de pagamento, reconciliacao por pais e moeda dentro de 0,1% e verificacao de atualizacao exigindo todas as particoes esperadas antes da publicacao. Adicionei as verificacoes ao pipeline para que falhassem antes de a tabela ficar visivel e executei os fluxos antigo e novo em paralelo por dez dias uteis. Quando um revisor disse que o gate por pais era desnecessario em uma tabela interna, mostrei que os dois maiores ajustes de Financas no trimestre anterior haviam sido mascarados por totais agregados. Concordamos em publicar a tabela atras de uma flag e manter o fluxo legado como rollback durante um fechamento.
+
+      **Resultado:** As verificacoes mais rigorosas atrasaram a virada em um dia, mas encontraram 2.840 pagamentos duplicados e uma particao de 11 horas ausente antes de Financas ver os dados. Depois da correcao, 99,997% das chaves de pagamento coincidiram com a fonte e cada pais ficou dentro de 0,03% do total reconciliado durante o shadow de dez dias. O novo pipeline cumpriu o SLA das 06:00 em 29 dos 30 dias seguintes, contra 24 de 30 no fluxo legado, e o primeiro fechamento trimestral nao exigiu ajuste manual de receita causado pela migracao. Os gates continuam obrigatorios para novos datasets de receita.
+
+      **O que aprendi:** Uma unica tolerancia agregada nao e uma estrategia de qualidade. Eu definiria o grao da entidade e as dimensoes de reconciliacao no briefing antes da primeira revisao de implementacao, para o time comecar com o padrao certo.
+
+  beh.develop-others:
+    title: Conte sobre uma vez em que voce ajudou outro engenheiro a crescer
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que voce desenvolveu outro engenheiro ou elevou as habilidades de engenharia de dados da sua equipe.
+
+      **Mapeamento:** Principio de Lideranca da Amazon: **Hire and Develop the Best** — “Leaders develop leaders and take seriously their role in coaching others.” Isso tambem testa o sinal de senioridade de ser um multiplicador de forca na Meta e no Google.
+
+      **Possiveis perguntas de aprofundamento:**
+      - Como voce diagnosticou a necessidade real de crescimento da pessoa em vez de dar conselhos genericos?
+      - O que voce fez que mudou a capacidade, a autonomia ou a confianca dela?
+      - Como sabe que a melhoria foi duradoura e nao apenas resultado do seu suporte extra?
+
+      **O que buscamos:** Uma resposta forte mostra coaching individualizado, padrao alto com seguranca psicologica, transferencia de responsabilidade e crescimento mensuravel para a pessoa e para o time.
+    rubric:
+      - Define o contexto inicial do engenheiro, a necessidade de crescimento e os riscos relevantes para entrega ou equipe.
+      - Distingue o coaching, pairing ou feedback feito pelo candidato do trabalho realizado pela outra pessoa.
+      - Diagnostica a lacuna de habilidade ou confianca com evidencia especifica, sem rotular a pessoa.
+      - Define um objetivo claro de desenvolvimento e um plano que combina padrao alto com seguranca psicologica.
+      - Usa “eu” para descrever coaching, feedback, delegacao e acompanhamento concretos.
+      - Mostra aumento de autonomia da outra pessoa, em vez de dependencia permanente do candidato.
+      - Quantifica o crescimento da pessoa e um efeito mensuravel na entrega, qualidade, incidentes ou capacidade do time.
+      - Explica como o aprendizado se tornou repetivel por meio de documentacao, pairing, revisoes ou mecanismo de equipe.
+      - Reflete honestamente sobre o que o candidato mudaria na propria abordagem de coaching.
+    reference: |
+      **Situacao:** Uma nova engenheira de dados entrou na minha equipe durante a migracao de jobs batch horarios para um caminho de ingestao streaming. Ela era forte em SQL e debugging, mas evitava assumir producao porque seus dois primeiros pull requests haviam perdido casos de borda em eventos atrasados. O restante do time comecou a direcionar perguntas de revisao para mim, e nossa escala de plantao ainda tinha apenas duas pessoas confortaveis com o streaming.
+
+      **Tarefa:** Eu queria que ela se tornasse responsavel independente por um dominio de ingestao em seis semanas, sem reduzir o padrao de confiabilidade nem fazer com que ela sentisse que toda decisao exigia minha aprovacao. Eu era seu mentor tecnico, nao seu gerente, entao o plano precisava funcionar por confianca e oportunidades visiveis.
+
+      **Acao:** Comecei revisando com ela duas mudancas recentes e pedi que explicasse onde se sentia insegura. A lacuna nao era sintaxe de Spark; era raciocinio sobre event time, replay e limites de falha. Escrevi um checklist de uma pagina com esses casos e fiz pairing em um pequeno harness de replay que gerava eventos atrasados, duplicados e fora de ordem. Nas duas mudancas seguintes, pedi que ela propusesse primeiro o design e a matriz de testes, enquanto eu revisava apenas as areas de risco. Dei feedback no pull request usando exemplos e marquei um encontro semanal curto focado em um comportamento. Na terceira semana, ela acompanhou meu turno de plantao; na quarta, conduziu o exercicio de incidente e explicou os criterios de rollback ao time. Tambem pedi que transformasse o harness e o checklist em um exercicio de onboarding.
+
+      **Resultado:** Na sexta semana, ela ja era dona independente do stream de eventos de parceiros e conduziu um replay em producao com minha disponibilidade apenas para escalonamento. A taxa de retrabalho nas revisoes caiu de 38% dos comentarios exigirem uma segunda revisao para 12%, e ela adicionou 17 testes de casos de borda que encontraram um bug de watermark antes do release. A cobertura do plantao de streaming cresceu de dois para cinco engenheiros, e o onboarding da proxima pessoa caiu de 12 para 7 dias por causa do exercicio criado por ela. Seis meses depois, ela liderou a revisao de design de um segundo stream e orientou outra pessoa nova.
+
+      **O que aprendi:** Coaching funciona quando o aprendiz assume decisoes cada vez mais reais. Eu perguntaria sobre os bloqueios de confianca na primeira conversa, em vez de inferi-los dos pull requests.
+
+  beh.influence-without-authority:
+    title: Conte sobre uma vez em que voce influenciou outro time sem autoridade formal
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que voce conseguiu que outro time adotasse um contrato de dados, uma mudanca de schema ou uma capacidade de plataforma mesmo sem ter autoridade sobre ele.
+
+      **Mapeamento:** Sinais comportamentais da Meta de **Partnering**, comunicacao eficaz e capacidade de influenciar colegas resistentes aos seus objetivos; isso tambem testa colaboracao e resolucao estruturada de problemas no estilo do Google.
+
+      **Possiveis perguntas de aprofundamento:**
+      - O que o outro time precisava e como voce descobriu isso antes de apresentar sua proposta?
+      - Que evidencia e trade-off tornaram a adocao mais facil do que uma escalada?
+      - Como voce lidou com a resistencia na revisao e tornou a decisao duradoura?
+
+      **O que buscamos:** Uma resposta forte mostra influencia por objetivos compartilhados, empatia com stakeholders, trade-offs tecnicos quantificados, conflito respeitoso e um artefato ou mecanismo que sobrevive ao candidato.
+    rubric:
+      - Define o problema entre times, os stakeholders, o limite de autoridade e os impactos mensuraveis.
+      - Demonstra curiosidade sobre objetivos, restricoes e incentivos do time parceiro.
+      - Usa “eu” para separar as acoes de influencia do candidato do trabalho de implementacao dos times.
+      - Quantifica ao menos um trade-off tecnico ou de negocio, como confiabilidade, latencia, custo ou esforco.
+      - Constroi alinhamento por conversas direcionadas, artefato claro, experimento ou criterios de decisao.
+      - Lida com resistencia ou conflito com respeito e muda a proposta quando evidencia valida exige isso.
+      - Declara a decisao final de adocao, escopo, responsaveis e como o candidato se comprometeu depois do alinhamento.
+      - Quantifica a adocao e a melhoria resultante com linha de base, resultado e periodo.
+      - Deixa um mecanismo duradouro, como contrato, documentacao, gate de revisao ou metrica operacional.
+    reference: |
+      **Situacao:** Tres times de produto publicavam eventos de perfil de usuario no nosso lake, mas cada um usava um significado diferente para `account_id` e enviava campos opcionais sem responsavel. Analistas gastavam cerca de 30 horas por semana reconciliando perfis, e uma atualizacao de audiencia havia falhado duas vezes porque um produtor emitia um identificador temporario. Eu estava no time de plataforma; nenhum dos times de produto se reportava a mim, e eles eram medidos por datas de lancamento, nao por consistencia do warehouse.
+
+      **Tarefa:** Eu precisava que dois produtores de alto volume adotassem um contrato versionado de eventos de perfil antes da proxima atualizacao de audiencia, em sete semanas. Eu nao podia impor o schema nem mover o roadmap deles. Precisava tornar a mudanca mais facil e segura do que continuar com correcoes locais.
+
+      **Acao:** Entrevistei separadamente os produtores, um analista e o responsavel pelo servico de audiencia. Os produtores temiam uma mudanca quebradora e trabalho extra de revisao; a equipe de audiencia precisava de identidade estavel e um caminho claro de descontinuacao. Quantifiquei o custo atual juntando falhas de replay com versoes dos produtores e mostrei que 71% do tempo de reconciliacao vinha da ambiguidade de identidade, nao de atributos ausentes. Escrevi um contrato de uma pagina com identificador estavel, dono de cada campo, regras de nulidade e politica de versionamento de 90 dias. Em vez de pedir uma reescrita de todos os eventos, propus uma biblioteca adaptadora e um periodo de publicacao dupla. Fiz o pre-alinhamento com cada tech lead, executei um replay de dois dias comparando contagens antigas e novas e levei os resultados para a revisao entre times. Quando um time levantou uma preocupacao valida de privacidade sobre o identificador, aceitei a restricao e adicionei um campo tokenizado com limite de acesso documentado. Eu me comprometi a manter o adaptador e o dashboard no primeiro trimestre.
+
+      **Resultado:** Os dois produtores adotaram a versao 2 antes do lancamento, e o terceiro time se comprometeu com o mesmo contrato no mes seguinte. O tempo de reconciliacao caiu de 30 para 6 horas semanais, as falhas de atualizacao de audiencia caíram de 2 no mes anterior para 0 no trimestre seguinte e o contrato aumentou o payload em apenas 1,8%. A biblioteca adaptadora reduziu a implementacao de cada produtor de tres semanas estimadas para quatro dias. O contrato, o diretorio de responsaveis e a verificacao de compatibilidade viraram uma etapa obrigatoria para novos eventos de perfil.
+
+      **O que aprendi:** A influencia melhorou quando traduzi a correcao da plataforma em riscos de lancamento e privacidade dos parceiros. Eu envolveria o revisor de privacidade mais cedo, em vez de tratar essa preocupacao como detalhe final do contrato.
+
+  beh.ambiguous-requirements:
+    title: Conte sobre uma vez em que voce entregou apesar de requisitos ambiguos
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que voce entregou um produto de dados ou pipeline quando o problema, os criterios de sucesso e o objetivo dos stakeholders ainda nao estavam claros.
+
+      **Mapeamento:** Sinal comportamental da Meta de demonstrar agilidade ao lidar com ambiguidade, e sinal de capacidade cognitiva geral do Google de resolver problemas reais dificeis e aprender com eles.
+
+      **Possiveis perguntas de aprofundamento:**
+      - O que era realmente desconhecido e quais suposicoes voce tornou explicitas?
+      - Como decidiu quais stakeholders, dados e metricas de sucesso consultar primeiro?
+      - O que mudou depois que voce aprendeu mais e como protegeu a entrega?
+
+      **O que buscamos:** Uma resposta forte mostra enquadramento estruturado, aprendizado rapido, suposicoes explicitas, alinhamento com stakeholders e resultado medido, em vez de esperar requisitos perfeitos.
+    rubric:
+      - Identifica a ambiguidade no problema, stakeholders, dados, criterios de sucesso ou responsabilidade.
+      - Separa fatos conhecidos de suposicoes e declara o custo de esperar clareza perfeita.
+      - Usa “eu” para descrever como o candidato enquadrou o problema e tomou decisoes.
+      - Faz perguntas direcionadas ou coleta evidencia com os stakeholders e fontes de dados corretos.
+      - Define o menor escopo util, regra de decisao ou marco que preserve opcionalidade.
+      - Explicita trade-offs entre velocidade, correcao, escopo e reversibilidade.
+      - Mostra como feedback ou novas evidencias mudaram o plano sem perder a responsabilidade pela entrega.
+      - Quantifica o resultado entregue e a melhoria de qualidade, adocao ou decisao sobre uma linha de base.
+      - Reflete sobre uma suposicao, falha de comunicacao ou processo que o candidato melhoraria.
+    reference: |
+      **Situacao:** Operacoes pediu ao meu time uma “visao de capacidade ao vivo” antes do pico de fim de ano, mas ninguem concordava sobre o significado de capacidade. O VP queria decidir onde adicionar entregadores, os gerentes regionais queriam uma visao por cidade e Financas queria uma previsao semanal. Os dados existentes misturavam pings de motoristas, corridas aceitas e entregas concluidas, e a reuniao de planejamento seria em quatro semanas.
+
+      **Tarefa:** Eu era responsavel por transformar o pedido em uma primeira entrega util. Nao podia esperar uma especificacao completa, mas tambem nao queria construir um dashboard que criasse falsa confianca. Meu primeiro objetivo era definir uma decisao que o produto apoiaria e uma metrica que pudesse ser validada rapidamente.
+
+      **Acao:** Entrevistei o VP, dois gerentes regionais, Financas e o lider de despacho e escrevi um briefing de decisao de uma pagina. Concordamos que a primeira versao responderia “quais cidades provavelmente nao atenderao a demanda das proximas quatro horas?”, em vez de tentar otimizar escala em tempo real. Defini capacidade disponivel como entregadores ativos com ping recente que ainda nao haviam aceitado uma corrida, registrei grao e regras de timestamp e listei desconhecidos, como entregadores offline e movimento entre cidades. Construí um recorte de duas cidades em tres dias, comparei o resultado com as contagens manuais do despacho e usei a revisao para ajustar o limite de atualizacao de 30 para 15 minutos. Adicionei uma flag de confianca e um estado separado de “dados incompletos”, em vez de preencher cidades ausentes com zero. Depois de uma semana de uso shadow, expandi para 18 cidades e documentei quais perguntas a primeira versao nao respondia.
+
+      **Resultado:** O time teve um piloto validado oito dias antes da reuniao de planejamento. Os gerentes usaram a visao para mover 146 turnos de entregadores, e a proporcao de horas-cidade com falta de demanda caiu de 11,2% para 7,4% durante o pico. A preparacao manual em planilhas caiu de 18 para 4 horas semanais, enquanto o dashboard marcou 3,1% das horas-cidade como incompletas em vez de apresentar valores enganosos. Depois do piloto, o VP financiou uma fase separada de previsao com requisitos explicitos, em vez de mistura-la ao escopo operacional.
+
+      **O que aprendi:** A ambiguidade ficou administravel quando nomeamos a decisao e a metrica, nao quando tentamos documentar todas as features possiveis. Eu envolveria Financas na primeira oficina, em vez de adicionar sua necessidade de previsao depois de definir o escopo operacional.
+
+  beh.say-no-prioritize:
+    title: Conte sobre uma vez em que voce disse nao a um stakeholder senior para proteger uma entrega critica
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que voce disse nao ou renegociou o escopo com um stakeholder senior para proteger uma entrega critica de dados.
+
+      **Mapeamento:** Principio de Lideranca da Amazon: **Have Backbone; Disagree and Commit** — lideres devem desafiar respeitosamente decisoes com as quais discordam e, quando uma decisao e tomada, comprometer-se totalmente. Este exercicio foca priorizacao e protecao do resultado critico, nao a historia de discordancia ja existente.
+
+      **Possiveis perguntas de aprofundamento:**
+      - O que tornava o trabalho pedido menos importante que a entrega protegida?
+      - Como voce tornou visivel para o stakeholder o custo de dizer “sim” e a alternativa?
+      - Com o que voce se comprometeu depois de renegociar e voce entregou de fato?
+
+      **O que buscamos:** Uma resposta forte mostra firmeza sem teatralidade, um criterio claro de priorizacao, respeito por stakeholders seniores e execucao confiavel do compromisso reduzido.
+    rubric:
+      - Define a entrega critica, o pedido senior, a restricao de recursos e as consequencias de aceitar ambos.
+      - Usa um principio claro de priorizacao ligado a impacto, risco, prazo ou compromisso com o cliente.
+      - Usa “eu” para mostrar como o candidato dimensionou o trabalho, enquadrou a escolha e comunicou o limite.
+      - Apresenta uma alternativa crivel, como reduzir escopo, sequenciar, adicionar capacidade ou mudar a data.
+      - Lida com a pressao do stakeholder senior com respeito, sem passividade, defensividade ou politica.
+      - Torna explicitas a decisao e a forma como o candidato se comprometeu depois dela.
+      - Quantifica a entrega protegida e o custo ou resultado do trabalho adiado.
+      - Entrega o compromisso renegociado com qualidade e atualizacoes adequadas aos stakeholders.
+      - Reflete sobre um habito de planejamento ou escalonamento que o candidato mudaria.
+    reference: |
+      **Situacao:** Duas semanas antes de um prazo regulatorio, o Chief Product Officer pediu ao meu time de dados que adicionasse 23 atributos ao warehouse de experimentacao para uma revisao executiva. O pedido era importante, mas os mesmos dois engenheiros estavam terminando uma remediacao de linhagem exigida para o relatorio. Adicionar os atributos imediatamente empurraria a remediacao para depois da auditoria e aumentaria o risco de publicar um numero sem rastreabilidade.
+
+      **Tarefa:** Eu era o lider tecnico responsavel pelo dataset regulatorio. Precisava proteger o prazo da auditoria e, ao mesmo tempo, dar ao CPO uma visao util da cobertura dos experimentos. Uma recusa seca prejudicaria a confianca, mas aceitar o pedido inteiro tornaria os dois compromissos pouco confiaveis.
+
+      **Acao:** Estimei o trabalho com os engenheiros e liguei cada atributo solicitado a uma decisao. Sete eram necessarios para a revisao executiva, nove podiam ser derivados de tabelas existentes e sete nao tinham responsavel nem decisao associada. Preparei um memo de opcoes de uma pagina: entregar os 23 em dez dias uteis e perder a remediacao, entregar os sete campos criticos em tres dias preservando a auditoria, ou adicionar capacidade e aceitar uma semana de atraso na revisao. Em uma reuniao com o CPO e Financas, disse que nao poderia me comprometer com os 23 sem colocar o prazo regulatorio em risco. Recomendei o caminho de sete campos, mostrei usuarios downstream e verificacoes de validacao e propus agendar os campos derivados para a sprint seguinte, depois de nomear responsaveis. Comprometi-me com uma atualizacao diaria e pedi ao CPO que aprovasse o adiamento explicito no registro do projeto.
+
+      **Resultado:** Os sete campos foram entregues em tres dias com 99,98% de completude e usados na revisao executiva. A remediacao de linhagem passou pela auditoria na data original, com zero campos sem explicacao no dataset regulatorio. Os nove atributos derivados foram entregues na sprint seguinte, e os sete exploratorios foram cancelados porque nenhum responsavel apareceu. O time evitou cerca de 14 dias de engenheiro em retrabalho, e a organizacao de produto adotou a regra de “decisao e responsavel para cada campo” nos dois lancamentos seguintes. O CPO depois disse que o valor do nao estava na recusa, mas na alternativa quantificada e no acompanhamento claro.
+
+      **O que aprendi:** E mais facil ouvir um nao quando o resultado protegido, as opcoes e o proximo compromisso sao concretos. Eu sinalizaria a capacidade contra o prazo de auditoria mais cedo, antes de o pedido executivo chegar.
+
+  beh.think-big:
+    title: Conte sobre uma vez em que voce propôs e financiou uma visao maior para a plataforma de dados
+    prompt: |
+      **Pergunta:** Conte sobre uma vez em que voce propos uma visao de longo prazo para a plataforma de dados alem do pedido imediato e conseguiu financia-la ou obter sua adocao.
+
+      **Mapeamento:** Principio de Lideranca da Amazon: **Think Big** — “Leaders create and communicate a bold direction that inspires results. They think differently and look around corners for ways to serve customers.”
+
+      **Possiveis perguntas de aprofundamento:**
+      - Qual pedido imediato serviu de ponto de partida e que padrao maior voce percebeu?
+      - Como tornou a visao crivel sem pedir orcamento ou escopo ilimitados?
+      - Que evidencia mostrou que a plataforma foi adotada e criou valor alem do primeiro caso de uso?
+
+      **O que buscamos:** Uma resposta forte mostra julgamento tecnico estrategico, um futuro convincente, execucao em etapas, influencia entre times e valor mensuravel que se acumula ao longo do tempo.
+    rubric:
+      - Identifica um problema repetido ou estrutural por tras do pedido imediato e explica por que ele importava.
+      - Descreve um estado futuro ousado, mas coerente, ligado a clientes, engenheiros ou decisoes de negocio.
+      - Usa “eu” para mostrar o papel do candidato em enquadrar, projetar, influenciar e obter investimento.
+      - Quantifica a dor de base e o valor esperado ou a reducao de risco da direcao maior.
+      - Aborda alternativas, restricoes e por que a plataforma proposta tinha o nivel certo de ambicao.
+      - Converte a visao em um plano faseado com prova pequena, marcos e gates de decisao.
+      - Lida com stakeholders ceticos ou objecoes de financiamento usando evidencia e trade-offs claros.
+      - Quantifica adocao, reuso, velocidade, qualidade, custo ou resultados de negocio depois do lancamento.
+      - Reflete sobre uma suposicao ou decisao de escopo que o candidato mudaria em retrospecto.
+    reference: |
+      **Situacao:** Os times de produto da minha empresa construíam seus proprios pipelines batch de features para modelos de ranking. O pedido imediato era adicionar mais um conjunto diario de features para busca, mas o padrao havia se tornado caro: 11 pipelines copiavam os mesmos joins de identidade, consumiam 42% do compute noturno e levavam mediana de 19 dias para liberar uma nova feature. Os times de modelos tambem nao conseguiam reproduzir uma feature com confianca para uma data de treino anterior.
+
+      **Tarefa:** Pediram que eu entregasse a feature de busca em seis semanas. Eu acreditava que implementar mais um pipeline consolidaria o problema, entao propus uma plataforma governada de features com transformacoes incrementais reutilizaveis, leituras point-in-time, metadados de ownership e uma interface comum de qualidade. Eu precisava de financiamento para dois engenheiros de plataforma e da concordancia de times acostumados a possuir seus proprios jobs.
+
+      **Acao:** Primeiro construí a feature de busca como um vertical slice e medi o trabalho duplicado, em vez de apresentar uma arquitetura abstrata. Comparei tres opcoes: continuar copiando pipelines, construir uma tabela central sem garantia point-in-time ou criar uma camada versionada com computacao compartilhada e definicoes pertencentes aos times. Escrevi uma proposta de seis meses com piloto de 90 dias, nao-objetivos explicitos e gates de correcao, latencia e adocao. Executei replay de 30 dias de eventos anonimizados para provar os joins point-in-time, mostrei o perfil de compute a Financas e conversei individualmente com dois lideres de modelos ceticos. A principal preocupacao era perder controle, entao mantive as definicoes com os times e fiz a plataforma impor contratos, linhagem e backfills. Comprometi-me com a feature de busca como primeiro cliente, publiquei progresso semanal e marquei a revisao de financiamento depois das metricas do piloto, em vez de pedir o roadmap completo de uma vez.
+
+      **Resultado:** A lideranca financiou o piloto e aprovou o roadmap restante depois de oito semanas. O tempo de entrega de features de busca caiu de 19 para 6 dias, e os quatro times seguintes reutilizaram o mesmo join incremental em vez de criar copias. O compute noturno caiu 31%, as falhas de carga de features caíram de 9 por mes para 2 e a reconciliacao point-in-time coincidiu com o snapshot de treino em 99,994% das linhas amostradas. Em nove meses, 23 times haviam integrado 1.840 features, e a plataforma suportava 76% das novas features de modelos. O pedido original de busca saiu no prazo, enquanto a direcao maior reduziu o custo anual de compute em aproximadamente $410.000.
+
+      **O que aprendi:** Uma visao grande fica financiavel quando o primeiro slice prova um resultado real para o cliente e tem uma regra honesta de parada. Eu envolveria o time de governanca de modelos no desenho inicial do piloto para incorporar requisitos de compliance no primeiro contrato.
