@@ -2,7 +2,7 @@
 
 # Guias de estudo
 
-45 guias em português, 71 exemplos executáveis e 204 referências a autores e fontes primárias. No app, cada guia fica em **Estudo**, com botão *Rodar aqui* nos exemplos e ligação com os exercícios.
+54 guias em português, 80 exemplos executáveis e 250 referências a autores e fontes primárias. No app, cada guia fica em **Estudo**, com botão *Rodar aqui* nos exemplos e ligação com os exercícios.
 
 
 ## SQL
@@ -701,6 +701,226 @@ Lambda, Kappa, micro-batch, Flink x Spark, e quando NÃO usar streaming.
 3. [Structured Streaming: A Declarative API for Real-Time Applications in Apache Spark](https://people.eecs.berkeley.edu/~matei/papers/2018/sigmod_structured_streaming.pdf) — Michael Armbrust et al. (SIGMOD 2018). Streaming com a mesma API do batch
 4. [Lakehouse: A New Generation of Open Platforms](https://www.cidrdb.org/cidr2021/papers/cidr2021_paper17.pdf) — Michael Armbrust, Ali Ghodsi, Reynold Xin, Matei Zaharia (CIDR 2021). Streaming gravando em tabelas do lakehouse
 5. [Turning the database inside-out](https://martin.kleppmann.com/2015/03/04/turning-the-database-inside-out.html) — Martin Kleppmann. Kappa na prática: o log como fonte da verdade
+
+
+## AWS
+
+### Fundamentos de AWS para plataformas de dados
+
+`aws.foundations` · 10 min · 1 exemplos
+
+Contas, regiões, identidades e responsabilidades organizadas em uma plataforma de dados que você consegue explicar.
+
+**Leve para a entrevista:**
+
+- Desenhe fluxo, requisitos e responsáveis antes de escolher serviços.
+- Conta, região e AZ representam fronteiras diferentes.
+- Roles assumidas usam credenciais temporárias e políticas de confiança.
+- Privilégio mínimo parte das ações e dos recursos necessários.
+- A responsabilidade do cliente muda com o serviço, mas não desaparece.
+
+**Pratique:** `aws.iam-policy-evaluator`
+
+**Referências:**
+
+1. [AWS Shared Responsibility Model](https://aws.amazon.com/compliance/shared-responsibility-model/) — Amazon Web Services. Understanding the AWS Shared Responsibility Model; AWS responsibility e Customer responsibility.
+2. [IAM roles](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html) — Amazon Web Services. IAM roles; When to create an IAM user (instead of a role); Roles terms and concepts.
+3. [AWS Regions and Availability Zones](https://docs.aws.amazon.com/global-infrastructure/latest/regions/aws-regions-availability-zones.html) — Amazon Web Services. AWS Regions and Availability Zones, definição das duas fronteiras geográficas.
+4. [AWS Well-Architected Data Analytics Lens](https://docs.aws.amazon.com/wellarchitected/latest/analytics-lens/analytics-lens.html) — Amazon Web Services. How to use this lens, avaliação das decisões arquiteturais e responsabilidades operacionais.
+5. [Data discovery and cataloging in AWS Glue](https://docs.aws.amazon.com/glue/latest/dg/catalog-and-crawler.html) — Amazon Web Services. Key features of the Data Catalog, Metadata repository e Integration with other AWS services.
+
+### S3 como data lake, do layout à proteção
+
+`aws.s3-data-lake` · 12 min · 1 exemplos
+
+Organize objetos para leitura eficiente e diferencie consistência, retenção, versionamento e criptografia.
+
+**Leve para a entrevista:**
+
+- Prefixos organizam chaves de objetos; não são diretórios POSIX.
+- Consistência forte por objeto não garante atomicidade de uma tabela com vários arquivos.
+- Parquet, filtros e compactação reduzem trabalho de leitura.
+- Lifecycle precisa respeitar versões e arquivos ainda referenciados.
+- Versioning, Object Lock e criptografia resolvem problemas distintos.
+
+**Pratique:** `aws.s3-partition-keys`, `aws.s3-lifecycle-plan`, `aws.s3-access-hot-prefixes`
+
+**Referências:**
+
+1. [What is Amazon S3?](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html) — Amazon Web Services. How Amazon S3 works; Amazon S3 data consistency model; Features of Amazon S3.
+2. [Amazon S3: optimizing performance](https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html) — Amazon Web Services. Best practices design patterns: optimizing Amazon S3 performance, taxas por prefixo e escalabilidade gradual.
+3. [Managing the lifecycle of objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html) — Amazon Web Services. Managing the lifecycle of objects, Transition actions e Expiration actions.
+4. [Locking objects with Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html) — Amazon Web Services. How S3 Object Lock works; Retention periods; Retention modes; Legal holds.
+5. [Using server-side encryption with AWS KMS keys (SSE-KMS)](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html) — Amazon Web Services. Using server-side encryption with AWS KMS keys (SSE-KMS); Permissions; S3 Bucket Keys.
+
+### Glue Data Catalog e ETL com contratos claros
+
+`aws.glue-catalog` · 11 min · 1 exemplos
+
+Diferencie metadados, descoberta e processamento; use partições e bookmarks sem atribuir garantias que eles não oferecem.
+
+**Leve para a entrevista:**
+
+- O Data Catalog descreve os dados; não armazena os registros da tabela externa.
+- Crawler descobre estrutura; contrato precisa de controle explícito.
+- Partition projection é interpretada pelo Athena e não substitui metadados para todos os motores.
+- Dimensione workers pela família e pelo comportamento do job.
+- Bookmarks acompanham entradas e não limpam o destino de um backfill.
+
+**Pratique:** `aws.glue-schema-merge`
+
+**Referências:**
+
+1. [Data discovery and cataloging in AWS Glue](https://docs.aws.amazon.com/glue/latest/dg/catalog-and-crawler.html) — Amazon Web Services. Data discovery and cataloging in AWS Glue; Key features of the Data Catalog.
+2. [Configuring job properties for Spark jobs in AWS Glue](https://docs.aws.amazon.com/glue/latest/dg/add-job.html) — Amazon Web Services. Defining job properties for Spark jobs, Worker type e Number of workers.
+3. [Tracking processed data using job bookmarks](https://docs.aws.amazon.com/glue/latest/dg/monitor-continuations.html) — Amazon Web Services. Using job bookmarks in AWS Glue; Operational details; Best practices.
+4. [Use partition projection with Amazon Athena](https://docs.aws.amazon.com/athena/latest/ug/partition-projection.html) — Amazon Web Services. Understand partition pruning vs. partition projection; Considerations and limitations.
+5. [What is Amazon EMR Serverless?](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/emr-serverless.html) — Amazon Web Services. What is Amazon EMR Serverless?; Concepts, Application e Workers.
+
+### Athena e Redshift, escolha pelo padrão de consulta
+
+`aws.athena-redshift` · 12 min · 1 exemplos
+
+Compare SQL sobre o lake com um warehouse MPP, incluindo layout, capacidade, concorrência e modelo de cobrança.
+
+**Leve para a entrevista:**
+
+- Escolha o motor pelo conjunto de consultas e sua concorrência.
+- Athena SQL sob demanda cobra por bytes examinados; há outros modelos de capacidade.
+- CTAS materializa uma tabela; UNLOAD exporta resultados em arquivos.
+- Distribuição e ordenação no Redshift resolvem problemas diferentes.
+- RA3, Serverless e Spectrum precisam ser distinguidos na arquitetura.
+
+**Pratique:** `aws.athena-cost`, `aws.athena-partition-pruning`, `aws.design-warehouse-choice`
+
+**Referências:**
+
+1. [Amazon Athena pricing](https://aws.amazon.com/athena/pricing/) — Amazon Web Services. SQL queries; SQL queries with Capacity Reservations; Additional costs; Example 1 – SQL query.
+2. [Athena engine version 3](https://docs.aws.amazon.com/athena/latest/ug/engine-versions-reference-0003.html) — Amazon Web Services. Athena engine version 3, introdução; Breaking changes, Query syntax changes e Data processing changes.
+3. [Use partition projection with Amazon Athena](https://docs.aws.amazon.com/athena/latest/ug/partition-projection.html) — Amazon Web Services. Understand partition pruning vs. partition projection, redução das partições examinadas.
+4. [Amazon Redshift architecture](https://docs.aws.amazon.com/redshift/latest/dg/c_redshift_system_overview.html) — Amazon Web Services. Amazon Redshift architecture, introdução sobre MPP; tópico Columnar storage.
+5. [Amazon Redshift provisioned clusters](https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-clusters.html) — Amazon Web Services. Clusters and nodes in Amazon Redshift, parágrafos sobre RA3 e managed storage; Determining the number of nodes.
+6. [What is Amazon Redshift Serverless?](https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-whatis.html) — Amazon Web Services. What is Amazon Redshift Serverless?, organização por workgroups e namespaces e acesso ao lake.
+
+### Spark na AWS com EMR
+
+`aws.emr-spark` · 11 min · 1 exemplos
+
+Compare EC2, Serverless e EKS, dimensione pelo gargalo e trate armazenamento e interrupções como decisões de arquitetura.
+
+**Leve para a entrevista:**
+
+- O diagnóstico começa pelo plano e pelo stage, mesmo em serviço gerenciado.
+- EC2, Serverless e EKS oferecem graus diferentes de controle e operação.
+- Fleets diversificam capacidade; várias subnets não tornam o cluster multi-AZ.
+- Spot precisa de tolerância a interrupção e recuperação dentro do prazo.
+- Desde EMR 7.10.0, S3A é o conector S3 padrão no lugar de EMRFS.
+
+**Pratique:** `aws.design-batch-platform`
+
+**Referências:**
+
+1. [Planning and configuring instance fleets for your Amazon EMR cluster](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-instance-fleet.html) — Amazon Web Services. Instance fleet options; Setting target capacities; Multiple subnet (Availability Zones) options; Allocation strategy.
+2. [What is Amazon EMR Serverless?](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/emr-serverless.html) — Amazon Web Services. Concepts, Release version, Job run, Workers e Pre-initialized capacity.
+3. [What is Amazon EMR on EKS?](https://docs.aws.amazon.com/emr/latest/EMR-on-EKS-DevelopmentGuide/emr-eks.html) — Amazon Web Services. What is Amazon EMR on EKS?, implantação dos frameworks e compartilhamento da plataforma Kubernetes.
+4. [EMR File System (EMRFS)](https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-fs.html) — Amazon Web Services. EMR File System (EMRFS), nota inicial sobre S3A desde 7.10.0 e aviso sobre speculative execution e committers.
+
+### Streaming com Kinesis, Firehose, MSK e Flink
+
+`aws.streaming` · 12 min · 1 exemplos
+
+Separe transporte, entrega e processamento com estado; dimensione shards e planeje retenção e replay.
+
+**Leve para a entrevista:**
+
+- Dimensione escrita por bytes e registros, usando a restrição mais exigente.
+- GetRecords compartilha vazão; enhanced fan-out dedica vazão por consumidor e shard.
+- On-demand não elimina chaves quentes nem quotas.
+- Retenção deve cobrir atraso e tempo de recuperação do backlog.
+- Firehose entrega dados; Flink implementa processamento contínuo com estado.
+
+**Pratique:** `aws.kinesis-shard-sizing`, `aws.design-kinesis-pipeline`
+
+**Referências:**
+
+1. [Amazon Kinesis Data Streams: quotas and limits](https://docs.aws.amazon.com/streams/latest/dev/service-sizes-and-limits.html) — Amazon Web Services. Quotas and limits, Data stream throughput, GetRecords transaction size e Data read rate per shard.
+2. [Amazon Kinesis Data Streams terminology and concepts](https://docs.aws.amazon.com/streams/latest/dev/key-concepts.html) — Amazon Web Services. Capacity Mode; Retention Period; Shard; Partition Key.
+3. [What is Amazon Data Firehose?](https://docs.aws.amazon.com/firehose/latest/dev/what-is-this-service.html) — Amazon Web Services. Learn key concepts, Buffer size and buffer interval; Understand data flow in Amazon Data Firehose.
+4. [What is Amazon MSK?](https://docs.aws.amazon.com/msk/latest/developerguide/what-is-msk.html) — Amazon Web Services. What is Amazon MSK?, gerenciamento da infraestrutura e compatibilidade com Apache Kafka.
+5. [What is Amazon Managed Service for Apache Flink?](https://docs.aws.amazon.com/managed-flink/latest/java/what-is.html) — Amazon Web Services. What is Amazon Managed Service for Apache Flink?, aplicações Apache Flink e processamento de streaming.
+
+### Orquestração de dados com Step Functions e MWAA
+
+`aws.orchestration` · 10 min · 1 exemplos
+
+Separe eventos, agendamento, coordenação e execução; escolha a ferramenta pelo ciclo de vida do pipeline.
+
+**Leve para a entrevista:**
+
+- O workflow coordena; o motor adequado processa os dados.
+- Janela lógica e identidade da execução precisam sobreviver a retries.
+- MWAA gerencia Airflow; Step Functions descreve estados e integrações.
+- EventBridge dispara ou roteia eventos, sem representar todo o estado do pipeline.
+- Lambda tem limite por invocação; Glue workflows atende dependências centradas em Glue.
+
+**Pratique:** `aws.design-batch-platform`
+
+**Referências:**
+
+1. [Choosing workflow type in Step Functions](https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html) — Amazon Web Services. Choosing workflow type; Express Workflow types; Execution guarantees.
+2. [What is Amazon Managed Workflows for Apache Airflow?](https://docs.aws.amazon.com/mwaa/latest/userguide/what-is-mwaa.html) — Amazon Web Services. Features; Architecture; Integration, componentes e responsabilidades do ambiente Airflow.
+3. [What is Amazon EventBridge?](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-what-is.html) — Amazon Web Services. What Is Amazon EventBridge?, distinção entre event buses, pipes e EventBridge Scheduler.
+4. [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html) — Amazon Web Services. Function configuration, deployment, and execution, Memory allocation e Function timeout; nota sobre contas novas.
+5. [Overview of workflows in AWS Glue](https://docs.aws.amazon.com/glue/latest/dg/workflows_overview.html) — Amazon Web Services. Overview of workflows in AWS Glue, componentes e mecanismos de início por triggers.
+
+### Segurança e governança do acesso aos dados
+
+`aws.security-governance` · 12 min · 1 exemplos
+
+Investigue autorização em camadas, proteja chaves e caminhos de rede e audite acesso real aos dados.
+
+**Leve para a entrevista:**
+
+- Explicit deny aplicável prevalece; ausência de autorização mantém a negação implícita.
+- O principal e o tipo de concessão afetam a avaliação das policies.
+- Permissões sobre dados e sobre chaves KMS precisam ser examinadas separadamente.
+- Filtros Lake Formation dependem do caminho governado e do motor integrado.
+- Endpoints privados não substituem autorização; data events precisam de configuração.
+
+**Pratique:** `aws.cloudtrail-access-denied`, `aws.design-data-lake`
+
+**Referências:**
+
+1. [IAM policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html) — Amazon Web Services. Policy evaluation logic; Evaluating identity-based policies with resource-based policies, boundaries e Organizations SCPs/RCPs.
+2. [Key policies in AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html) — Amazon Web Services. Key policies in AWS KMS, relação entre key policies e IAM policies.
+3. [Data filtering and cell-level security in Lake Formation](https://docs.aws.amazon.com/lake-formation/latest/dg/data-filtering.html) — Amazon Web Services. Data filtering and cell-level security in Lake Formation, Column-level, Row-level e Cell-level security.
+4. [Gateway endpoints for Amazon S3](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html) — Amazon Web Services. Considerations; Control access using bucket policies; Edit the VPC endpoint policy.
+5. [Logging data events with AWS CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html) — Amazon Web Services. Logging data events with AWS CloudTrail; Data events, operações de objetos S3 e seleção de eventos.
+6. [IAM roles](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html) — Amazon Web Services. Roles terms and concepts, Trust policy e acesso por roles entre contas.
+
+### Custos, operação e preparação para DEA-C01
+
+`aws.cost-operations` · 11 min · 1 exemplos
+
+Relacione consumo ao valor entregue, monitore sinais acionáveis e conecte a trilha aos quatro domínios do exame.
+
+**Leve para a entrevista:**
+
+- Meça custo por entrega confiável, incluindo reprocessamento.
+- Armazenamento, requisições, computação e transferência precisam de análise separada.
+- Tags de custo exigem convenção e ativação para a análise de cobrança.
+- Alarmes devem ter dono, ação e tratamento explícito de dados ausentes.
+- O mapa DEA-C01 orienta prioridades, mas não representa cobertura integral do exame.
+
+**Pratique:** `aws.athena-cost`, `aws.s3-lifecycle-plan`
+
+**Referências:**
+
+1. [Organizing and tracking costs using AWS cost allocation tags](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-alloc-tags.html) — Amazon Web Services. Organizing and tracking costs using AWS cost allocation tags, ativação e tipos de tags.
+2. [Using Amazon CloudWatch alarms](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Alarms.html) — Amazon Web Services. Using Amazon CloudWatch alarms, definição de metric alarm; Common features of CloudWatch alarms, nota sobre missing data.
+3. [AWS Well-Architected Data Analytics Lens](https://docs.aws.amazon.com/wellarchitected/latest/analytics-lens/analytics-lens.html) — Amazon Web Services. How to use this lens, revisão de arquiteturas confiáveis, seguras, eficientes e sustentáveis.
+4. [AWS Certified Data Engineer - Associate (DEA-C01) exam guide](https://docs.aws.amazon.com/aws-certification/latest/data-engineer-associate-01/data-engineer-associate-01.html) — Amazon Web Services. Content outline, os quatro domínios e seus pesos; Introduction; AWS Services for the Exam.
+5. [Amazon Athena pricing](https://aws.amazon.com/athena/pricing/) — Amazon Web Services. SQL queries; SQL queries with Capacity Reservations; Additional costs.
 
 
 ## System Design

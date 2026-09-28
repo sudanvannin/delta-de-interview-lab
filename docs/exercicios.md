@@ -2,7 +2,7 @@
 
 # Catálogo de exercícios
 
-141 exercícios em 8 trilhas. Os enunciados estão em inglês, como na entrevista, com tradução para português no app (botão PT). Cada exercício tem solução de referência, dicas e a explicação "Como pensar".
+154 exercícios em 9 trilhas. Os enunciados estão em inglês, como na entrevista, com tradução para português no app (botão PT). Cada exercício tem solução de referência, dicas e a explicação "Como pensar".
 
 
 ## SQL (40)
@@ -161,6 +161,27 @@ Fácil 0 · Médio 4 · Difícil 4
 | `model.periodic-snapshot`<br>Build a daily inventory snapshot<br><sub>Criar um snapshot diário de inventário</sub> | Difícil | SQL (DuckDB) | Airbnb, Amazon | 30 | periodic snapshot, calendar, occupancy |
 | `model.design-rides-marketplace`<br>Design an Uber marketplace model<br><sub>Projetar um modelo de marketplace da Uber</sub> | Difícil | Texto | Uber, Lyft | 45 | marketplace, lifecycle, SCD2, supply and demand |
 | `model.airbnb-star-whiteboard`<br>Airbnb booking, search, and review star schema<br><sub>Esquema estrela de reservas, buscas e avaliações do Airbnb</sub> | Difícil | Texto | Airbnb, Amazon, Google | 60 | star schema, whiteboard, search funnel, reviews |
+
+## AWS (13)
+
+AWS para engenharia de dados: S3, Glue, Athena, Redshift, EMR, Kinesis, IAM e custo, sem precisar de conta.  
+Fácil 2 · Médio 7 · Difícil 4
+
+| Exercício | Nível | Motor | Empresas | Min | Assuntos |
+|---|---|---|---|---|---|
+| `aws.s3-partition-keys`<br>Build and prune hourly S3 partitions<br><sub>Criar e podar partições horárias no S3</sub> | Fácil | Python | Amazon, Airbnb | 20 | Amazon S3, partitions, date ranges |
+| `aws.athena-cost`<br>Estimate Athena scan cost and layout savings<br><sub>Estimar custo do Athena e economia de layout</sub> | Fácil | Python | Amazon, Airbnb | 20 | Amazon Athena, cloud cost, parquet |
+| `aws.kinesis-shard-sizing`<br>Size provisioned Kinesis shards<br><sub>Dimensionar shards provisionados do Kinesis</sub> | Médio | Python | Amazon, Netflix | 20 | Amazon Kinesis, streaming, fan-out |
+| `aws.s3-lifecycle-plan`<br>Choose storage classes without early-deletion commitments<br><sub>Escolher classes de armazenamento considerando permanência mínima</sub> | Médio | Python | Amazon, Netflix | 25 | Amazon S3, lifecycle, cloud cost |
+| `aws.glue-schema-merge`<br>Merge sampled JSON schemas and flag incompatible types<br><sub>Mesclar schemas de JSON e sinalizar tipos incompatíveis</sub> | Médio | Python | Amazon, Databricks | 35 | AWS Glue, schema evolution, recursion, json |
+| `aws.cloudtrail-access-denied`<br>Detect rolling-hour CloudTrail denial bursts<br><sub>Detectar rajadas de negações do CloudTrail em uma hora móvel</sub> | Médio | SQL (DuckDB) | Amazon, Databricks | 30 | AWS CloudTrail, window functions, time window, tie-breaking |
+| `aws.s3-access-hot-prefixes`<br>Measure S3 prefix request pressure and errors<br><sub>Medir pressão de requisições e erros por prefixo no S3</sub> | Médio | SQL (DuckDB) | Amazon, Netflix | 25 | Amazon S3, log processing, conditional aggregation, metrics |
+| `aws.design-warehouse-choice`<br>Choose Redshift, Athena, and Spectrum for BI<br><sub>Escolher Redshift, Athena e Spectrum para BI</sub> | Médio | Texto | Amazon, Airbnb | 35 | Amazon Redshift, Amazon Athena, Amazon Redshift Spectrum, star schema, trade-offs, cloud cost |
+| `aws.design-batch-platform`<br>Reliable nightly batch with Glue and EMR<br><sub>Batch noturno confiável com Glue e EMR</sub> | Médio | Texto | Amazon, Netflix, Databricks | 35 | AWS Glue, Amazon EMR, AWS Step Functions, Amazon MWAA, batch, backfill, orchestration |
+| `aws.iam-policy-evaluator`<br>Evaluate simplified identity policies<br><sub>Avaliar políticas de identidade simplificadas</sub> | Difícil | Python | Amazon, Databricks | 35 | AWS IAM, set logic, regex |
+| `aws.athena-partition-pruning`<br>Estimate scanned Glue partitions and Athena cost<br><sub>Estimar partições do Glue lidas e custo do Athena</sub> | Difícil | SQL (DuckDB) | Amazon, Airbnb, Databricks | 35 | Amazon Athena, AWS Glue, partitions, interval overlap, cloud cost |
+| `aws.design-data-lake`<br>Governed retail lake on S3 and Iceberg<br><sub>Lake de varejo governado com S3 e Iceberg</sub> | Difícil | Texto | Amazon, Airbnb, Databricks | 45 | Amazon S3, AWS Glue, AWS Lake Formation, Amazon Athena, lakehouse, architecture |
+| `aws.design-kinesis-pipeline`<br>Replayable clickstream with Kinesis and Flink<br><sub>Clickstream com replay usando Kinesis e Flink</sub> | Difícil | Texto | Amazon, Netflix, Uber | 45 | Amazon Kinesis, Amazon MSK, Amazon Data Firehose, Amazon Managed Service for Apache Flink, streaming, idempotency |
 
 ## System Design (14)
 

@@ -1,0 +1,1241 @@
+track: aws
+exercises:
+  - id: aws.s3-partition-keys
+    title: Build and prune hourly S3 partitions
+    engine: python
+    level: easy
+    companies: [Amazon, Airbnb]
+    tags: [Amazon S3, partitions, date ranges]
+    minutes: 20
+    prompt: |
+      Implement `partition_keys(bucket, table, records, start, end)` using only the standard library.
+      Records contain `ts`; all timestamps are valid UTC strings `YYYY-MM-DDTHH:MM:SSZ`.
+      Bucket and table are nonempty names without slashes. Build one Hive-style partition URI per
+      record, preserving input order and duplicates: `s3://bucket/table/dt=YYYY-MM-DD/hour=HH/`.
+      These are partition prefixes, not complete object filenames.
+
+      Also enumerate the minimal set of **hour-level** prefixes whose hour intersects `[start, end)`.
+      Enumerate hours even if no supplied record belongs to them; do not collapse them to day prefixes.
+      Sort read prefixes chronologically and remove duplicates. If `start >= end`, return no read
+      prefixes. Boundary hours can contain out-of-range records, so a reader still needs a row filter.
+      Do not mutate inputs or access S3.
+
+      **Output:** `(record_keys, read_prefixes)`, a tuple of two lists of strings.
+    starter: |
+      def partition_keys(bucket, table, records, start, end):
+          pass
+    solution: |
+      from datetime import datetime, timedelta
+
+      def partition_keys(bucket, table, records, start, end):
+          def parse(value):
+              return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ")
+          def key(value):
+              return f"s3://{bucket}/{table}/dt={value:%Y-%m-%d}/hour={value:%H}/"
+          keys = [key(parse(record["ts"])) for record in records]
+          lo, hi = parse(start), parse(end)
+          prefixes = []
+          if lo < hi:
+              hour = lo.replace(minute=0, second=0)
+              while hour < hi:
+                  prefixes.append(key(hour))
+                  hour += timedelta(hours=1)
+          return keys, prefixes
+    tests:
+      - name: registros repetidos e fora de ordem
+        code: |
+          eq(partition_keys('b', 't', [{'ts':'2026-01-02T03:20:00Z'}, {'ts':'2026-01-02T01:00:00Z'}, {'ts':'2026-01-02T03:20:00Z'}], '2026-01-02T03:00:00Z', '2026-01-02T04:00:00Z'), (['s3://b/t/dt=2026-01-02/hour=03/', 's3://b/t/dt=2026-01-02/hour=01/', 's3://b/t/dt=2026-01-02/hour=03/'], ['s3://b/t/dt=2026-01-02/hour=03/']))
+      - name: intervalo parcial atravessa ano
+        code: |
+          eq(partition_keys('lake', 'events', [], '2025-12-31T23:59:59Z', '2026-01-01T00:00:01Z'), ([], ['s3://lake/events/dt=2025-12-31/hour=23/', 's3://lake/events/dt=2026-01-01/hour=00/']))
+      - name: fim exclusivo e hora ausente
+        code: |
+          eq(partition_keys('b', 't', [], '2026-01-01T10:01:00Z', '2026-01-01T12:00:00Z'), ([], ['s3://b/t/dt=2026-01-01/hour=10/', 's3://b/t/dt=2026-01-01/hour=11/']))
+      - name: intervalo vazio nao remove registros
+        code: |
+          eq(partition_keys('b', 't', [{'ts':'2024-02-29T09:00:00Z'}], '2024-02-29T09:10:00Z', '2024-02-29T09:10:00Z'), (['s3://b/t/dt=2024-02-29/hour=09/'], []))
+      - name: intervalo invertido
+        code: |
+          eq(partition_keys('b', 't', [], '2026-01-02T00:00:00Z', '2026-01-01T00:00:00Z'), ([], []))
+      - name: ano bissexto e imutabilidade
+        code: |
+          rows = [{'ts':'2024-02-29T23:30:00Z', 'id':7}]
+          eq(partition_keys('b', 't', rows, '2024-02-29T23:30:00Z', '2024-03-01T00:30:00Z')[1], ['s3://b/t/dt=2024-02-29/hour=23/', 's3://b/t/dt=2024-03-01/hour=00/'])
+          eq(rows, [{'ts':'2024-02-29T23:30:00Z', 'id':7}])
+    hints:
+      - "Arredonde apenas o inicio para baixo; o fim continua exclusivo."
+      - "Avance com timedelta para lidar com viradas de dia, mes e ano."
+    explain: |
+      Separe roteamento dos registros de enumeracao das particoes. O catalogo pode conter horas
+      sem registros na amostra. A poda evita ler outras horas, mas nao substitui o filtro de linhas.
+      Custo O(n + h). Follow-up: como registrar particoes no Glue e evitar particoes pequenas?
+
+  - id: aws.kinesis-shard-sizing
+    title: Size provisioned Kinesis shards
+    engine: python
+    level: medium
+    companies: [Amazon, Netflix]
+    tags: [Amazon Kinesis, streaming, fan-out]
+    minutes: 20
+    prompt: |
+      Implement `required_shards(records_per_second, average_bytes, consumers, enhanced=False)`.
+      Inputs are nonnegative integers, average_bytes is positive, and enhanced is boolean.
+      Model provisioned Kinesis Data Streams: each shard admits at most 1,000 records/s AND
+      1 MB/s of writes. Standard consumers share 2 MB/s of reads per shard; enhanced fan-out
+      gives EACH consumer a dedicated 2 MB/s per shard. Every consumer reads the complete stream
+      once at the incoming rate. For this arithmetic model use 1 MB = 1,000,000 bytes.
+
+      Assume perfectly balanced partition keys, no aggregation, and no overhead or catch-up traffic.
+      Ignore API call quotas and individual record limits. Zero consumers impose no read demand.
+      Return the maximum of the three ceiling requirements (record writes, byte writes, reads),
+      with at least one shard even for zero traffic. This is a lower bound, not a production capacity plan.
+
+      **Output:** one integer, the minimum provisioned shard count under these assumptions.
+    starter: |
+      def required_shards(records_per_second, average_bytes, consumers, enhanced=False):
+          pass
+    solution: |
+      def required_shards(records_per_second, average_bytes, consumers, enhanced=False):
+          def ceiling(n, d):
+              return (n + d - 1) // d
+          volume = records_per_second * average_bytes
+          readers = int(consumers > 0) if enhanced else consumers
+          return max(1, ceiling(records_per_second, 1000),
+                     ceiling(volume, 1000000), ceiling(volume * readers, 2000000))
+    tests:
+      - name: stream ocioso
+        code: |
+          eq(required_shards(0, 1000, 10), 1)
+      - name: limite de registros
+        code: |
+          eq(required_shards(1001, 10, 0), 2)
+      - name: limite de bytes
+        code: |
+          eq(required_shards(501, 2000, 0), 2)
+      - name: consumidores compartilham leitura
+        code: |
+          eq(required_shards(1000, 1000, 5), 3)
+      - name: fanout dedicado
+        code: |
+          eq(required_shards(1000, 1000, 5, True), 1)
+      - name: fronteira exata
+        code: |
+          eq(required_shards(2000, 1000, 4), 4)
+      - name: arredondar depois de multiplicar
+        code: |
+          eq(required_shards(333, 3001, 3), 2)
+          eq(required_shards(333, 3001, 0, True), 1)
+    hints:
+      - "Calcule bytes/s antes de calcular shards. Todos os limites precisam ser satisfeitos."
+      - "No fan-out dedicado, aumentar consumidores nao multiplica a demanda compartilhada."
+    explain: |
+      Use divisao inteira com teto e o maximo, nao a soma dos limites. A conta pressupoe distribuicao
+      uniforme: uma chave quente pode saturar um shard mesmo com capacidade total sobrando.
+      Follow-ups: folga para replay, resharding, custo do enhanced fan-out e metricas de throttling.
+
+  - id: aws.iam-policy-evaluator
+    title: Evaluate simplified identity policies
+    engine: python
+    level: hard
+    companies: [Amazon, Databricks]
+    tags: [AWS IAM, set logic, regex]
+    minutes: 35
+    prompt: |
+      Implement `evaluate_request(action, resource, policies)`. Policies is a list of dictionaries
+      with `Statement`, which can be a statement dictionary or a list of statements. Each statement
+      has `Effect` (Allow or Deny), `Action`, and `Resource`; the last two are strings or lists of strings.
+      Empty lists match nothing. All inputs are valid within this simplified grammar.
+
+      A statement matches when at least one Action pattern AND at least one Resource pattern match
+      the entire request strings. Action matching is case-insensitive; Resource matching is case-sensitive.
+      Only `*` (zero or more characters, including `/`) and `?` (exactly one character) are wildcards;
+      every other character, including brackets, is literal. Matching is a simplified full-string glob,
+      not full AWS ARN validation. Any matching Deny wins regardless of statement or policy order.
+      Otherwise a matching Allow wins; otherwise deny implicitly.
+
+      No Conditions, policy variables, resource policies, boundaries, SCPs, sessions, NotResource,
+      or NotAction are in scope. NotAction may be discussed as an ungraded stretch.
+      Do not mutate inputs or call AWS; this is not an authorization library for production.
+
+      **Output:** exactly `"Allow"`, `"ExplicitDeny"`, or `"ImplicitDeny"`.
+    starter: |
+      def evaluate_request(action, resource, policies):
+          pass
+    solution: |
+      import re
+
+      def evaluate_request(action, resource, policies):
+          def matches(patterns, value, fold=False):
+              if isinstance(patterns, str):
+                  patterns = [patterns]
+              if fold:
+                  value = value.lower()
+              for pattern in patterns:
+                  if fold:
+                      pattern = pattern.lower()
+                  regex = ''.join('.*' if c == '*' else '.' if c == '?' else re.escape(c)
+                                  for c in pattern)
+                  if re.fullmatch(regex, value, flags=re.DOTALL):
+                      return True
+              return False
+          allowed = False
+          for policy in policies:
+              statements = policy['Statement']
+              if isinstance(statements, dict):
+                  statements = [statements]
+              for statement in statements:
+                  if matches(statement['Action'], action, True) and matches(statement['Resource'], resource):
+                      if statement['Effect'] == 'Deny':
+                          return 'ExplicitDeny'
+                      allowed = True
+          return 'Allow' if allowed else 'ImplicitDeny'
+    tests:
+      - name: sem politicas
+        code: |
+          eq(evaluate_request('s3:GetObject', 'arn:aws:s3:::b/a', []), 'ImplicitDeny')
+      - name: allow seguido de deny em outra politica
+        code: |
+          p = [{'Statement': {'Effect':'Allow','Action':'*','Resource':'*'}}, {'Statement':[{'Effect':'Deny','Action':'s3:Delete*','Resource':'arn:aws:s3:::b/*'}]}]
+          eq(evaluate_request('s3:DeleteObject','arn:aws:s3:::b/a',p), 'ExplicitDeny')
+          eq(evaluate_request('s3:DeleteObject','arn:aws:s3:::b/a',p[::-1]), 'ExplicitDeny')
+      - name: case e listas
+        code: |
+          p = [{'Statement':[{'Effect':'Allow','Action':['s3:PutObject','S3:GET?BJECT'],'Resource':['arn:aws:s3:::b/A','arn:aws:s3:::b/B']}]}]
+          eq(evaluate_request('s3:GetObject','arn:aws:s3:::b/A',p), 'Allow')
+          eq(evaluate_request('s3:GetObject','arn:aws:s3:::b/a',p), 'ImplicitDeny')
+      - name: recurso nao corresponde ao deny
+        code: |
+          eq(evaluate_request('s3:GetObject','arn:aws:s3:::public/a',[{'Statement':[{'Effect':'Deny','Action':'*','Resource':'arn:aws:s3:::secret/*'}, {'Effect':'Allow','Action':'s3:GetObject','Resource':'*'}]}]), 'Allow')
+      - name: colchetes literais e correspondencia completa
+        code: |
+          p = [{'Statement':{'Effect':'Allow','Action':'s3:GetObject','Resource':'arn:aws:s3:::b/[ab]'}}]
+          eq(evaluate_request('s3:GetObject','arn:aws:s3:::b/a',p), 'ImplicitDeny')
+          eq(evaluate_request('s3:GetObject','arn:aws:s3:::b/[ab]',p), 'Allow')
+          eq(evaluate_request('s3:GetObjectX','arn:aws:s3:::b/[ab]',p), 'ImplicitDeny')
+      - name: estrela vazia e caminhos
+        code: |
+          p = [{'Statement':{'Effect':'Allow','Action':'s3:*','Resource':'arn:aws:s3:::b/*'}}]
+          eq(evaluate_request('s3:GetObject','arn:aws:s3:::b/',p), 'Allow')
+          eq(evaluate_request('s3:GetObject','arn:aws:s3:::b/a/b',p), 'Allow')
+      - name: listas vazias
+        code: |
+          eq(evaluate_request('s3:GetObject','x',[{'Statement':{'Effect':'Allow','Action':[],'Resource':'*'}}]), 'ImplicitDeny')
+          eq(evaluate_request('s3:GetObject','x',[{'Statement':{'Effect':'Deny','Action':'*','Resource':[]}}]), 'ImplicitDeny')
+    hints:
+      - "Escape caracteres literais antes de montar a expressao regular; fnmatch aceita colchetes como padroes."
+      - "Nao retorne no primeiro Allow: um Deny pode aparecer depois."
+      - "Normalize apenas Action; Resource continua sensivel a maiusculas."
+    explain: |
+      Avalie a conjuncao Action/Resource por statement e a precedencia global entre statements.
+      Um deny que corresponde apenas a acao nao basta. O subconjunto didatico nao reproduz a
+      avaliacao completa do IAM. Follow-ups: Conditions, limites de permissoes e acesso cross-account.
+
+  - id: aws.athena-cost
+    title: Estimate Athena scan cost and layout savings
+    engine: python
+    level: easy
+    companies: [Amazon, Airbnb]
+    tags: [Amazon Athena, cloud cost, parquet]
+    minutes: 20
+    prompt: |
+      Implement `athena_cost(before, after, price_per_tb, minimum_mb=10, mb_bytes=1000000, tb_bytes=1000000000000)`.
+      Before and after are equally sized lists of nonnegative integer bytes scanned by successful,
+      billable SELECT queries before and after a columnar, partitioned redesign. A zero-byte entry is
+      still a billable SELECT in this model, not DDL or a failed query. Lists may be empty.
+
+      Athena scan billing rounds each query UP to a whole MB with a 10 MB minimum; these units and
+      the minimum are configurable here. Use `max(minimum_mb, ceil(bytes / mb_bytes)) * mb_bytes`
+      independently for each query and layout. Sum billable bytes, divide by tb_bytes and multiply
+      by price_per_tb. Prices are nonnegative; unit sizes are positive integers and minimum_mb is
+      a nonnegative integer. Decimal unit defaults are exercise conventions, not a regional quote.
+
+      Savings are old cost minus new cost; savings_pct is 100 * savings / old cost, or 0 if old cost
+      is zero. Negative savings are valid. Use Decimal(str(price_per_tb)) and ROUND_HALF_UP;
+      round money to SIX decimals and percentage to TWO, only after computing unrounded totals.
+      Return floats, without requiring trailing zeroes.
+
+      **Output:** dict with `before_cost`, `after_cost`, `savings`, `savings_pct`.
+    starter: |
+      def athena_cost(before, after, price_per_tb, minimum_mb=10, mb_bytes=1000000, tb_bytes=1000000000000):
+          pass
+    solution: |
+      from decimal import Decimal, ROUND_HALF_UP
+
+      def athena_cost(before, after, price_per_tb, minimum_mb=10, mb_bytes=1000000, tb_bytes=1000000000000):
+          def cost(values):
+              billed = sum(max(minimum_mb, (b + mb_bytes - 1) // mb_bytes) * mb_bytes for b in values)
+              return Decimal(billed) * Decimal(str(price_per_tb)) / Decimal(tb_bytes)
+          def rounded(value, places):
+              return float(value.quantize(Decimal(places), rounding=ROUND_HALF_UP))
+          old, new = cost(before), cost(after)
+          saved = old - new
+          pct = saved * 100 / old if old else Decimal(0)
+          return {'before_cost': rounded(old, '0.000001'), 'after_cost': rounded(new, '0.000001'),
+                  'savings': rounded(saved, '0.000001'), 'savings_pct': rounded(pct, '0.01')}
+    tests:
+      - name: vazio
+        code: |
+          eq(athena_cost([], [], 5), {'before_cost':0.0,'after_cost':0.0,'savings':0.0,'savings_pct':0.0})
+      - name: minimo por consulta inclusive zero
+        code: |
+          eq(athena_cost([0,1], [0,0], 5), {'before_cost':0.0001,'after_cost':0.0001,'savings':0.0,'savings_pct':0.0})
+      - name: teto acima do minimo
+        code: |
+          eq(athena_cost([10000001], [10000000], 5), {'before_cost':0.000055,'after_cost':0.00005,'savings':0.000005,'savings_pct':9.09})
+      - name: economia de layout
+        code: |
+          eq(athena_cost([1000000000000], [100000000000], 5), {'before_cost':5.0,'after_cost':0.5,'savings':4.5,'savings_pct':90.0})
+      - name: parametros e economia negativa
+        code: |
+          eq(athena_cost([11,21], [41,21], 2, 2, 10, 100), {'before_cost':1.0,'after_cost':1.6,'savings':-0.6,'savings_pct':-60.0})
+      - name: preco zero
+        code: |
+          eq(athena_cost([999999999], [0], 0), {'before_cost':0.0,'after_cost':0.0,'savings':0.0,'savings_pct':0.0})
+      - name: half up e soma antes de arredondar
+        code: |
+          eq(athena_cost([1,1,1], [0,0,0], '0.0000005', 0, 1, 1), {'before_cost':0.000002,'after_cost':0.0,'savings':0.000002,'savings_pct':100.0})
+    hints:
+      - "Aplique minimo e teto por consulta, nao ao total de bytes."
+      - "Calcule a porcentagem com custos ainda nao arredondados."
+    explain: |
+      A poda reduz particoes; Parquet reduz colunas lidas. A economia pode desaparecer quando muitas
+      consultas atingem o minimo. Decimal evita ambiguidades de arredondamento monetario.
+      Follow-ups: custos de S3, resultados, capacidade provisionada e limites de bytes por workgroup.
+
+  - id: aws.s3-lifecycle-plan
+    title: Choose storage classes without early-deletion commitments
+    engine: python
+    level: medium
+    companies: [Amazon, Netflix]
+    tags: [Amazon S3, lifecycle, cloud cost]
+    minutes: 25
+    prompt: |
+      Implement `lifecycle_plan(objects, prices)`. Every object is currently in S3 STANDARD and has
+      unique `id`, nonnegative integer `age_days`, integer `retain_until_day >= age_days`, positive
+      `size_gb` (at least 0.001), and `access` in `hot`, `infrequent`, `archive`. Prices maps STANDARD,
+      STANDARD_IA, GLACIER, DEEP_ARCHIVE to nonnegative monthly per-GB prices. Inputs are valid.
+
+      Apply this company's conservative eligibility policy (not universal S3 transition rules):
+      STANDARD is always eligible. STANDARD_IA also requires non-hot access, age >= 30, and at
+      least 30 remaining retention days. GLACIER (Flexible Retrieval) requires archive access,
+      age >= 90, and at least 90 remaining days. DEEP_ARCHIVE requires archive access, age >= 180,
+      and at least 180 remaining days. Archive objects tolerate restore delays. Remaining days
+      equals retain_until_day - age_days. The 30/90/180 remaining-day tests avoid the minimum
+      storage-duration commitments of those classes after today's transition; object age does
+      NOT satisfy a new class's commitment. Early deletion is possible in AWS but can incur charges.
+
+      Pick the eligible class with the lowest supplied price; ties prefer, in order, STANDARD,
+      STANDARD_IA, GLACIER, DEEP_ARCHIVE. Estimate monthly storage run-rate as size_gb * class price,
+      without prorating for retention. Ignore retrieval, requests, metadata overhead, taxes and
+      transition fees. This is a storage-only model, not a full lifecycle bill.
+      Use Decimal(str(value)); round only the final sum to 2 decimals with ROUND_HALF_UP.
+
+      **Output:** `(assignments, monthly_cost)` where assignments is a list of `(id, class)` tuples
+      in input order and monthly_cost is a float. Empty input returns `([], 0.0)`. Do not mutate inputs.
+    starter: |
+      def lifecycle_plan(objects, prices):
+          pass
+    solution: |
+      from decimal import Decimal, ROUND_HALF_UP
+
+      def lifecycle_plan(objects, prices):
+          assignments, total = [], Decimal(0)
+          for obj in objects:
+              remaining = obj['retain_until_day'] - obj['age_days']
+              candidates = ['STANDARD']
+              if obj['access'] != 'hot' and obj['age_days'] >= 30 and remaining >= 30:
+                  candidates.append('STANDARD_IA')
+              if obj['access'] == 'archive':
+                  for name, days in [('GLACIER', 90), ('DEEP_ARCHIVE', 180)]:
+                      if obj['age_days'] >= days and remaining >= days:
+                          candidates.append(name)
+              chosen = min(candidates, key=lambda name: Decimal(str(prices[name])))
+              assignments.append((obj['id'], chosen))
+              total += Decimal(str(obj['size_gb'])) * Decimal(str(prices[chosen]))
+          return assignments, float(total.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP))
+    tests:
+      - name: vazio
+        code: |
+          eq(lifecycle_plan([], {'STANDARD':.03,'STANDARD_IA':.02,'GLACIER':.01,'DEEP_ARCHIVE':.005}), ([],0.0))
+      - name: acesso quente e idade baixa
+        code: |
+          p = {'STANDARD':.03,'STANDARD_IA':.02,'GLACIER':.01,'DEEP_ARCHIVE':.005}
+          eq(lifecycle_plan([{'id':'h','age_days':300,'retain_until_day':900,'size_gb':100,'access':'hot'}, {'id':'n','age_days':29,'retain_until_day':900,'size_gb':100,'access':'archive'}], p), ([('h','STANDARD'),('n','STANDARD')],6.0))
+      - name: fronteiras inclusivas
+        code: |
+          p = {'STANDARD':.03,'STANDARD_IA':.02,'GLACIER':.01,'DEEP_ARCHIVE':.005}
+          rows = [{'id':str(d),'age_days':d,'retain_until_day':2*d,'size_gb':100,'access':'archive'} for d in [30,90,180]]
+          eq(lifecycle_plan(rows,p), ([('30','STANDARD_IA'),('90','GLACIER'),('180','DEEP_ARCHIVE')],3.5))
+      - name: objeto antigo com pouca retencao restante
+        code: |
+          p = {'STANDARD':.03,'STANDARD_IA':.02,'GLACIER':.01,'DEEP_ARCHIVE':.005}
+          rows = [{'id':str(r),'age_days':400,'retain_until_day':400+r,'size_gb':100,'access':'archive'} for r in [29,89,179]]
+          eq(lifecycle_plan(rows,p), ([('29','STANDARD'),('89','STANDARD_IA'),('179','GLACIER')],6.0))
+      - name: preco fornecido supera ordem de classes
+        code: |
+          eq(lifecycle_plan([{'id':'a','age_days':200,'retain_until_day':500,'size_gb':100,'access':'archive'}], {'STANDARD':.01,'STANDARD_IA':.02,'GLACIER':.03,'DEEP_ARCHIVE':.04}), ([('a','STANDARD')],1.0))
+      - name: empate e classe nao permitida
+        code: |
+          p = {'STANDARD':.02,'STANDARD_IA':.01,'GLACIER':0,'DEEP_ARCHIVE':0}
+          eq(lifecycle_plan([{'id':'i','age_days':200,'retain_until_day':500,'size_gb':100,'access':'infrequent'}],p), ([('i','STANDARD_IA')],1.0))
+          eq(lifecycle_plan([{'id':'a','age_days':200,'retain_until_day':500,'size_gb':100,'access':'archive'}],dict.fromkeys(p,.01)), ([('a','STANDARD')],1.0))
+      - name: arredondamento final e nao altera entrada
+        code: |
+          rows = [{'id':i,'age_days':0,'retain_until_day':0,'size_gb':.5,'access':'hot'} for i in [1,2,3]]
+          eq(lifecycle_plan(rows,dict.fromkeys(['STANDARD','STANDARD_IA','GLACIER','DEEP_ARCHIVE'],.01)), ([(1,'STANDARD'),(2,'STANDARD'),(3,'STANDARD')],.02))
+          eq(rows[0], {'id':1,'age_days':0,'retain_until_day':0,'size_gb':.5,'access':'hot'})
+    hints:
+      - "Filtre classes elegiveis antes de comparar precos."
+      - "Conte a permanencia futura desde a transicao, nao desde a criacao do objeto."
+    explain: |
+      Separe politica interna, restricoes de acesso e compromisso de cobranca. Idade minima da
+      politica e permanencia na classe sao conceitos distintos. O menor preco por GB pode perder
+      ao incluir restauracoes e requisicoes. Follow-up: Intelligent-Tiering, objetos pequenos e versoes antigas.
+
+  - id: aws.glue-schema-merge
+    title: Merge sampled JSON schemas and flag incompatible types
+    engine: python
+    level: medium
+    companies: [Amazon, Databricks]
+    tags: [AWS Glue, schema evolution, recursion, json]
+    minutes: 35
+    prompt: |
+      Implement `merge_schemas(samples)`, where samples is a list of JSON-object dictionaries.
+      Values are null, booleans, signed 64-bit integers, finite floats, strings, or nested objects;
+      arrays are out of scope. Field names are nonempty and contain no dots. Do not mutate samples.
+      This is a deterministic crawler-inspired contract, not a claim about Glue's exact inference algorithm.
+
+      Infer each field across samples: bool -> boolean; signed 32-bit integer -> int; other integer
+      -> bigint; float -> double; str -> string; dict -> struct. Numeric types widen int -> bigint ->
+      double without a breaking change. Null/missing values do not compete with concrete types.
+      Only null/missing observations yield type null. Distinct nonnumeric types, or numeric versus
+      nonnumeric types, yield string and report that field path as breaking (even if one type is string).
+      Boolean is not numeric. For struct/scalar conflict, report only the parent path and do not infer children.
+
+      A field is nullable if absent or null in any sample at that struct level. For a surviving struct,
+      infer children only across the non-null dictionaries observed for it; a null/missing parent makes
+      the parent nullable, not all its children. A newly appearing field is nullable if earlier samples
+      lacked it. Missing fields are additive nullability, not breaking changes in this contract.
+
+      **Output:** `{'schema': fields, 'breaking': paths}`. Fields maps names to nodes
+      `{'type': TYPE, 'nullable': BOOL}`; struct nodes additionally contain `fields` recursively.
+      Insert field names alphabetically at every level. Paths are unique dot-separated incompatible
+      field paths sorted alphabetically. Empty input yields `{'schema': {}, 'breaking': []}`.
+    starter: |
+      def merge_schemas(samples):
+          pass
+    solution: |
+      def merge_schemas(samples):
+          breaking = []
+          numeric = ['int', 'bigint', 'double']
+          def kind(value):
+              if isinstance(value, bool):
+                  return 'boolean'
+              if isinstance(value, int):
+                  return 'int' if -(2**31) <= value < 2**31 else 'bigint'
+              if isinstance(value, float):
+                  return 'double'
+              return 'struct' if isinstance(value, dict) else 'string'
+          def fields(rows, prefix):
+              result = {}
+              names = sorted({name for row in rows for name in row})
+              for name in names:
+                  values = [row.get(name) for row in rows]
+                  actual = [v for v in values if v is not None]
+                  kinds = {kind(v) for v in actual}
+                  path = prefix + name
+                  if not kinds:
+                      typ = 'null'
+                  elif kinds <= set(numeric):
+                      typ = max(kinds, key=numeric.index)
+                  elif len(kinds) == 1:
+                      typ = next(iter(kinds))
+                  else:
+                      typ = 'string'
+                      breaking.append(path)
+                  node = {'type': typ, 'nullable': len(actual) < len(rows)}
+                  if typ == 'struct':
+                      node['fields'] = fields(actual, path + '.')
+                  result[name] = node
+              return result
+          schema = fields(samples, '')
+          return {'schema': schema, 'breaking': sorted(breaking)}
+    tests:
+      - name: amostras vazias
+        code: |
+          eq(merge_schemas([]), {'schema':{},'breaking':[]})
+          eq(merge_schemas([{},{}]), {'schema':{},'breaking':[]})
+      - name: widening e limites de int
+        code: |
+          eq(merge_schemas([{'a':-2147483648,'b':2147483647,'c':2147483648}, {'a':2147483648,'b':1.5,'c':-2147483649}]), {'schema':{'a':{'type':'bigint','nullable':False},'b':{'type':'double','nullable':False},'c':{'type':'bigint','nullable':False}},'breaking':[]})
+      - name: novas colunas e null
+        code: |
+          eq(merge_schemas([{'a':None}, {'a':3,'b':'x','z':None}]), {'schema':{'a':{'type':'int','nullable':True},'b':{'type':'string','nullable':True},'z':{'type':'null','nullable':True}},'breaking':[]})
+      - name: boolean nao e int
+        code: |
+          eq(merge_schemas([{'a':True,'b':'1'}, {'a':1,'b':2}]), {'schema':{'a':{'type':'string','nullable':False},'b':{'type':'string','nullable':False}},'breaking':['a','b']})
+      - name: struct com campo novo
+        code: |
+          eq(merge_schemas([{'s':{'x':1}}, {'s':{'x':2.5,'y':False}}, {}]), {'schema':{'s':{'type':'struct','nullable':True,'fields':{'x':{'type':'double','nullable':False},'y':{'type':'boolean','nullable':True}}}},'breaking':[]})
+      - name: conflito pai e filho
+        code: |
+          eq(merge_schemas([{'s':{'x':1},'a':{'b':1}}, {'s':'text','a':{'b':False}}]), {'schema':{'a':{'type':'struct','nullable':False,'fields':{'b':{'type':'string','nullable':False}}},'s':{'type':'string','nullable':False}},'breaking':['a.b','s']})
+      - name: struct vazio ordem e imutabilidade
+        code: |
+          rows = [{'z':{},'a':True}, {'z':None,'a':False}]
+          result = merge_schemas(rows)
+          eq(result, {'schema':{'a':{'type':'boolean','nullable':False},'z':{'type':'struct','nullable':True,'fields':{}}},'breaking':[]})
+          eq(list(result['schema']), ['a','z'])
+          eq(rows, [{'z':{},'a':True}, {'z':None,'a':False}])
+    hints:
+      - "Verifique bool antes de int: isinstance(True, int) retorna True."
+      - "Agrupe valores por campo e recorra apenas quando todos os tipos concretos forem structs."
+      - "Guarde o caminho do conflito; null sozinho nao deve forcar string."
+    explain: |
+      A inferencia combina evidencias sem depender da ordem das amostras. Ausencia vira nullability;
+      conflitos de representacao viram alertas. A regra de string preserva um schema descritivo, mas
+      nao converte os dados fisicos. Follow-ups: arrays, compatibilidade com schema anterior e impedir
+      que crawlers sobrescrevam contratos curados no Glue Catalog.
+
+  - id: aws.cloudtrail-access-denied
+    title: Detect rolling-hour CloudTrail denial bursts
+    engine: sql
+    level: medium
+    companies: [Amazon, Databricks]
+    tags: [AWS CloudTrail, window functions, time window, tie-breaking]
+    minutes: 30
+    tables: [events]  # The app requires a built-in table; the exercise uses only its setup fixture.
+    setup: |
+      CREATE TABLE cloudtrail_events AS SELECT * FROM (VALUES
+        ('e1', TIMESTAMP '2026-06-01 09:00:00', 'role/analyst', 's3.amazonaws.com', 'GetObject', 'AccessDenied'),
+        ('e2', TIMESTAMP '2026-06-01 09:30:00', 'role/analyst', 's3.amazonaws.com', 'PutObject', 'AccessDenied'),
+        ('e3', TIMESTAMP '2026-06-01 10:00:00', 'role/analyst', 's3.amazonaws.com', 'GetObject', 'AccessDenied'),
+        ('e4', TIMESTAMP '2026-06-01 10:00:00', 'role/analyst', 's3.amazonaws.com', 'PutObject', 'AccessDenied'),
+        ('e5', TIMESTAMP '2026-06-01 10:00:01', 'role/analyst', 's3.amazonaws.com', 'PutObject', 'AccessDenied'),
+        ('e6', TIMESTAMP '2026-06-01 10:10:00', 'role/analyst', 's3.amazonaws.com', 'GetObject', NULL),
+        ('e7', TIMESTAMP '2026-06-01 10:15:00', 'role/analyst', 's3.amazonaws.com', 'GetObject', 'ThrottlingException'),
+        ('e8', TIMESTAMP '2026-06-01 11:30:00', 'role/analyst', 's3.amazonaws.com', 'GetObject', 'AccessDenied'),
+        ('e9', TIMESTAMP '2026-06-01 09:40:00', 'role/etl', 'glue.amazonaws.com', 'GetTable', 'AccessDenied'),
+        ('e10', TIMESTAMP '2026-06-01 09:50:00', 'role/etl', 'glue.amazonaws.com', 'GetTable', 'AccessDenied'),
+        ('e11', TIMESTAMP '2026-06-01 10:00:00', 'role/etl', 's3.amazonaws.com', 'GetObject', 'AccessDenied'),
+        ('e12', TIMESTAMP '2026-06-01 10:00:00', NULL, 's3.amazonaws.com', 'GetObject', 'AccessDenied'),
+        ('e13', TIMESTAMP '2026-06-01 10:00:00', 'role/other', 's3.amazonaws.com', 'GetObject', 'AccessDeniedException')
+      ) AS v(eventID, eventTime, userIdentity_arn, eventSource, eventName, errorCode);
+    prompt: |
+      Analyze `cloudtrail_events`, a normalized CloudTrail-like fixture. `userIdentity_arn` is the
+      flattened userIdentity.arn, shortened here for readability; eventID is unique and times are UTC.
+      Count only exact errorCode = 'AccessDenied' and non-null principals. Other AWS denial codes
+      are deliberately outside this detector's scope.
+
+      At EACH distinct denial timestamp t for EACH principal, evaluate the inclusive sliding window
+      `[t - INTERVAL '1 hour', t]`. Emit windows with strictly more than 2 denials. Multiple events at
+      t belong to the same output window. Determine the most denied action inside that same window;
+      action is `eventSource || ':' || eventName`, and ties go to the alphabetically smallest action.
+      Use window functions for the rolling count and action ranking.
+
+      **Output:** `principal`, `window_end`, `denied_count`, `top_action`, `top_action_count`,
+      ordered by principal ascending, then window_end ascending. Counts are integers.
+    starter: |
+      SELECT userIdentity_arn AS principal, COUNT(*) AS denied_count
+      FROM cloudtrail_events GROUP BY userIdentity_arn;
+    solution: |
+      WITH denied AS (
+        SELECT *, eventSource || ':' || eventName AS action
+        FROM cloudtrail_events WHERE errorCode = 'AccessDenied' AND userIdentity_arn IS NOT NULL
+      ), rolling AS (
+        SELECT userIdentity_arn AS principal, eventTime AS window_end,
+          COUNT(*) OVER (PARTITION BY userIdentity_arn ORDER BY eventTime
+            RANGE BETWEEN INTERVAL '1 hour' PRECEDING AND CURRENT ROW) AS denied_count
+        FROM denied
+      ), anchors AS (
+        SELECT DISTINCT principal, window_end, denied_count FROM rolling WHERE denied_count > 2
+      ), action_counts AS (
+        SELECT a.principal, a.window_end, a.denied_count, d.action, COUNT(*) AS n
+        FROM anchors a JOIN denied d ON d.userIdentity_arn = a.principal
+          AND d.eventTime BETWEEN a.window_end - INTERVAL '1 hour' AND a.window_end
+        GROUP BY a.principal, a.window_end, a.denied_count, d.action
+      )
+      SELECT principal, window_end, denied_count, action AS top_action, n AS top_action_count
+      FROM action_counts
+      QUALIFY ROW_NUMBER() OVER (PARTITION BY principal, window_end ORDER BY n DESC, action) = 1
+      ORDER BY principal, window_end;
+    check: {mode: result, ordered: true}
+    hints:
+      - "RANGE usa tempo e inclui peers; ROWS conta linhas e nao representa uma hora."
+      - "Deduplicate os pontos de avaliacao antes de juntar os eventos para contar acoes."
+      - "O ranking precisa usar apenas as acoes da janela correspondente."
+    explain: |
+      A janela e movel, nao uma hora de calendario. Primeiro calcule a contagem temporal, depois
+      resuma acoes em cada janela elegivel. Peers podem multiplicar o join se nao forem eliminados.
+      Follow-ups: deduplicacao por eventID, atraso de entrega e identidade de sessao versus role emissora.
+
+  - id: aws.s3-access-hot-prefixes
+    title: Measure S3 prefix request pressure and errors
+    engine: sql
+    level: medium
+    companies: [Amazon, Netflix]
+    tags: [Amazon S3, log processing, conditional aggregation, metrics]
+    minutes: 25
+    tables: [events]  # The app requires a built-in table; the exercise uses only its setup fixture.
+    setup: |
+      CREATE TABLE s3_access_logs AS SELECT * FROM (VALUES
+        ('seed1', TIMESTAMP '2026-06-01 12:00:00.100', 'lake', 'sales/a.parquet', 'REST.GET.OBJECT', 200),
+        ('seed2', TIMESTAMP '2026-06-01 12:00:00.900', 'lake', 'sales/b.parquet', 'REST.HEAD.OBJECT', 503),
+        ('seed3', TIMESTAMP '2026-06-01 12:00:01', 'lake', 'sales/c.parquet', 'REST.GET.OBJECT', 200),
+        ('seed4', TIMESTAMP '2026-06-01 12:00:00', 'lake', 'root.txt', 'REST.PUT.OBJECT', 403),
+        ('seed5', TIMESTAMP '2026-06-01 12:00:00', 'lake', 'sales/x', 'REST.POST.UPLOADS', 200),
+        ('seed6', TIMESTAMP '2026-06-01 12:00:00', 'other', 'sales/x', 'REST.GET.OBJECT', 200),
+        ('seed7', TIMESTAMP '2026-06-01 12:00:00', 'lake', NULL, 'REST.GET.BUCKET', 200)
+      ) AS v(request_id, request_time, bucket, key, operation, http_status);
+      -- Deterministic local burst: one row per actual request, no sampled/weighted counts.
+      INSERT INTO s3_access_logs
+      SELECT 'r' || i, TIMESTAMP '2026-06-01 12:00:00.500', 'lake', 'sales/f' || i,
+             'REST.GET.OBJECT', CASE WHEN i < 438 THEN 404 ELSE 200 END
+      FROM range(4398) AS r(i);
+      INSERT INTO s3_access_logs
+      SELECT 'w' || i, TIMESTAMP '2026-06-01 12:00:00.200', 'lake', 'uploads/f' || i,
+             CASE WHEN i % 2 = 0 THEN 'REST.PUT.OBJECT' ELSE 'REST.DELETE.OBJECT' END,
+             CASE WHEN i < 28 THEN 503 ELSE 200 END
+      FROM range(2800) AS r(i);
+    prompt: |
+      `s3_access_logs` contains parsed S3 server access log fields (snake_case aliases); each row is
+      one request, keys are already URL-decoded, and times are UTC. No network access is needed.
+      Keep ONLY GET/HEAD object operations (`REST.GET.OBJECT`, `REST.HEAD.OBJECT`) as read and
+      PUT/COPY/DELETE object operations (`REST.PUT.OBJECT`, `REST.COPY.OBJECT`, `REST.DELETE.OBJECT`)
+      as write. Ignore other operations and null keys. Group by bucket, second (truncate time),
+      first key segment INCLUDING its trailing slash, and request class. Keys without slash use
+      prefix '(root)'. These logical prefixes are a monitoring proxy, not S3's internal partition map.
+
+      AWS guidance is at least 5,500 GET/HEAD and 3,500 PUT/COPY/POST/DELETE requests/s per partitioned
+      prefix, with gradual scaling. These are guidance levels, NOT hard caps. This fixture's metric
+      excludes POST operations. Flag near_guidance when count >= 80% of the class's guidance.
+      Count errors as http_status >= 400; include failed requests in the denominator and request count.
+      Emit ALL observed groups, including those below the guidance; do not synthesize empty seconds.
+
+      **Output:** `bucket`, `second`, `prefix`, `request_class`, `requests`, `error_rate_pct`
+      (100 * errors / requests, rounded to 2 decimals), `near_guidance` (boolean).
+      Order by bucket, second, prefix, request_class, all ascending.
+    starter: |
+      SELECT bucket, COUNT(*) AS requests FROM s3_access_logs GROUP BY bucket;
+    solution: |
+      WITH classified AS (
+        SELECT bucket, DATE_TRUNC('second', request_time) AS second,
+          CASE WHEN STRPOS(key, '/') = 0 THEN '(root)'
+               ELSE SPLIT_PART(key, '/', 1) || '/' END AS prefix,
+          CASE WHEN operation IN ('REST.GET.OBJECT', 'REST.HEAD.OBJECT') THEN 'read' ELSE 'write' END AS request_class,
+          http_status
+        FROM s3_access_logs WHERE key IS NOT NULL AND operation IN
+          ('REST.GET.OBJECT','REST.HEAD.OBJECT','REST.PUT.OBJECT','REST.COPY.OBJECT','REST.DELETE.OBJECT')
+      )
+      SELECT bucket, second, prefix, request_class, COUNT(*) AS requests,
+        ROUND(100.0 * SUM(CASE WHEN http_status >= 400 THEN 1 ELSE 0 END) / COUNT(*), 2) AS error_rate_pct,
+        COUNT(*) >= 0.8 * CASE WHEN request_class = 'read' THEN 5500 ELSE 3500 END AS near_guidance
+      FROM classified GROUP BY bucket, second, prefix, request_class
+      ORDER BY bucket, second, prefix, request_class;
+    check: {mode: result, ordered: true}
+    hints:
+      - "Nao misture operacoes de leitura e escrita no mesmo limite."
+      - "Inclua falhas no denominador e preserve bucket na chave de agrupamento."
+    explain: |
+      Uma media por minuto esconde rajadas por segundo. A porcentagem deve usar todas as requisicoes
+      da classe, inclusive erros. Logs reais sao entregues em best effort e podem atrasar; complemente
+      com metricas operacionais. Follow-ups: 503 Slow Down, backoff e distribuicao entre prefixos.
+
+  - id: aws.athena-partition-pruning
+    title: Estimate scanned Glue partitions and Athena cost
+    engine: sql
+    level: hard
+    companies: [Amazon, Airbnb, Databricks]
+    tags: [Amazon Athena, AWS Glue, partitions, interval overlap, cloud cost]
+    minutes: 35
+    tables: [events]  # The app requires a built-in table; the exercise uses only its setup fixture.
+    setup: |
+      CREATE TABLE glue_partitions AS SELECT * FROM (VALUES
+        ('2026-06-01','23','s3://lake/events/dt=2026-06-01/hour=23/',1000000000000::BIGINT),
+        ('2026-06-02','00','s3://lake/events/dt=2026-06-02/hour=00/',2000000000000::BIGINT),
+        ('2026-06-02','01','s3://lake/events/dt=2026-06-02/hour=01/',3000000000000::BIGINT),
+        ('2026-06-02','03','s3://lake/events/dt=2026-06-02/hour=03/',10000001::BIGINT),
+        ('2026-06-02','04','s3://lake/events/dt=2026-06-02/hour=04/',0::BIGINT)
+      ) AS v(dt, hour, location, bytes);
+      CREATE TABLE query_ranges AS SELECT * FROM (VALUES
+        ('q1',TIMESTAMP '2026-06-01 23:30:00',TIMESTAMP '2026-06-02 01:00:00',TRUE,5.0),
+        ('q2',TIMESTAMP '2026-06-02 00:00:00',TIMESTAMP '2026-06-02 01:00:00',FALSE,5.0),
+        ('q3',TIMESTAMP '2026-06-02 02:00:00',TIMESTAMP '2026-06-02 03:00:00',TRUE,5.0),
+        ('q4',TIMESTAMP '2026-06-02 03:59:00',TIMESTAMP '2026-06-02 04:01:00',TRUE,5.0),
+        ('q5',TIMESTAMP '2026-06-02 04:00:00',TIMESTAMP '2026-06-02 05:00:00',TRUE,5.0),
+        ('q6',TIMESTAMP '2026-06-02 01:00:00',TIMESTAMP '2026-06-02 01:00:01',TRUE,7.0)
+      ) AS v(query_id, start_ts, end_ts, uses_partition_predicate, price_per_tb);
+    prompt: |
+      Model a Hive table with catalog partitions `glue_partitions(dt, hour, location, bytes)` and
+      planned successful SELECTs in `query_ranges`. dt/hour are zero-padded strings; each unique
+      location covers one UTC hour starting at `CAST(dt || ' ' || hour || ':00:00' AS TIMESTAMP)`.
+      All query ranges are nonempty and half-open [start_ts, end_ts).
+
+      If uses_partition_predicate is true, the query includes dt/hour predicates selecting exactly
+      the partitions whose hour interval overlaps its timestamp range. If false, it filters only
+      an unpartitioned event timestamp column: assume ALL catalog partitions are scanned. For Hive,
+      Athena does not infer the relationship between that column and partition keys automatically.
+      Scan every byte in each selected partition, even for partial-hour overlap. Ignore column and
+      row-group skipping. Missing catalog hours contribute nothing; keep queries selecting nothing.
+
+      Bill each query at max(10, ceil(total_bytes / 1000000)) MB, including zero-byte SELECTs in
+      this simplified billing model. Cost is billable_bytes / 1000000000000 * price_per_tb. Do NOT
+      apply the minimum or rounding per partition. Prices are supplied examples, not regional quotes.
+
+      **Output:** `query_id`, `locations` (lexically sorted URIs joined with ','; empty string if none),
+      `partition_count`, `scanned_bytes`, `billable_bytes`, `cost_usd` (rounded to 6 decimals).
+      Order by query_id ascending. All counts and byte columns must be integers.
+    starter: |
+      SELECT query_id, 0 AS scanned_bytes FROM query_ranges ORDER BY query_id;
+    solution: |
+      WITH partitions AS (
+        SELECT *, CAST(dt || ' ' || hour || ':00:00' AS TIMESTAMP) AS hour_start FROM glue_partitions
+      ), totals AS (
+        SELECT q.query_id, q.price_per_tb,
+          COALESCE(STRING_AGG(p.location, ',' ORDER BY p.location), '') AS locations,
+          COUNT(p.location) AS partition_count, COALESCE(SUM(p.bytes), 0)::BIGINT AS scanned_bytes
+        FROM query_ranges q LEFT JOIN partitions p ON NOT q.uses_partition_predicate
+          OR (p.hour_start < q.end_ts AND p.hour_start + INTERVAL '1 hour' > q.start_ts)
+        GROUP BY q.query_id, q.price_per_tb
+      ), billed AS (
+        SELECT *, (GREATEST(10, (scanned_bytes + 999999) // 1000000) * 1000000)::BIGINT AS billable_bytes
+        FROM totals
+      )
+      SELECT query_id, locations, partition_count, scanned_bytes, billable_bytes,
+        ROUND(billable_bytes / 1000000000000.0 * price_per_tb, 6) AS cost_usd
+      FROM billed ORDER BY query_id;
+    check: {mode: result, ordered: true}
+    hints:
+      - "Intervalos semiabertos sobrepoem quando inicioA < fimB e fimA > inicioB."
+      - "Use LEFT JOIN a partir das consultas para preservar aquelas sem particoes."
+      - "Some bytes antes de aplicar a cobranca minima por query."
+    explain: |
+      Filtrar event_time nao garante poda em tabelas Hive. O exercicio separa o filtro de linhas do
+      filtro de metadados e cobra por consulta, nao por arquivo. Uma particao vazia ainda aparece
+      na lista de locais; uma hora ausente nao aparece. Follow-ups: EXPLAIN, particoes projetadas,
+      Iceberg com transformacoes de particionamento e custos de SELECT *.
+
+  - id: aws.design-data-lake
+    title: Governed retail lake on S3 and Iceberg
+    engine: text
+    level: hard
+    companies: [Amazon, Airbnb, Databricks]
+    tags: [Amazon S3, AWS Glue, AWS Lake Formation, Amazon Athena, lakehouse, architecture]
+    minutes: 45
+    prompt: |
+      Design a retailer's AWS data lake for 2 TB/day of order CDC, inventory snapshots, and web events.
+      Retain seven years of financial facts, 90 days of identifiable clickstream, and allow 100 analysts
+      across merchandising, finance, and regional teams. Curated data must be available within one hour;
+      daily finance totals must reconcile by 06:00 UTC. Late order corrections arrive for seven days.
+      Use S3 raw/curated zones, Glue Catalog, Lake Formation, Athena, and an explicit Iceberg choice.
+      Address access restrictions by region and column, deletions, schema evolution, maintenance,
+      backfills, and scan/storage costs. Distinguish catalog metadata from physical data security.
+      No deployment or AWS account is required; state assumptions and do arithmetic locally.
+
+      **Output:** a 600-1,000 word design using the template's eight numbered sections, one ASCII
+      architecture, a capacity estimate, a cost formula with labeled assumptions, and explicit
+      recovery and governance decisions. There is no single required service topology.
+    template: |
+      ## 1. Requirements and assumptions
+      ## 2. Capacity and cost estimates
+      ## 3. Architecture
+      ## 4. Data model and storage
+      ## 5. Processing and publication
+      ## 6. Governance, quality, and monitoring
+      ## 7. Failures, deletion, and backfills
+      ## 8. Trade-offs and next experiments
+    rubric:
+      - Quantifies daily and retained volume and separates financial from clickstream retention.
+      - Draws ingestion, raw, processing, curated, catalog, governance, and query paths.
+      - Chooses Iceberg with an AWS-compatible catalog and explains transactions and snapshot visibility.
+      - Defines order/line keys, CDC ordering, deduplication, and seven-day corrections.
+      - Selects partitions and file sizes from access patterns without high-cardinality directory explosion.
+      - Separates crawler discovery from governed schema changes and handles incompatible records.
+      - Combines Lake Formation table/row/column controls with IAM, S3, KMS, and result-bucket protection.
+      - Provides reconciliation gates and measurable one-hour freshness and 06:00 finance alerts.
+      - Plans compaction, snapshot expiration, orphan cleanup, and privacy deletion across copies.
+      - Makes backfills deterministic and describes atomic publication and rollback boundaries.
+      - Models storage, scanned bytes, ETL, catalog, requests, and operational cost with workgroup controls.
+    reference: |
+      ## 1. Requirements and assumptions
+      I would clarify whether 2 TB means compressed landing bytes, which financial records must remain
+      identifiable, and whether regional isolation is a legal boundary or an analyst convenience. Assume
+      compressed input, one primary Region, hourly analytical freshness, and UTC finance closure. Seven
+      years applies to necessary financial facts, not every raw payload. Clickstream identifiers expire
+      after 90 days. Legal retention and deletion conflicts require an agreed data classification before
+      selecting storage policies. Each dataset has an owner and a documented correction window.
+
+      ## 2. Capacity and cost estimates
+      Input averages roughly 23 MB/s; a tenfold burst is about 230 MB/s. Ninety days at the full input
+      rate is 180 TB, while seven years would be approximately 5.11 PB before copies. That latter number
+      is an upper bound because only a financial subset needs long retention. I would estimate monthly
+      cost as retained GB times class price, plus query TB times scan price, transformation compute,
+      requests, catalog operations, and maintenance. If 1,000 daily queries each scan 20 GB, they scan
+      about 20 TB/day; the illustrative $5/TB assumption gives $100/day before other charges.
+
+      ## 3. Architecture
+      ```text
+      Orders CDC / inventory / web events
+                     |
+                     v
+      S3 raw + manifests -> Glue Spark validation -> S3 curated Iceberg
+                |                  |                        |
+                |             quarantine              Glue Catalog
+                |                                           |
+                +---- replay inputs                 Lake Formation
+                                                            |
+                                                     Athena -> results -> BI
+      ```
+      Raw manifests record source offsets, checksums, schema versions, and arrival times. Catalog and
+      governance services describe and authorize access; they are not another physical copy of the lake.
+      Pipeline execution roles and analyst roles are separate, with distinct Athena workgroups by team.
+
+      ## 4. Data model and storage
+      Curated orders use order_id and line_id with source version and deletion markers. Inventory uses
+      product, location, and snapshot time; clickstream uses event_id and event_time. I choose Iceberg
+      tables registered in Glue Catalog because corrections, transactional commits, schema evolution,
+      and snapshot reads matter. I would verify the selected Athena and Glue runtime capabilities before
+      enabling particular operations. Partition sales by business date, considering region only where
+      volumes justify it. Start with compressed Parquet files around 256 MB, then benchmark. Avoid one
+      partition per customer. Raw paths use ingestion date for dependable replay discovery.
+
+      ## 5. Processing and publication
+      Hourly jobs validate contracts, deduplicate event IDs, order CDC by source sequence, and merge
+      corrections into curated tables. Arrival time alone must not overwrite a newer business version.
+      Crawlers may discover raw datasets, but reviewed migrations control curated schemas. Additive
+      nullable columns are accepted through compatibility checks; incompatible types enter quarantine.
+      Publication uses the table format's commit mechanism after quality checks, so readers see a
+      committed snapshot rather than partially written output. A daily reconciliation compares source
+      manifests, order counts, refunds, and financial totals before certifying the finance snapshot.
+
+      ## 6. Governance, quality, and monitoring
+      Lake Formation grants table access with regional row filters and restricted personal columns for
+      supported query paths. IAM roles, S3 policies, and KMS permissions must prevent direct object
+      access from bypassing those controls. Encrypt and restrict Athena result locations too; a filtered
+      query can still create a sensitive export. Audit grants and access, test allowed and denied roles,
+      and monitor freshness, missing manifests, quarantine rates, reconciliation differences, and bytes
+      scanned per team. Alert before one-hour freshness is breached and escalate finance readiness risk
+      before 06:00, with owners and recovery runbooks.
+
+      ## 7. Failures, deletion, and backfills
+      Replay immutable input manifests into an isolated table version using pinned transformation code.
+      Validate affected dates before publishing; coordinate writers to avoid conflicting corrections.
+      Retain snapshots long enough for rollback, but schedule compaction, snapshot expiration, and orphan
+      cleanup with safe retention windows. Never apply blind S3 expiration to live Iceberg data files.
+      Privacy deletion removes current rows and addresses historical snapshots, raw identifiers, exports,
+      replicas, and backups under a documented deadline. Rollback cannot resurrect legally deleted data.
+      A regional recovery exercise must restore both objects and usable catalog metadata and permissions.
+
+      ## 8. Trade-offs and next experiments
+      Plain Parquet with Hive partitions is simpler for append-only data, but this workload benefits from
+      Iceberg's managed table history and corrections. Those benefits add maintenance and compatibility
+      obligations. I would benchmark pruning and merge cost on a seven-day correction workload, exercise
+      a failed commit, and test governance using actual analyst roles. Workgroup scan limits, partition
+      filters, and compact files control waste; lifecycle decisions must preserve query availability and
+      required restore times. Success means reproducible finance numbers and governed self-service,
+      rather than merely landing every source in S3.
+    hints:
+      - "Separe zona raw, tabela transacional e catalogo; cada um resolve um problema diferente."
+      - "Uma permissao no Lake Formation nao protege caminhos diretos ao S3 por si so."
+      - "Planeje expiracao de snapshots junto com exclusao de dados pessoais."
+    explain: |
+      O entrevistador procura contratos de dados, publicacao consistente e governanca aplicavel ao
+      caminho real de leitura. A armadilha e usar lifecycle para apagar arquivos ainda referenciados
+      por Iceberg. Follow-ups: conflitos de commit, compartilhamento cross-account e custo de MERGE.
+
+  - id: aws.design-kinesis-pipeline
+    title: Replayable clickstream with Kinesis and Flink
+    engine: text
+    level: hard
+    companies: [Amazon, Netflix, Uber]
+    tags: [Amazon Kinesis, Amazon MSK, Amazon Data Firehose, Amazon Managed Service for Apache Flink, streaming, idempotency]
+    minutes: 45
+    prompt: |
+      Design clickstream ingestion at 20,000 events/s average and 120,000 events/s peak, with 1,000
+      bytes/event (including the sizing overhead). Three independent consumers read every event.
+      Dashboards need one-minute aggregates within 30 seconds after the minute ends; durable raw
+      data must reach S3 within five minutes. Events may be duplicated, arrive 24 hours late, or be
+      replayed for seven days. Serve curated data in S3 and Redshift.
+
+      Choose Kinesis Data Streams or MSK, and justify Managed Service for Apache Flink and/or Firehose.
+      Even if choosing MSK, compare a provisioned Kinesis lower bound: 1,000 records/s AND 1 MB/s
+      writes per shard; 2 MB/s reads shared by standard consumers, or 2 MB/s per enhanced fan-out
+      consumer per shard. Use 1 MB = 1,000,000 bytes for arithmetic. Discuss hot keys and replay headroom.
+      Explicitly scope any exactly-once claim, identify sink commit boundaries, and propose monitoring.
+      Work offline; no provisioning or AWS credentials are needed.
+
+      **Output:** 600-1,000 words in the eight template sections, an ASCII architecture, numeric
+      standard/enhanced shard estimates, event identity, recovery procedure, and a cost model.
+    template: |
+      ## 1. Requirements and event semantics
+      ## 2. Throughput and cost estimates
+      ## 3. Architecture and service choice
+      ## 4. Keys, schemas, and storage
+      ## 5. Processing and delivery semantics
+      ## 6. Monitoring and SLOs
+      ## 7. Recovery and replay
+      ## 8. Trade-offs and next experiments
+    rubric:
+      - Computes 120 MB/s peak, 120 write shards, 180 standard-read shards, and 120 enhanced lower bound.
+      - Adds explicit headroom and explains why aggregate shard count cannot fix a hot partition key.
+      - Justifies Kinesis versus MSK using ecosystem, ordering, operations, and cost requirements.
+      - Distinguishes Flink stateful event-time processing from buffered Firehose delivery.
+      - Defines stable event IDs, schema versions, timestamps, and partition keys without assuming global ordering.
+      - Separates 30-second provisional dashboards from 24-hour late corrections.
+      - Scopes checkpoint consistency and describes duplicate-safe S3 and Redshift publication.
+      - Defines seven-day replay retention plus a longer-lived raw archive and versioned replay inputs.
+      - Monitors throttling, consumer lag, checkpoints, watermark delay, sink freshness, and quarantine.
+      - Handles partial producer failures, poison records, sink outages, and replay isolation.
+      - Models shard/fan-out or broker cost, Flink compute, delivery, storage, and warehouse load.
+    reference: |
+      ## 1. Requirements and event semantics
+      I would clarify whether the dashboard deadline applies to first visibility or finalized results.
+      With events arriving 24 hours late, I assume provisional one-minute aggregates within 30 seconds,
+      followed by explicit corrections. Raw delivery has a five-minute freshness objective. Seven-day
+      replay is a recovery requirement, while S3 retains raw input for 30 days in this proposal. Producers
+      assign a stable event_id before their first attempt; retries preserve it. A delivery acknowledgment
+      means durable ingestion, not that every downstream table is already updated.
+
+      ## 2. Throughput and cost estimates
+      Peak input is 120 MB/s. Record throughput needs 120 shards and write bytes also need 120. Three
+      standard consumers require 360 MB/s of shared reads, so the lower bound is 180 shards. Enhanced
+      fan-out needs only 120 by these limits because each consumer gets dedicated read capacity.
+      I would initially evaluate 240 provisioned shards with enhanced fan-out, giving twofold write
+      headroom, then load-test key skew and catch-up. Average raw volume is approximately 1.728 TB/day;
+      30 days is 51.84 TB before compression. Cost includes shard-hours, ingestion, fan-out consumers
+      and retrieval, Flink compute, delivery, S3 requests/storage, and Redshift compute. Regional unit
+      prices remain parameters rather than assuming fan-out is free.
+
+      ## 3. Architecture and service choice
+      ```text
+      SDK -> collectors -> Kinesis Data Streams
+                               |-> archive consumer / Firehose -> S3 raw
+                               |-> Managed Flink -> versioned aggregates -> Redshift
+                               |                         +-> S3 curated
+                               +-> independent fraud consumer
+      S3 raw -> isolated replay job -> validated replacement outputs
+      ```
+      Kinesis fits a team without Kafka operations or a Kafka connector dependency. MSK is credible
+      when Kafka compatibility, existing tooling, or partition-level control dominates; I would then
+      size brokers and partitions through benchmarks. Flink handles stateful windows and joins. Firehose
+      can buffer and deliver the archive, but it is not a substitute for event-time aggregation or a
+      general replay log. The sizing above conservatively includes all three full-stream consumers.
+
+      ## 4. Keys, schemas, and storage
+      Each event carries event_id, pseudonymous session_id, event_time, ingestion_time, schema_version,
+      and consent metadata. Partition by a stable session hash when session ordering matters. Detect
+      oversized or malformed input before acceptance and quarantine it with an actionable reason.
+      One celebrity session or shared synthetic key cannot be repaired merely by adding shards;
+      revise key design where order requirements permit. Raw files retain source positions and checksums.
+      Curated Parquet is partitioned by event date with file compaction, while aggregate keys include
+      minute, dimensions, and computation version.
+
+      ## 5. Processing and delivery semantics
+      Flink deduplicates by event_id and uses event-time windows with bounded state. The dashboard
+      publishes early results and labels them provisional; late input triggers replacement aggregates
+      or a reconciliation path through 24 hours. A watermark is a policy about completeness, not proof
+      that clients cannot send older data. Checkpoints coordinate source progress and operator state,
+      but do not magically make every external side effect exactly once. Use a compatible transactional
+      file sink or deterministic staged files plus committed manifests. Redshift loads into staging,
+      deduplicates by stable keys, and transactionally merges with a batch ledger. Retrying a completed
+      load therefore does not add the same counts twice.
+
+      ## 6. Monitoring and SLOs
+      Monitor producer failures and partial batch results, write/read throttling, per-shard skew,
+      consumer lag, checkpoint duration and failures, backpressure, watermark delay, and sink age.
+      Compare accepted event totals with archived and curated counts by source interval. Alert when
+      raw delivery approaches five minutes or provisional aggregates miss their 30-second objective.
+      Track duplicates, corrections, quarantine age, and cost per million events. An apparently healthy
+      stream with a stalled Redshift load is still an incident for dashboard users.
+
+      ## 7. Recovery and replay
+      Configure stream retention explicitly for at least seven days; default retention is insufficient.
+      Restore Flink from a compatible checkpoint or snapshot and retain stable sink commit identifiers.
+      Producers retry only failed entries with backoff, while consumers remain duplicate-safe. For a
+      sink outage, monitor backlog against the retention horizon and recover from S3 if necessary.
+      Replays use pinned code, schema, source ranges, and a new computation version in isolated capacity.
+      Compare totals before atomically switching consumers to corrected results. Poison events enter a
+      replayable quarantine queue rather than indefinitely blocking a partition.
+
+      ## 8. Trade-offs and next experiments
+      Enhanced fan-out isolates readers but changes cost; standard reads may suffice with fewer consumers.
+      Twenty-four-hour deduplication state can be substantial, so I would measure state size and use
+      archival reconciliation for older replays. Test duplicate producer sends, checkpoint recovery during
+      a sink commit, and seven-day catch-up while live traffic continues. The acceptance criterion is
+      stable business totals and bounded freshness under failures, not an unqualified exactly-once label.
+    hints:
+      - "Calcule limites de escrita e leitura separadamente antes de adicionar folga."
+      - "Defina resultado provisorio e correcao tardia para nao prometer fechamento em 30 segundos."
+      - "Explique o commit do sink, nao apenas o checkpoint do Flink."
+    explain: |
+      A resposta forte dimensiona capacidade, explicita entrega pelo menos uma vez e mostra como
+      duplicatas deixam de alterar o resultado de negocio. Follow-ups: hot keys, custo de fan-out,
+      estado de dedupe e replay concorrente com trafego ao vivo.
+
+  - id: aws.design-warehouse-choice
+    title: Choose Redshift, Athena, and Spectrum for BI
+    engine: text
+    level: medium
+    companies: [Amazon, Airbnb]
+    tags: [Amazon Redshift, Amazon Athena, Amazon Redshift Spectrum, star schema, trade-offs, cloud cost]
+    minutes: 35
+    prompt: |
+      A retailer has 200 TB of compressed history in S3 and a 5 TB hot analytical subset growing
+      by 100 GB/day. Two hundred dashboard users generate 40 concurrent queries at peak and need
+      p95 response below five seconds with hourly freshness. Twenty analysts run 100 exploratory
+      queries/day, each scanning an estimated 200 GB after pruning. Dashboards refresh 2,000 times/day,
+      each scanning an estimated 5 GB if executed directly in Athena. Compare Redshift, Athena, and
+      Redshift Spectrum; choose a primary BI path and an ad-hoc path. Discuss dist/sort keys versus
+      automatic table optimization, star schema, concurrency, and cross-store joins.
+
+      For an illustrative 30-day comparison ONLY, assume Athena and provisioned Spectrum scans cost
+      $5/decimal TB, a candidate provisioned Redshift cluster costs $4/hour for 720 hours, and a
+      candidate Redshift Serverless workload consumes 6,000 RPU-hours at $0.40/RPU-hour. These are
+      fictional supplied estimates, not AWS price quotes or proof of equivalent performance. Storage,
+      ETL, requests, extra concurrency capacity, and operations must be listed separately. Spectrum
+      on provisioned Redshift adds scan cost to cluster cost; Serverless external scans use RPU billing.
+
+      **Output:** 600-1,000 words in eight template sections, an ASCII architecture, the numeric
+      cost comparison, data model decisions, an SLO validation plan, and failure/recovery behavior.
+      Work entirely offline; no AWS account or benchmark execution is required.
+    template: |
+      ## 1. Requirements and assumptions
+      ## 2. Capacity and cost comparison
+      ## 3. Architecture and workload routing
+      ## 4. Model, distribution, and sorting
+      ## 5. Loading and query concurrency
+      ## 6. Security, quality, and SLOs
+      ## 7. Failures and recovery
+      ## 8. Trade-offs and benchmark plan
+    rubric:
+      - Separates predictable low-latency BI from exploratory scans and historical joins.
+      - Computes 600 TB/month exploratory and 300 TB/month dashboard scans, costing $3,000 and $1,500.
+      - Computes $2,880 provisioned and $2,400 Serverless example compute costs without asserting equal performance.
+      - Explains Spectrum as external S3 queries through Redshift, not a standalone warehouse.
+      - Distinguishes provisioned Spectrum scan billing from Serverless RPU billing and includes omitted costs.
+      - Defines fact grain, dimensions, corrections, and aggregation or materialized-view choices.
+      - Justifies distribution and sort keys or AUTO using joins, date filters, and skew evidence.
+      - Uses workload isolation and measured concurrency rather than promising unlimited throughput.
+      - Keeps lake partitions, columnar files, catalog metadata, and historical joins efficient.
+      - Defines access controls, freshness/quality gates, query metrics, and a realistic p95 benchmark.
+      - Provides idempotent loading, rollback/recovery, and a staged decision with measurable acceptance criteria.
+    reference: |
+      ## 1. Requirements and assumptions
+      I would confirm whether five seconds includes BI rendering, how many dashboards share the same
+      aggregates, and which joins require historical detail. Assume database response time, 40 simultaneous
+      queries, hourly updates, and a curated S3 source of truth. I would choose Redshift for the hot BI
+      path and Athena for exploratory lake queries, retaining Spectrum for selective historical joins
+      from Redshift. This is a starting hypothesis: no service selection alone establishes the latency
+      SLO. Dashboard caching can help but must expose freshness and be tested separately from cold runs.
+
+      ## 2. Capacity and cost comparison
+      Exploration scans 100 times 0.2 TB per day, or 600 TB per 30-day month, costing $3,000 at the
+      supplied rate. Direct Athena dashboards scan another 2,000 times 0.005 TB daily: 300 TB/month
+      and $1,500. The scan-only total is $4,500. Provisioned Redshift costs 720 times $4, or $2,880;
+      the Serverless example costs 6,000 times $0.40, or $2,400. These compute estimates are alternatives,
+      not additive charges or equivalent throughput guarantees. Keeping exploration in Athena adds its
+      $3,000 to either BI alternative. Provisioned Spectrum adds actual external TB times $5 to the
+      cluster bill; Serverless external queries consume RPU capacity instead. Include managed storage,
+      S3, loading, requests, concurrency capacity, and engineering effort before making a financial decision.
+
+      ## 3. Architecture and workload routing
+      ```text
+      Sources -> validated hourly lake tables -> S3 history + Glue Catalog
+                           |                        |          |
+                      batch manifest                |        Athena -> analysts
+                           v                        |
+                    Redshift staging                +-> Spectrum external schema
+                           |                                  |
+                    facts + dimensions <----------------------+
+                           |
+                    aggregates / BI semantic layer -> dashboards
+      ```
+      Workload routing keeps unrestricted scans away from interactive dashboards. Spectrum enables
+      joining selected S3 history to internal dimensions without loading all 200 TB. Frequently repeated
+      historical joins can become curated internal aggregates instead of repeatedly rescanning the lake.
+
+      ## 4. Model, distribution, and sorting
+      Model sales at order-line grain with quantity, net amount, refund amount, business date, and
+      dimension keys. Customer and product dimensions retain history only where reporting requires it.
+      Deduplicate CDC updates before loading facts and define how refunds restate prior dates. Maintain
+      store/day and product/day aggregates for common dashboards. Start with AUTO distribution and sort
+      settings, then inspect representative plans and skew. A well-distributed customer key may colocate
+      large joins, while a low-cardinality region key can concentrate work. Small dimensions may suit
+      replication. A business-date sort key can improve range restriction, but the choice depends on
+      observed predicates and maintenance cost. Avoid prescribing keys solely from column names.
+
+      ## 5. Loading and query concurrency
+      Hourly loads stage a manifest, validate counts and totals, then merge within a controlled transaction.
+      A batch ledger makes retries safe. Refresh aggregates after the committed fact version and expose
+      a dataset watermark to BI. Configure workload management to isolate dashboard, load, and exploratory
+      queues; evaluate concurrency scaling or Serverless capacity with explicit budget limits. Forty
+      concurrent heavy queries are not equivalent to forty cached lookups. Partition external data by
+      frequently filtered dates, use compressed columnar files, and measure predicate pushdown and
+      scanned bytes. External queries still use Redshift resources for parts of planning and execution.
+
+      ## 6. Security, quality, and SLOs
+      Separate loader, analyst, and dashboard roles. Protect S3 data, external catalog access, KMS keys,
+      database tables, and Athena results consistently. Restricted dimensions require equivalent controls
+      across both engines so an alternate query path cannot expose personal attributes. Reconcile order
+      counts and money totals before publication. Measure p95 query time, queue wait, spill, skew, load
+      duration, aggregate freshness, and external bytes scanned. Alert when hourly refresh is endangered;
+      stale-but-certified data should be visibly labeled rather than replaced by an incomplete refresh.
+
+      ## 7. Failures and recovery
+      Preserve manifests and load versions in the lake so a failed warehouse can be rebuilt or restored
+      and then caught up. Test snapshots and restoration with explicit recovery objectives, for example
+      one hour of recoverable input lag and four hours to restore dashboards. A failed merge rolls back;
+      rerunning the same batch does not duplicate facts. Recompute affected aggregate dates after late
+      corrections. If the lake path fails, hot BI remains available; if the warehouse fails, Athena can
+      offer limited emergency reports with a different latency expectation, not a promised transparent failover.
+
+      ## 8. Trade-offs and benchmark plan
+      Athena minimizes infrastructure management for irregular scans, while a warehouse can amortize
+      repeated joins and support tuned interactive serving. Spectrum reduces duplication but can add
+      scan cost and latency. I would benchmark cold and warm dashboard mixes at peak concurrency,
+      including an hourly load and a selective historical join. Compare cost per successful refresh,
+      queueing, and operational burden. Select provisioned or Serverless capacity only after this evidence,
+      and revisit routing when the hot working set or query frequency changes.
+    hints:
+      - "Compare custo do workload inteiro; mover BI nao elimina as consultas exploratorias."
+      - "Spectrum usa Redshift para consultar S3; nao e outro warehouse independente."
+      - "Associe dist key a joins e skew, e sort key aos filtros medidos."
+    explain: |
+      O foco e separar perfis de consulta e comparar capacidade equivalente com evidencias. Um custo
+      mensal menor nao prova p95 melhor. Follow-ups: filas, materialized views, AUTO e cobranca de
+      consultas externas no Redshift Serverless.
+
+  - id: aws.design-batch-platform
+    title: Reliable nightly batch with Glue and EMR
+    engine: text
+    level: medium
+    companies: [Amazon, Netflix, Databricks]
+    tags: [AWS Glue, Amazon EMR, AWS Step Functions, Amazon MWAA, batch, backfill, orchestration]
+    minutes: 35
+    prompt: |
+      Design a nightly AWS batch platform processing 8 TB of compressed input across 60 datasets.
+      Input manifests are complete by 01:00 UTC; certified output must be ready by 06:00 UTC.
+      Most jobs are Spark SQL joins and aggregations; ten require custom libraries and heavy shuffle.
+      Sources can resend files, schemas can change, and an operator may request a 30-day backfill
+      while the nightly SLA continues. Compare AWS Glue, EMR Serverless, and EMR on EC2 with Spot;
+      choose defaults and justified exceptions. Choose Step Functions or MWAA for orchestration.
+
+      Discuss dependencies, concurrency caps, retries, idempotent publication, bookmarks versus
+      manifests, Spot interruption, data quality, security, and cost. Use estimated unit prices as
+      labeled assumptions or symbolic variables; no AWS price lookup, provisioning, or account is
+      required from the learner. Do not assume serverless means unlimited capacity or no operations.
+
+      **Output:** 600-1,000 words in the eight template sections, an ASCII architecture, a critical-path
+      capacity estimate, a cost comparison formula, a retry policy, and a safe backfill procedure.
+    template: |
+      ## 1. Requirements and assumptions
+      ## 2. Capacity and cost estimates
+      ## 3. Architecture and orchestration
+      ## 4. Engine selection and data contracts
+      ## 5. Execution and publication
+      ## 6. Security, quality, and monitoring
+      ## 7. Retries, Spot failures, and backfills
+      ## 8. Trade-offs and next experiments
+    rubric:
+      - Converts 8 TB over five hours to roughly 444 MB/s and reserves critical-path recovery time.
+      - Compares Glue integration, EMR Serverless runtime/capacity control, and EC2 operational flexibility.
+      - Selects an engine default and evidence-based exceptions for custom libraries and shuffle.
+      - Chooses Step Functions or MWAA based on workflow needs, dependencies, and team operation.
+      - Defines immutable source manifests, dataset/run keys, schema contracts, and duplicate handling.
+      - Explains that Glue bookmarks track source progress and do not clean or make targets idempotent.
+      - Publishes validated outputs transactionally or through manifests without assuming atomic S3 directory rename.
+      - Uses bounded retries with backoff and distinguishes transient infrastructure errors from bad data.
+      - Places interruption-tolerant work on Spot with durable state and a deadline-aware fallback.
+      - Isolates and throttles 30-day backfills while preserving live capacity and deterministic results.
+      - Includes quality gates, IAM/KMS separation, observable deadlines, and a full compute/storage/retry cost model.
+    reference: |
+      ## 1. Requirements and assumptions
+      I would identify the longest dependency chain, whether all 60 outputs share the same deadline,
+      and whether 8 TB represents compressed input before expansion. Assume compressed landing data,
+      a stable daily manifest at 01:00, and certified business aggregates by 06:00. Source lateness is
+      a separate incident with explicit escalation, not an excuse to silently publish incomplete totals.
+      Pin business dates to UTC and give each dataset an owner, schema contract, expected inputs,
+      reconciliation rules, and a replayable transformation version. A backfill must preserve these contracts.
+
+      ## 2. Capacity and cost estimates
+      Eight decimal TB over five hours requires about 444 MB/s of effective input processing. Reserving
+      one hour for validation and recovery raises the four-hour processing target to about 556 MB/s.
+      Neither number includes decompression, repeated reads, or shuffle amplification. I would benchmark
+      representative joins and size the critical path rather than dividing capacity equally among 60 jobs.
+      Thirty days adds roughly 240 TB of input. Compare Glue DPU-hours times price with EMR Serverless
+      vCPU-hours, memory GB-hours, and applicable storage charges. For EC2 add instance-hours, EMR charges,
+      EBS, idle startup time, and retry waste. Every option also incurs S3, catalog, orchestration, logging,
+      and maintenance cost; cheap interrupted capacity can become expensive near a deadline.
+
+      ## 3. Architecture and orchestration
+      ```text
+      Sources -> S3 immutable landing + daily manifests
+                            |
+                     Step Functions workflow
+                            |
+               validate -> bounded parallel job groups
+                            |               |
+                         Glue          EMR Serverless
+                            +-------+-------+
+                                    v
+                         staged outputs + quality gates
+                                    |
+                         committed curated tables -> consumers
+      Backfill controller -> separate capacity + manifests -> compare -> publish
+      ```
+      I choose Step Functions for a defined AWS service workflow with explicit job completion, retries,
+      and failure branches. An existing Airflow estate with many calendar dependencies and operator
+      integrations would favor MWAA instead. Neither orchestrator should carry bulk data in task payloads:
+      pass manifest locations, run keys, and status references. Dataset dependencies gate execution, while
+      bounded parallelism prevents independent branches from exhausting all available capacity.
+
+      ## 4. Engine selection and data contracts
+      Glue is the default for conventional ETL benefiting from catalog integration and managed Spark.
+      Evaluate EMR Serverless for the ten custom, shuffle-heavy jobs where runtime controls or dependency
+      packaging provide measurable benefits. Glue can also run custom libraries; the distinction is tested
+      compatibility and cost, not a blanket product limitation. EMR on EC2 is an exception for workloads
+      needing deeper host control or sustained utilization that justifies cluster operations. Source identity
+      includes dataset, business date, object version or checksum, and producer batch ID. Resent input
+      with the same identity must not double business totals; changed content requires an explicit revision.
+
+      ## 5. Execution and publication
+      A run reads a fixed manifest and writes to a unique staging location with pinned code and dependencies.
+      Validate schema, completeness, row counts, key uniqueness, and monetary control totals before publishing.
+      Use an Iceberg commit or a versioned manifest pointer as the reader-visible boundary. S3 directory
+      rename is not an atomic transaction. Record the committed output version in a run ledger and check
+      it before retrying a publication step. Glue bookmarks can avoid rereading supported sources, but they
+      are not business deduplication or target cleanup. Resetting a bookmark does not delete old output.
+      Explicit manifests remain the authority for reproducibility and backfills.
+
+      ## 6. Security, quality, and monitoring
+      Assign job roles scoped to their input, staging, and output paths, with compatible KMS and catalog
+      permissions. Separate production publication from exploratory access and keep credentials out of job
+      arguments. Track throughput, queue time, worker utilization, spill, skew, failed tasks, and stage
+      duration against the remaining critical path. Alert on projected deadline misses before 06:00.
+      Quality failures block certification and preserve the previous certified version. Logs and lineage
+      identify input manifests, transformation version, output snapshot, and the person requesting a backfill.
+
+      ## 7. Retries, Spot failures, and backfills
+      Retry transient throttling or worker loss with exponential backoff and jitter, for example three
+      attempts within a bounded timeout. Invalid schemas and deterministic code errors go directly to an
+      owned failure path. Avoid multiplying orchestrator retries by excessive engine retries. On EC2,
+      keep coordination and essential capacity reliable and use diversified Spot task capacity for
+      interruption-tolerant work; keep authoritative data in S3. Recompute lost shuffle and fall back to
+      On-Demand capacity when the deadline budget demands it. Backfills use separate concurrency limits,
+      pinned manifests, isolated outputs, and date-scoped publication locks. Compare results before replacing
+      production dates, and never let old replay input overwrite a newer source correction.
+
+      ## 8. Trade-offs and next experiments
+      Serverless reduces fleet administration but still needs capacity limits, startup planning, dependency
+      testing, and cost monitoring. EC2 offers control at an operational price. I would benchmark one
+      normal job and one skewed heavy join on each candidate, inject a failed publication and worker loss,
+      then rehearse a throttled backfill alongside the nightly run. Choose the configuration meeting the
+      deadline with recovery margin and lowest measured total cost, and document when to revisit it.
+    hints:
+      - "Dimensione pelo caminho critico e reserve tempo para uma recuperacao."
+      - "Bookmark nao limpa destino; use manifesto e publicacao idempotente."
+      - "Isole backfill e defina fallback para interrupcoes Spot perto do prazo."
+    explain: |
+      O entrevistador avalia confiabilidade operacional, nao apenas nomes de servicos. A armadilha e
+      repetir uma escrita parcial ou disputar toda a capacidade com backfills. Follow-ups: skew,
+      bibliotecas nativas, limites de capacidade e controle de revisoes concorrentes.

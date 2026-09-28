@@ -2301,3 +2301,405 @@ items:
   - table formats
   url: https://iceberg.apache.org/docs/latest/spark-procedures/
   why: Procedures de manutenção e de migração (snapshot, migrate, add_files) que separam migrar metadados de copiar dados.
+
+# Trilha AWS: documentação oficial consultada em 2026-09-28.
+- id: aws-shared-responsibility
+  title: AWS Shared Responsibility Model
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [architecture, ownership]
+  url: https://aws.amazon.com/compliance/shared-responsibility-model/
+  why: Distingue responsabilidades da AWS e do cliente conforme o serviço escolhido.
+- id: aws-iam-roles
+  title: IAM roles
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [architecture, ownership]
+  url: https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html
+  why: Explica credenciais temporárias, confiança e permissões ao assumir uma role.
+- id: aws-regions-azs
+  title: AWS Regions and Availability Zones
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [architecture, reliability]
+  url: https://docs.aws.amazon.com/global-infrastructure/latest/regions/aws-regions-availability-zones.html
+  why: Define regiões e zonas de disponibilidade para discutir isolamento e recuperação.
+- id: aws-analytics-lens
+  title: AWS Well-Architected Data Analytics Lens
+  author: Amazon Web Services
+  kind: guide
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [architecture, reliability, cloud cost]
+  url: https://docs.aws.amazon.com/wellarchitected/latest/analytics-lens/analytics-lens.html
+  why: Orienta revisões de arquitetura analítica considerando operação, segurança, custo e valor entregue.
+- id: aws-s3-overview
+  title: What is Amazon S3?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [lakehouse, lifecycle, retention]
+  url: https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html
+  why: Apresenta objetos, buckets, versionamento, classes e o modelo de consistência do S3.
+- id: aws-s3-performance
+  title: 'Amazon S3: optimizing performance'
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, spark]
+  topics: [performance, partitions, retries]
+  url: https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html
+  why: Contextualiza as taxas por prefixo, a escalabilidade gradual e os erros temporários de sobrecarga.
+- id: aws-s3-lifecycle
+  title: Managing the lifecycle of objects
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [lifecycle, retention, cloud cost]
+  url: https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html
+  why: Diferencia transição e expiração e ajuda a planejar retenção e custo do lake.
+- id: aws-s3-object-lock
+  title: Locking objects with Object Lock
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: extra
+  tracks: [aws, design]
+  topics: [retention, reliability]
+  url: https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html
+  why: Detalha proteção de versões, governance, compliance e legal holds.
+- id: aws-s3-sse-kms
+  title: Using server-side encryption with AWS KMS keys (SSE-KMS)
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [architecture, cloud cost]
+  url: https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html
+  why: Mostra a relação entre criptografia S3, permissões KMS e custo de requisições de chaves.
+- id: aws-glue-catalog
+  title: Data discovery and cataloging in AWS Glue
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, spark]
+  topics: [schema evolution, partitions, lakehouse]
+  url: https://docs.aws.amazon.com/glue/latest/dg/catalog-and-crawler.html
+  why: Explica o papel do catálogo, a descoberta com crawlers e o compartilhamento de metadados.
+- id: aws-glue-spark-jobs
+  title: Configuring job properties for Spark jobs in AWS Glue
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, spark]
+  topics: [spark, performance, cloud cost]
+  url: https://docs.aws.amazon.com/glue/latest/dg/add-job.html
+  why: Referência para runtime, tipos de worker, DPUs e configuração de jobs Spark.
+- id: aws-glue-bookmarks
+  title: Tracking processed data using job bookmarks
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, spark]
+  topics: [incremental loads, backfill, idempotency]
+  url: https://docs.aws.amazon.com/glue/latest/dg/monitor-continuations.html
+  why: Explica o estado de progresso e por que resetar bookmarks não remove saídas antigas.
+- id: aws-athena-projection
+  title: Use partition projection with Amazon Athena
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [partitions, performance]
+  url: https://docs.aws.amazon.com/athena/latest/ug/partition-projection.html
+  why: Distingue pruning e projection e documenta limitações para outros motores e caminhos vazios.
+- id: aws-athena-pricing
+  title: Amazon Athena pricing
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [cloud cost, parquet, partitions]
+  url: https://aws.amazon.com/athena/pricing/
+  why: Fonte do modelo por bytes examinados, arredondamentos, reservas de capacidade e custos adicionais.
+- id: aws-athena-engine3
+  title: Athena engine version 3
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: extra
+  tracks: [aws]
+  topics: [type casting, performance, schema evolution]
+  url: https://docs.aws.amazon.com/athena/latest/ug/engine-versions-reference-0003.html
+  why: Documenta a integração com Trino e mudanças de comportamento que exigem validação de consultas.
+- id: aws-redshift-architecture
+  title: Amazon Redshift architecture
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [architecture, serving, performance]
+  url: https://docs.aws.amazon.com/redshift/latest/dg/c_redshift_system_overview.html
+  why: Introduz MPP e armazenamento colunar para explicar execução de consultas no warehouse.
+- id: aws-redshift-clusters
+  title: Amazon Redshift provisioned clusters
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [architecture, performance, cloud cost]
+  url: https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-clusters.html
+  why: Apresenta tipos de nós, RA3, managed storage e critérios de dimensionamento de clusters.
+- id: aws-redshift-serverless
+  title: What is Amazon Redshift Serverless?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [serving, architecture, cloud cost]
+  url: https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-whatis.html
+  why: Explica capacidade administrada, workgroups, namespaces e acesso ao armazenamento gerenciado e ao lake.
+- id: aws-emr-fleets
+  title: Planning and configuring instance fleets for your Amazon EMR cluster
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, spark]
+  topics: [spark, performance, reliability]
+  url: https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-instance-fleet.html
+  why: Detalha capacidade alvo, combinações On-Demand e Spot e seleção de AZ na criação do cluster.
+- id: aws-emr-serverless
+  title: What is Amazon EMR Serverless?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, spark]
+  topics: [spark, architecture, cloud cost]
+  url: https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/emr-serverless.html
+  why: Define aplicações, releases, runtime roles, workers e capacidade pré-inicializada.
+- id: aws-emr-eks
+  title: What is Amazon EMR on EKS?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: extra
+  tracks: [aws, spark]
+  topics: [spark, architecture, trade-offs]
+  url: https://docs.aws.amazon.com/emr/latest/EMR-on-EKS-DevelopmentGuide/emr-eks.html
+  why: Explica a execução de aplicações EMR na plataforma Kubernetes e o compartilhamento de recursos.
+- id: aws-emr-filesystem
+  title: EMR File System (EMRFS)
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, spark]
+  topics: [spark, write modes, reliability]
+  url: https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-fs.html
+  why: Registra a mudança do padrão para S3A no EMR 7.10.0 e cuidados com escrita e committers.
+- id: aws-kinesis-quotas
+  title: 'Amazon Kinesis Data Streams: quotas and limits'
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, streaming]
+  topics: [streaming, ingestion, performance]
+  url: https://docs.aws.amazon.com/streams/latest/dev/service-sizes-and-limits.html
+  why: Fonte para limites sustentados por shard, chamadas de API e diferenças entre modos de capacidade.
+- id: aws-kinesis-concepts
+  title: Amazon Kinesis Data Streams terminology and concepts
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, streaming]
+  topics: [streaming, retention, partitions]
+  url: https://docs.aws.amazon.com/streams/latest/dev/key-concepts.html
+  why: Define retenção, produtores, consumidores, shards e partition keys; limites de payload devem ser conferidos na página específica de quotas.
+- id: aws-firehose
+  title: What is Amazon Data Firehose?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, streaming]
+  topics: [streaming, ingestion, lakehouse]
+  url: https://docs.aws.amazon.com/firehose/latest/dev/what-is-this-service.html
+  why: Explica entrega gerenciada, buffering e diferenças no caminho até cada destino.
+- id: aws-msk
+  title: What is Amazon MSK?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, streaming]
+  topics: [streaming, architecture, trade-offs]
+  url: https://docs.aws.amazon.com/msk/latest/developerguide/what-is-msk.html
+  why: Define o papel gerenciado do MSK e a compatibilidade com aplicações e operações Apache Kafka.
+- id: aws-managed-flink
+  title: What is Amazon Managed Service for Apache Flink?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, streaming]
+  topics: [streaming, event time, windowing]
+  url: https://docs.aws.amazon.com/managed-flink/latest/java/what-is.html
+  why: Apresenta processamento contínuo com APIs Flink e as capacidades administradas pelo serviço.
+- id: aws-step-functions
+  title: Choosing workflow type in Step Functions
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [orchestration, state machine, retries]
+  url: https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html
+  why: Compara Standard e Express e diferencia garantias de execução síncrona e assíncrona.
+- id: aws-mwaa
+  title: What is Amazon Managed Workflows for Apache Airflow?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [orchestration, dag, observability]
+  url: https://docs.aws.amazon.com/mwaa/latest/userguide/what-is-mwaa.html
+  why: Explica componentes, integrações e operação de um ambiente Airflow gerenciado.
+- id: aws-eventbridge
+  title: What is Amazon EventBridge?
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [orchestration, architecture]
+  url: https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-what-is.html
+  why: Diferencia roteamento por event buses, integrações com Pipes e agendamento com Scheduler.
+- id: aws-lambda-quotas
+  title: AWS Lambda quotas
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [performance, reliability, orchestration]
+  url: https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html
+  why: Fonte para timeout, memória e quotas efetivas que limitam o uso de funções em pipelines.
+- id: aws-glue-workflows
+  title: Overview of workflows in AWS Glue
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: extra
+  tracks: [aws]
+  topics: [orchestration, dag, batch]
+  url: https://docs.aws.amazon.com/glue/latest/dg/workflows_overview.html
+  why: Apresenta a coordenação de jobs, crawlers e triggers dentro do Glue.
+- id: aws-iam-evaluation
+  title: IAM policy evaluation logic
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [architecture, validation]
+  url: https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html
+  why: Explica negações, concessões e combinação de políticas de identidade, recurso e organização.
+- id: aws-kms-key-policies
+  title: Key policies in AWS KMS
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [architecture, ownership]
+  url: https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html
+  why: Mostra por que policies IAM e permissões na chave precisam ser avaliadas em conjunto.
+- id: aws-lake-formation-filters
+  title: Data filtering and cell-level security in Lake Formation
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [lakehouse, filter, validation]
+  url: https://docs.aws.amazon.com/lake-formation/latest/dg/data-filtering.html
+  why: Detalha permissões com filtros por coluna, linha e célula nos motores integrados.
+- id: aws-s3-vpc-endpoints
+  title: Gateway endpoints for Amazon S3
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: extra
+  tracks: [aws, design]
+  topics: [architecture, cloud cost, reliability]
+  url: https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html
+  why: Explica acesso privado, limites de conectividade e combinação de endpoint policies com bucket policies.
+- id: aws-cloudtrail-data-events
+  title: Logging data events with AWS CloudTrail
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [observability, ownership]
+  url: https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html
+  why: Diferencia auditoria de operações em dados e explicita sua configuração e cobrança próprias.
+- id: aws-cost-allocation-tags
+  title: Organizing and tracking costs using AWS cost allocation tags
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws, design]
+  topics: [cloud cost, ownership]
+  url: https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-alloc-tags.html
+  why: Explica ativação e uso de tags para atribuir custos a ambientes, equipes e produtos.
+- id: aws-cloudwatch-alarms
+  title: Using Amazon CloudWatch alarms
+  author: Amazon Web Services
+  kind: docs
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [metrics, observability, reliability]
+  url: https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Alarms.html
+  why: Documenta avaliação, estados e tratamento de dados ausentes em alarmes operacionais.
+- id: aws-dea-exam-guide
+  title: AWS Certified Data Engineer - Associate (DEA-C01) exam guide
+  author: Amazon Web Services
+  kind: guide
+  free: true
+  level: essential
+  tracks: [aws]
+  topics: [learning, architecture, prioritization]
+  url: https://docs.aws.amazon.com/aws-certification/latest/data-engineer-associate-01/data-engineer-associate-01.html
+  why: Fonte oficial dos domínios, pesos e competências que orientam o roteiro de preparação.

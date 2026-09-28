@@ -2,12 +2,12 @@
 
 # Biblioteca
 
-160 recursos curados, todos com o link testado (HTTP 200 e título conferido) antes de entrar. 148 são gratuitos. Os marcados como **essencial** são o mínimo recomendado.
+200 recursos curados, todos com o link testado (HTTP 200 e título conferido) antes de entrar. 188 são gratuitos. Os marcados como **essencial** são o mínimo recomendado.
 
 | Tipo | Quantidade |
 |---|---|
-| Documentação | 61 |
-| Guia | 28 |
+| Documentação | 99 |
+| Guia | 30 |
 | Artigo | 22 |
 | Livro | 17 |
 | Artigo científico | 12 |
@@ -61,6 +61,12 @@
 |---|---|---|---|
 | [Airflow: asset-aware scheduling](https://airflow.apache.org/docs/apache-airflow/stable/authoring-and-scheduling/asset-scheduling.html) | Apache Airflow | ETL / ELT, System Design | DAGs disparados pela atualização de um dado (asset) em vez de horário fixo; a base para dependências entre times. |
 | [Airflow: boas práticas](https://airflow.apache.org/docs/apache-airflow/stable/best-practices.html) | Apache Airflow | ETL / ELT | Idempotência, código no topo do DAG e testes, da documentação oficial. |
+| [Amazon Athena pricing](https://aws.amazon.com/athena/pricing/) **essencial** | Amazon Web Services | AWS, System Design | Fonte do modelo por bytes examinados, arredondamentos, reservas de capacidade e custos adicionais. |
+| [Amazon Kinesis Data Streams terminology and concepts](https://docs.aws.amazon.com/streams/latest/dev/key-concepts.html) **essencial** | Amazon Web Services | AWS, Streaming | Define retenção, produtores, consumidores, shards e partition keys; limites de payload devem ser conferidos na página específica de quotas. |
+| [Amazon Kinesis Data Streams: quotas and limits](https://docs.aws.amazon.com/streams/latest/dev/service-sizes-and-limits.html) **essencial** | Amazon Web Services | AWS, Streaming | Fonte para limites sustentados por shard, chamadas de API e diferenças entre modos de capacidade. |
+| [Amazon Redshift architecture](https://docs.aws.amazon.com/redshift/latest/dg/c_redshift_system_overview.html) **essencial** | Amazon Web Services | AWS, System Design | Introduz MPP e armazenamento colunar para explicar execução de consultas no warehouse. |
+| [Amazon Redshift provisioned clusters](https://docs.aws.amazon.com/redshift/latest/mgmt/working-with-clusters.html) **essencial** | Amazon Web Services | AWS, System Design | Apresenta tipos de nós, RA3, managed storage e critérios de dimensionamento de clusters. |
+| [Amazon S3: optimizing performance](https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html) **essencial** | Amazon Web Services | AWS, Spark | Contextualiza as taxas por prefixo, a escalabilidade gradual e os erros temporários de sobrecarga. |
 | [Apache Airflow: DAG runs, data interval e catchup](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dag-run.html) | Apache Airflow | ETL / ELT | Data interval, catchup e backfill: onde nascem muitos bugs de pipeline. |
 | [Apache Airflow: DAGs](https://airflow.apache.org/docs/apache-airflow/stable/core-concepts/dags.html) **essencial** | Apache Airflow | ETL / ELT | Conceitos de DAG, dependências e execução no orquestrador mais cobrado. |
 | [Apache Flink: tempo e watermarks](https://nightlies.apache.org/flink/flink-docs-stable/docs/concepts/time/) **essencial** | Apache Flink | Streaming | A melhor explicação de event time e watermarks, independente de ferramenta. |
@@ -74,10 +80,18 @@
 | [Apache Kafka: design](https://kafka.apache.org/documentation/#design) | Apache Kafka | Streaming, System Design | Por que o Kafka é rápido e como ele garante entrega e ordenação. |
 | [Apache Kafka: introdução](https://kafka.apache.org/intro) **essencial** | Apache Kafka | Streaming | Tópicos, partições e consumer groups explicados pelos autores. |
 | [Apache Parquet: formato do arquivo](https://parquet.apache.org/docs/file-format/) | Apache Parquet | Spark, System Design | Row groups, páginas e metadados: por que o Parquet pula dados. |
+| [Athena engine version 3](https://docs.aws.amazon.com/athena/latest/ug/engine-versions-reference-0003.html) | Amazon Web Services | AWS | Documenta a integração com Trino e mudanças de comportamento que exigem validação de consultas. |
+| [AWS Lambda quotas](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html) **essencial** | Amazon Web Services | AWS | Fonte para timeout, memória e quotas efetivas que limitam o uso de funções em pipelines. |
+| [AWS Regions and Availability Zones](https://docs.aws.amazon.com/global-infrastructure/latest/regions/aws-regions-availability-zones.html) **essencial** | Amazon Web Services | AWS, System Design | Define regiões e zonas de disponibilidade para discutir isolamento e recuperação. |
+| [AWS Shared Responsibility Model](https://aws.amazon.com/compliance/shared-responsibility-model/) **essencial** | Amazon Web Services | AWS, System Design | Distingue responsabilidades da AWS e do cliente conforme o serviço escolhido. |
 | [AWS Well-Architected Framework: Cost Optimization Pillar](https://docs.aws.amazon.com/wellarchitected/latest/cost-optimization-pillar/welcome.html) **essencial** | Amazon Web Services | System Design | Os princípios de custo da AWS (medir, atribuir dono, ajustar capacidade, pagar pelo que usa) que servem para qualquer nuvem. |
 | [Best practices for cost optimization](https://docs.databricks.com/aws/en/lakehouse-architecture/cost-optimization/best-practices) | Databricks | System Design, Spark | Clusters certos para cada carga, autoscaling, instâncias spot, Photon e monitoramento de custo em Spark/Delta. |
 | [BigQuery: estimate and control costs](https://docs.cloud.google.com/bigquery/docs/best-practices-costs) | Google Cloud | System Design, SQL | Como o custo segue os bytes lidos, e o que reduz a conta (SELECT só das colunas, partição, cluster, prévia de custo e limites por query). |
+| [Choosing workflow type in Step Functions](https://docs.aws.amazon.com/step-functions/latest/dg/choosing-workflow-type.html) **essencial** | Amazon Web Services | AWS, System Design | Compara Standard e Express e diferencia garantias de execução síncrona e assíncrona. |
+| [Configuring job properties for Spark jobs in AWS Glue](https://docs.aws.amazon.com/glue/latest/dg/add-job.html) **essencial** | Amazon Web Services | AWS, Spark | Referência para runtime, tipos de worker, DPUs e configuração de jobs Spark. |
 | [Confluent: semânticas de entrega](https://docs.confluent.io/kafka/design/delivery-semantics.html) **essencial** | Confluent | Streaming | At-least-once, at-most-once e exactly-once sem mistério. |
+| [Data discovery and cataloging in AWS Glue](https://docs.aws.amazon.com/glue/latest/dg/catalog-and-crawler.html) **essencial** | Amazon Web Services | AWS, Spark | Explica o papel do catálogo, a descoberta com crawlers e o compartilhamento de metadados. |
+| [Data filtering and cell-level security in Lake Formation](https://docs.aws.amazon.com/lake-formation/latest/dg/data-filtering.html) **essencial** | Amazon Web Services | AWS, System Design | Detalha permissões com filtros por coluna, linha e célula nos motores integrados. |
 | [Databricks: Adaptive Query Execution](https://docs.databricks.com/aws/en/optimizations/aqe) | Databricks | Spark | O que o AQE muda em tempo de execução e quando ele não resolve sozinho. |
 | [Databricks: liquid clustering](https://docs.databricks.com/aws/en/delta/clustering) | Databricks | Spark, System Design | O sucessor do Z-order e de particionamento rígido em tabelas Delta. |
 | [dbt Semantic Layer](https://docs.getdbt.com/docs/use-dbt-semantic-layer/dbt-sl) | dbt Labs | System Design, Modelagem | Métricas definidas uma vez, em código versionado, e servidas para todas as ferramentas; o padrão por trás de uma camada de métricas. |
@@ -94,10 +108,21 @@
 | [DuckDB: ASOF JOIN](https://duckdb.org/docs/current/guides/sql_features/asof_join) | DuckDB Labs | SQL, ETL / ELT | Explica o join 'valor vigente na data', comum em conversão de moeda e preços. |
 | [DuckDB: QUALIFY](https://duckdb.org/docs/current/sql/query_syntax/qualify) | DuckDB Labs | SQL | O atalho para filtrar por window function que Snowflake, Databricks e BigQuery também têm. |
 | [DuckDB: window functions](https://duckdb.org/docs/current/sql/functions/window_functions) **essencial** | DuckDB Labs | SQL | Referência objetiva de ranking, LAG/LEAD e frames, no mesmo dialeto dos exercícios do app. |
+| [EMR File System (EMRFS)](https://docs.aws.amazon.com/emr/latest/ReleaseGuide/emr-fs.html) **essencial** | Amazon Web Services | AWS, Spark | Registra a mudança do padrão para S3A no EMR 7.10.0 e cuidados com escrita e committers. |
 | [FinOps Framework](https://www.finops.org/framework/) | FinOps Foundation | System Design | O vocabulário de FinOps (informar, otimizar, operar; showback e chargeback) para falar de custo com negócio e finanças. |
+| [Gateway endpoints for Amazon S3](https://docs.aws.amazon.com/vpc/latest/privatelink/vpc-endpoints-s3.html) | Amazon Web Services | AWS, System Design | Explica acesso privado, limites de conectividade e combinação de endpoint policies com bucket policies. |
 | [GDPR Art. 17: right to erasure (right to be forgotten)](https://gdpr-info.eu/art-17-gdpr/) **essencial** | União Europeia (Regulamento 2016/679) | System Design | O texto do direito ao apagamento, com as exceções; a base legal de todo design de exclusão de usuário. |
+| [IAM policy evaluation logic](https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_policies_evaluation-logic.html) **essencial** | Amazon Web Services | AWS, System Design | Explica negações, concessões e combinação de políticas de identidade, recurso e organização. |
+| [IAM roles](https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles.html) **essencial** | Amazon Web Services | AWS | Explica credenciais temporárias, confiança e permissões ao assumir uma role. |
+| [Key policies in AWS KMS](https://docs.aws.amazon.com/kms/latest/developerguide/key-policies.html) **essencial** | Amazon Web Services | AWS | Mostra por que policies IAM e permissões na chave precisam ser avaliadas em conjunto. |
 | [Lei Geral de Proteção de Dados (Lei nº 13.709/2018, L13709)](https://www.planalto.gov.br/ccivil_03/_ato2015-2018/2018/lei/l13709.htm) **essencial** | Presidência da República (Brasil) | System Design | O texto oficial da LGPD; os direitos do titular (art. 18) incluem eliminação e anonimização de dados. |
+| [Locking objects with Object Lock](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lock.html) | Amazon Web Services | AWS, System Design | Detalha proteção de versões, governance, compliance e legal holds. |
+| [Logging data events with AWS CloudTrail](https://docs.aws.amazon.com/awscloudtrail/latest/userguide/logging-data-events-with-cloudtrail.html) **essencial** | Amazon Web Services | AWS | Diferencia auditoria de operações em dados e explicita sua configuração e cobrança próprias. |
+| [Managing the lifecycle of objects](https://docs.aws.amazon.com/AmazonS3/latest/userguide/object-lifecycle-mgmt.html) **essencial** | Amazon Web Services | AWS | Diferencia transição e expiração e ajuda a planejar retenção e custo do lake. |
 | [Medallion architecture](https://www.databricks.com/glossary/medallion-architecture) | Databricks | ETL / ELT, System Design | Bronze, silver e gold explicados pela Databricks. |
+| [Organizing and tracking costs using AWS cost allocation tags](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/cost-alloc-tags.html) **essencial** | Amazon Web Services | AWS, System Design | Explica ativação e uso de tags para atribuir custos a ambientes, equipes e produtos. |
+| [Overview of workflows in AWS Glue](https://docs.aws.amazon.com/glue/latest/dg/workflows_overview.html) | Amazon Web Services | AWS | Apresenta a coordenação de jobs, crawlers e triggers dentro do Glue. |
+| [Planning and configuring instance fleets for your Amazon EMR cluster](https://docs.aws.amazon.com/emr/latest/ManagementGuide/emr-instance-fleet.html) **essencial** | Amazon Web Services | AWS, Spark | Detalha capacidade alvo, combinações On-Demand e Spot e seleção de AZ na criação do cluster. |
 | [PostgreSQL: expressões de subconsulta (IN, EXISTS, NOT IN)](https://www.postgresql.org/docs/current/functions-subquery.html) | PostgreSQL Global Development Group | SQL | Documenta por que NOT IN com NULL devolve vazio, uma pegadinha clássica. |
 | [PostgreSQL: funções de janela](https://www.postgresql.org/docs/current/functions-window.html) | PostgreSQL Global Development Group | SQL | Lista completa das funções de janela e do comportamento do frame padrão. |
 | [PostgreSQL: tutorial de window functions](https://www.postgresql.org/docs/current/tutorial-window.html) **essencial** | PostgreSQL Global Development Group | SQL | A introdução mais clara a janelas; curta e com exemplos pequenos. |
@@ -120,6 +145,19 @@
 | [Spark: Structured Streaming Programming Guide](https://spark.apache.org/docs/latest/streaming/index.html) **essencial** | Apache Spark | Spark, Streaming | Janelas por event time, watermarks e garantias de entrega no Spark. |
 | [Spark: Tuning (memória e serialização)](https://spark.apache.org/docs/latest/tuning.html) | Apache Spark | Spark | Como o Spark usa memória e por que jobs estouram; base para perguntas de OOM. |
 | [Spark: Web UI](https://spark.apache.org/docs/latest/web-ui.html) | Apache Spark | Spark | Aprenda a ler jobs, stages e o SQL tab para diagnosticar skew e spill. |
+| [Tracking processed data using job bookmarks](https://docs.aws.amazon.com/glue/latest/dg/monitor-continuations.html) **essencial** | Amazon Web Services | AWS, Spark | Explica o estado de progresso e por que resetar bookmarks não remove saídas antigas. |
+| [Use partition projection with Amazon Athena](https://docs.aws.amazon.com/athena/latest/ug/partition-projection.html) **essencial** | Amazon Web Services | AWS | Distingue pruning e projection e documenta limitações para outros motores e caminhos vazios. |
+| [Using Amazon CloudWatch alarms](https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/CloudWatch_Alarms.html) **essencial** | Amazon Web Services | AWS | Documenta avaliação, estados e tratamento de dados ausentes em alarmes operacionais. |
+| [Using server-side encryption with AWS KMS keys (SSE-KMS)](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html) **essencial** | Amazon Web Services | AWS | Mostra a relação entre criptografia S3, permissões KMS e custo de requisições de chaves. |
+| [What is Amazon Data Firehose?](https://docs.aws.amazon.com/firehose/latest/dev/what-is-this-service.html) **essencial** | Amazon Web Services | AWS, Streaming | Explica entrega gerenciada, buffering e diferenças no caminho até cada destino. |
+| [What is Amazon EMR on EKS?](https://docs.aws.amazon.com/emr/latest/EMR-on-EKS-DevelopmentGuide/emr-eks.html) | Amazon Web Services | AWS, Spark | Explica a execução de aplicações EMR na plataforma Kubernetes e o compartilhamento de recursos. |
+| [What is Amazon EMR Serverless?](https://docs.aws.amazon.com/emr/latest/EMR-Serverless-UserGuide/emr-serverless.html) **essencial** | Amazon Web Services | AWS, Spark | Define aplicações, releases, runtime roles, workers e capacidade pré-inicializada. |
+| [What is Amazon EventBridge?](https://docs.aws.amazon.com/eventbridge/latest/userguide/eb-what-is.html) **essencial** | Amazon Web Services | AWS, System Design | Diferencia roteamento por event buses, integrações com Pipes e agendamento com Scheduler. |
+| [What is Amazon Managed Service for Apache Flink?](https://docs.aws.amazon.com/managed-flink/latest/java/what-is.html) **essencial** | Amazon Web Services | AWS, Streaming | Apresenta processamento contínuo com APIs Flink e as capacidades administradas pelo serviço. |
+| [What is Amazon Managed Workflows for Apache Airflow?](https://docs.aws.amazon.com/mwaa/latest/userguide/what-is-mwaa.html) **essencial** | Amazon Web Services | AWS | Explica componentes, integrações e operação de um ambiente Airflow gerenciado. |
+| [What is Amazon MSK?](https://docs.aws.amazon.com/msk/latest/developerguide/what-is-msk.html) **essencial** | Amazon Web Services | AWS, Streaming | Define o papel gerenciado do MSK e a compatibilidade com aplicações e operações Apache Kafka. |
+| [What is Amazon Redshift Serverless?](https://docs.aws.amazon.com/redshift/latest/mgmt/serverless-whatis.html) **essencial** | Amazon Web Services | AWS | Explica capacidade administrada, workgroups, namespaces e acesso ao armazenamento gerenciado e ao lake. |
+| [What is Amazon S3?](https://docs.aws.amazon.com/AmazonS3/latest/userguide/Welcome.html) **essencial** | Amazon Web Services | AWS, System Design | Apresenta objetos, buckets, versionamento, classes e o modelo de consistência do S3. |
 
 ## Artigo
 
@@ -153,6 +191,8 @@
 | Recurso | Autor | Trilhas | Por que ler |
 |---|---|---|---|
 | [Amazon: Leadership Principles](https://www.amazon.jobs/content/en/our-workplace/leadership-principles) **essencial** | Amazon | Comportamental | O texto oficial dos LPs, que aparecem em quase toda rodada da Amazon. |
+| [AWS Certified Data Engineer - Associate (DEA-C01) exam guide](https://docs.aws.amazon.com/aws-certification/latest/data-engineer-associate-01/data-engineer-associate-01.html) **essencial** | Amazon Web Services | AWS | Fonte oficial dos domínios, pesos e competências que orientam o roteiro de preparação. |
+| [AWS Well-Architected Data Analytics Lens](https://docs.aws.amazon.com/wellarchitected/latest/analytics-lens/analytics-lens.html) **essencial** | Amazon Web Services | AWS, System Design | Orienta revisões de arquitetura analítica considerando operação, segurança, custo e valor entregue. |
 | [Data Contract Specification](https://datacontract.com/) | datacontract.com | ETL / ELT | Um formato aberto de contrato de dados, com exemplos. |
 | [DataDriven: perguntas de DE por empresa](https://datadriven.io/faang-data-engineer-interview-questions) |  | SQL, System Design | O que cada big tech enfatiza na entrevista de DE. |
 | [Exponent: guia de entrevista de data engineering](https://www.tryexponent.com/blog/data-engineering-interview) **essencial** | Exponent | System Design, SQL | Formato das rodadas e um plano de estudo de 4 semanas (o mesmo que o app segue). |

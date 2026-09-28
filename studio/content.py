@@ -27,6 +27,8 @@ TRACKS = [
      "blurb": "Dedupe, MERGE, SCD2, CDC, idempotencia, cargas incrementais e qualidade de dados."},
     {"id": "modeling", "title": "Modelagem", "short": "MOD", "engine": None,
      "blurb": "Star schema, grao, fatos e dimensoes, bridge tables, armadilhas de fan-out."},
+    {"id": "aws", "title": "AWS", "short": "AWS", "engine": None,
+     "blurb": "AWS para engenharia de dados: S3, Glue, Athena, Redshift, EMR, Kinesis, IAM e custo, sem precisar de conta."},
     {"id": "design", "title": "System Design", "short": "SD", "engine": "text",
      "blurb": "Pipelines batch e streaming, lakehouse, CDC, LLM pipelines. Com rubrica e resposta modelo."},
     {"id": "behavioral", "title": "Comportamental", "short": "BEH", "engine": "text",
@@ -168,6 +170,8 @@ class Catalog:
         self.errors += validate_library(self.library) + list(GUIDE_FILE_ERRORS)
         for g in self.guides.values():
             self.errors += validate_guide(g, self)
+        self.aws = _read("aws_roadmap.yaml")
+        self.errors += validate_aws_roadmap(self.aws, self)
 
     def guides_for_exercise(self, eid: str, limit: int = 3) -> list[dict]:
         """Guias ligados a um exercicio: primeiro os que o citam, depois os da mesma trilha com mais tags em comum.
@@ -235,11 +239,11 @@ def load() -> Catalog:
 
 
 # ------------------------------------------------------------------ estudo: guias e biblioteca
-GUIDE_TRACKS = ["sql", "python", "spark", "etl", "modeling", "streaming", "design", "behavioral"]
+GUIDE_TRACKS = ["sql", "python", "spark", "etl", "modeling", "streaming", "aws", "design", "behavioral"]
 GUIDE_TRACK_TITLES = {"sql": "SQL", "python": "Python", "spark": "Spark", "etl": "ETL / ELT", "modeling": "Modelagem",
-                      "streaming": "Streaming", "design": "System Design", "behavioral": "Comportamental"}
+                      "streaming": "Streaming", "aws": "AWS", "design": "System Design", "behavioral": "Comportamental"}
 LIBRARY_KINDS = {"docs", "book", "paper", "course", "practice", "video", "article", "guide", "tool"}
-DECKS = {"spark", "sql", "modeling", "storage", "streaming", "pipelines"}
+DECKS = {"spark", "sql", "modeling", "storage", "streaming", "pipelines", "aws"}
 
 
 GUIDE_FILE_ERRORS: list[str] = []
@@ -349,6 +353,30 @@ def validate_library(items: dict) -> list[str]:
                 errs.append(f"biblioteca {iid}: track invalida {t}")
         if not isinstance(it.get("topics", []), list):
             errs.append(f"biblioteca {iid}: topics deve ser lista")
+    return errs
+
+
+def validate_aws_roadmap(roadmap: dict, cat: "Catalog") -> list[str]:
+    """Valida o roteiro da aba AWS: modulos com dominio do exame, guias e exercicios existentes, fonte do exame.
+
+    :param roadmap: conteudo de ``aws_roadmap.yaml``.
+    :param cat: catalogo, para conferir guias, exercicios e biblioteca.
+    :returns: lista de problemas.
+    """
+    if not roadmap:
+        return []
+    errs = []
+    domains = {d["id"] for d in (roadmap.get("exam") or {}).get("domains") or []}
+    source = (roadmap.get("exam") or {}).get("source")
+    if source and source not in cat.library:
+        errs.append(f"roteiro aws: fonte do exame inexistente na biblioteca: {source}")
+    for m in roadmap.get("modules") or []:
+        mid = m.get("id", "?")
+        if m.get("domain") not in domains:
+            errs.append(f"roteiro aws {mid}: dominio desconhecido {m.get('domain')}")
+        errs += [f"roteiro aws {mid}: guia inexistente {g}" for g in m.get("guides") or [] if g not in cat.guides]
+        errs += [f"roteiro aws {mid}: exercicio inexistente {e}" for e in m.get("exercises") or []
+                 if e not in cat.exercises]
     return errs
 
 

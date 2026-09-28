@@ -1,0 +1,807 @@
+# Fontes oficiais consultadas em 2026-09-28. Exemplos locais, sem credenciais AWS.
+guides:
+  - id: aws.foundations
+    track: aws
+    title: Fundamentos de AWS para plataformas de dados
+    minutes: 10
+    summary: Contas, regiões, identidades e responsabilidades organizadas em uma plataforma de dados que você consegue explicar.
+    body: |
+      ## Comece pelo fluxo de dados
+
+      Aprender AWS por uma lista de siglas dificulta a entrevista. Comece com um pedido concreto: receber eventos de um aplicativo, preservar o histórico, produzir tabelas confiáveis e permitir consultas. Desenhe produtores, armazenamento, processamento, catálogo, consumo e operação. Só depois escolha serviços. Nesse desenho, cada seta também precisa de identidade, autorização, tratamento de falha e um responsável. Um serviço gerenciado reduz trabalho de infraestrutura, mas não decide o significado dos dados nem corrige um contrato inconsistente.
+
+      Use como exemplo uma plataforma de corridas. Eventos chegam com identificador, horário do acontecimento e horário de ingestão. A camada bruta preserva a entrada; uma transformação valida e deduplica; a camada de consumo calcula corridas concluídas por cidade. Separe os requisitos: atualização em minutos, reprocessamento de um dia e acesso restrito a identificadores pessoais. Essa descrição permite discutir alternativas antes de comprometer o projeto com um produto específico.
+
+      ## Conta, região e zona de disponibilidade
+
+      A conta AWS organiza recursos, identidades e cobrança. Separar desenvolvimento de produção em contas distintas é uma decisão de isolamento: um experimento deve ter permissões e orçamento diferentes do pipeline que fecha o faturamento. Não trate nomes de buckets ou tags como substitutos dessa separação. Para compartilhar dados, defina explicitamente quem publica, quem consome e qual identidade atravessa a fronteira entre contas.
+
+      Uma região é uma área geográfica que contém várias Availability Zones, ou AZs. Uma AZ reúne um ou mais datacenters com infraestrutura independente de outras zonas. Região e AZ não são sinônimos. Escolher uma região envolve residência dos dados, proximidade dos consumidores, serviços disponíveis e custos. Distribuir componentes entre AZs pode aumentar a tolerância a falhas, desde que a arquitetura e o serviço escolhido realmente suportem essa distribuição.
+
+      Não conclua que todo serviço é global ou que uma configuração se replica automaticamente. Documente a região dos dados, do processamento e das chaves. Em recuperação de desastre, pergunte quais recursos precisam ser recriados, quais dados estarão disponíveis e qual atraso é aceitável. Um desenho com duas regiões sem mecanismo de recuperação testado continua sendo apenas um desenho.
+
+      ## IAM sem credenciais espalhadas
+
+      IAM separa autenticação de autorização. Um usuário IAM é uma identidade à qual podem ser associadas credenciais; uma role é uma identidade assumível com permissões, sem credenciais permanentes próprias. Para pessoas, prefira federação e credenciais temporárias; para workloads, uma role adequada ao serviço. Evite colocar access keys no código, no notebook ou numa variável compartilhada por toda a equipe.
+
+      Uma policy descreve efeitos, ações, recursos e, quando necessário, condições. A política de confiança de uma role define quem pode assumi-la; as políticas de permissões definem o que a sessão pode fazer. Ao assumir uma role por meio do AWS STS, o chamador recebe credenciais temporárias. Conseguir assumir a role não significa conseguir ler qualquer bucket: o acesso aos dados passa por uma avaliação adicional de permissões.
+
+      Aplique privilégio mínimo a partir de operações reais. Um job que lê a camada bruta e escreve a tratada não precisa administrar usuários. Separe listar um bucket de obter seus objetos, pois são ações e recursos distintos. Revise permissões quando o pipeline muda. O exemplo local ajuda a visualizar o recorte por operação; ele não implementa toda a semântica de IAM, condições ou políticas entre contas.
+
+      ## Responsabilidade compartilhada
+
+      A AWS protege a infraestrutura da nuvem; o cliente continua responsável por dados, identidades e configurações sob seu controle. A divisão varia por serviço. Em EC2, o sistema operacional convidado e suas atualizações ficam sob responsabilidade do cliente. No S3, a AWS opera a infraestrutura e a plataforma, enquanto o cliente define classificação dos dados, acesso e opções de proteção.
+
+      Transforme essa divisão numa lista de donos. Quem revisa permissões? Quem responde por dados atrasados? Quem testa restauração? Quem controla dependências do código? Não use “serverless” como resposta para essas perguntas. Considere também a exclusão: retenção, cópias e resultados de consultas precisam obedecer ao contrato estabelecido pelo negócio, independentemente de onde o processamento executa.
+
+      ## Traduza conceitos conhecidos
+
+      S3 ocupa o papel de armazenamento de objetos do lake; não é um filesystem POSIX. Glue Data Catalog fornece metadados compatíveis com o ecossistema Hive. EMR executa frameworks como Spark, enquanto Glue oferece processamento ETL gerenciado. Athena permite consultas SQL sobre dados externos; Redshift oferece um warehouse analítico. MSK aproxima a operação de Kafka do modelo gerenciado, e MWAA faz isso com Airflow.
+
+      Essas correspondências são pontos de partida, não equivalências perfeitas. Separe plano de controle, que configura e agenda, de plano de dados, que lê e transforma registros. Uma falha de permissão no catálogo é diferente de uma falha de leitura no armazenamento. Ao desenhar as duas camadas, você consegue investigar erros sem aumentar permissões indiscriminadamente nem trocar o motor antes de entender o problema.
+
+      ## Como isso aparece na entrevista
+
+      Diante de “monte uma plataforma de dados na AWS”, comece por volume, latência, consumidores e recuperação. Explique uma conta de produção, a região escolhida, roles por workload e o caminho entre entrada, lake, transformação e consumo. Depois descreva uma falha concreta e seu diagnóstico. A resposta forte mostra como cada escolha atende ao requisito e quais responsabilidades continuam com a equipe, sem presumir que todas as empresas usam a mesma combinação de serviços.
+    examples:
+      - title: Permissões mínimas por etapa do pipeline
+        engine: python
+        code: |
+          grants = {
+              "ingestao": {("PutObject", "raw")},
+              "transformacao": {("GetObject", "raw"), ("PutObject", "curated")},
+              "analise": {("GetObject", "curated")},
+          }
+          requests = [("analise", "GetObject", "curated"),
+                      ("analise", "PutObject", "raw"),
+                      ("transformacao", "GetObject", "raw")]
+          for role, action, layer in requests:
+              allowed = (action, layer) in grants.get(role, set())
+              print(role, action, layer, "ALLOW" if allowed else "DENY")
+          assert ("PutObject", "raw") not in grants["analise"]
+        note: Modelo de privilégio mínimo por operação; não é um simulador completo de IAM.
+    takeaways:
+      - "Desenhe fluxo, requisitos e responsáveis antes de escolher serviços."
+      - "Conta, região e AZ representam fronteiras diferentes."
+      - "Roles assumidas usam credenciais temporárias e políticas de confiança."
+      - "Privilégio mínimo parte das ações e dos recursos necessários."
+      - "A responsabilidade do cliente muda com o serviço, mas não desaparece."
+    pitfalls:
+      - "Confundir confiança da role com autorização para ler os dados."
+      - "Usar credenciais permanentes compartilhadas por todos os pipelines."
+      - "Tratar serviço gerenciado como transferência da responsabilidade pelos dados."
+    exercises: [aws.iam-policy-evaluator]
+    decks: [aws]
+    tags: [architecture, ownership, reliability, trade-offs]
+    references:
+      - ref: aws-shared-responsibility
+        where: "Understanding the AWS Shared Responsibility Model; AWS responsibility e Customer responsibility."
+      - ref: aws-iam-roles
+        where: "IAM roles; When to create an IAM user (instead of a role); Roles terms and concepts."
+      - ref: aws-regions-azs
+        where: "AWS Regions and Availability Zones, definição das duas fronteiras geográficas."
+      - ref: aws-analytics-lens
+        where: "How to use this lens, avaliação das decisões arquiteturais e responsabilidades operacionais."
+      - ref: aws-glue-catalog
+        where: "Key features of the Data Catalog, Metadata repository e Integration with other AWS services."
+
+  - id: aws.s3-data-lake
+    track: aws
+    title: S3 como data lake, do layout à proteção
+    minutes: 12
+    summary: Organize objetos para leitura eficiente e diferencie consistência, retenção, versionamento e criptografia.
+    body: |
+      ## Objetos, buckets e prefixos
+
+      Um lake no S3 começa com objetos identificados por uma chave dentro de um bucket. Neste guia, considere buckets de uso geral. A chave `curated/events/dt=2026-09-28/part-000.parquet` contém um prefixo que parece um caminho de diretórios, mas o S3 mantém um espaço de nomes de objetos. A barra ajuda ferramentas a apresentar hierarquia; ela não transforma o serviço num filesystem com renomeação transacional de diretórios.
+
+      Separe a organização lógica da decisão de criar buckets. Camadas bruta e tratada podem ter necessidades distintas de acesso e retenção; isso justifica avaliar buckets separados. Dentro de cada conjunto, escolha prefixos previsíveis, com convenções documentadas. Evite incluir dados pessoais em nomes de objetos. Identificadores sensíveis podem aparecer em logs e ferramentas de operação mesmo quando o conteúdo está protegido.
+
+      ## Consistência não é transação de tabela
+
+      S3 oferece consistência forte de leitura após escrita para operações de objetos, incluindo sobrescritas e exclusões; listagens refletem escritas concluídas. Não acrescente um atraso arbitrário apenas para “esperar o S3 ficar consistente”. Ainda assim, vários arquivos publicados por um job não formam automaticamente uma transação única. Um leitor pode observar parte de uma publicação composta de diversas operações.
+
+      Para uma entrega em lote, defina um protocolo de publicação: arquivos imutáveis, validação do conjunto e um marcador ou metadado que determine quando o consumidor pode lê-lo. Para atualizações concorrentes de tabelas, avalie um formato transacional e a compatibilidade dos motores. A consistência de um objeto resolve uma questão diferente da atomicidade de um conjunto inteiro de arquivos.
+
+      A documentação informa pelo menos 3.500 requisições PUT/COPY/POST/DELETE ou 5.500 GET/HEAD por segundo por prefixo particionado. Esses números são referências de capacidade, não um teto rígido por bucket. O serviço escala, e a adaptação a um aumento de tráfego pode produzir respostas temporárias 503 Slow Down. Distribuição de acesso, paralelismo controlado e retries com backoff importam mais que inventar nomes aleatórios para toda chave.
+
+      ## Formato e particionamento seguem as consultas
+
+      Parquet armazena dados por coluna, permitindo evitar colunas desnecessárias e explorar metadados para reduzir leitura. Compare isso com ler um documento textual completo para extrair apenas duas métricas. Compressão, projeção de colunas e filtros têm efeitos combinados; não prometa uma redução fixa sem medir o conjunto real e o comportamento do motor.
+
+      Particione por uma dimensão frequentemente filtrada e com volume suficiente, como a data do evento. Acrescentar país pode ajudar quando quase todas as consultas o restringem. Particionar por usuário costuma criar muitos grupos pequenos. Também defina o fuso e diferencie data do evento de data da ingestão: um evento atrasado pode chegar hoje e pertencer à partição de ontem.
+
+      Arquivos pequenos aumentam listagens, requisições, planejamento e agendamento. Compactar reduz esse custo, mas arquivos enormes podem limitar paralelismo. Escolha um tamanho alvo como hipótese de projeto, não como limite universal do S3. Meça distribuição de tamanhos, bytes efetivamente lidos e tempo de planejamento. Ao compactar, mantenha o contrato de publicação para que leitores não misturem arquivos antigos e novos.
+
+      ## Classes e ciclo de vida
+
+      Classes de armazenamento oferecem compromissos diferentes entre custo, frequência de acesso, disponibilidade e recuperação. S3 Standard atende acesso frequente; classes de acesso infrequente e de arquivamento exigem avaliar cobranças de recuperação, duração mínima e eventuais etapas de restauração. “Glacier” não significa que todas as classes têm a mesma latência de acesso. Escolha a classe pelo prazo em que o dado precisa voltar a ser utilizável.
+
+      Lifecycle automatiza transições e expiração conforme regras. Antes de aplicá-lo, separe arquivos de dados, resultados temporários, logs e metadados necessários à recuperação. Uma regra por idade não entende sozinha quais arquivos continuam referenciados por uma tabela. O custo deve incluir versões antigas, requisições e reprocessamentos, além do armazenamento mensal da versão atual.
+
+      ## Versionamento, Object Lock e criptografia
+
+      Versioning preserva versões de objetos e ajuda a recuperar sobrescritas ou exclusões acidentais. Uma exclusão sem identificar versão normalmente cria um delete marker em bucket versionado; não elimina todas as versões anteriores. Planeje regras para versões não correntes. Versionamento não impede que alguém com permissões suficientes remova uma versão específica.
+
+      Object Lock usa um modelo WORM e requer versionamento. A proteção incide sobre versões. No modo governance, um bypass exige permissão e solicitação explícita; no compliance, uma versão protegida não pode ser removida ou ter a retenção encurtada por usuários, inclusive root, durante o período. Legal hold mantém a proteção até sua retirada autorizada. Combine essas escolhas com a política de retenção antes de ativar bloqueios longos.
+
+      Novos uploads recebem criptografia SSE-S3 por padrão. SSE-KMS usa chaves do AWS KMS, acrescentando controle por políticas e dependência de permissões e requisições do KMS. Criptografia não concede acesso: um leitor ainda precisa das autorizações aplicáveis ao objeto e à chave. Considere também o custo e as quotas do KMS ao projetar uma grande quantidade de operações.
+
+      ## Como isso aparece na entrevista
+
+      Para “o lake ficou caro e lento”, investigue arquivos pequenos, partições, colunas lidas e versões retidas antes de aumentar computação. Para “como impedir perda de dados”, diferencie publicação atômica da tabela, recuperação por versionamento e retenção com Object Lock. Use um exemplo de evento atrasado para explicar o layout e mostre como medir a melhoria sem alterar silenciosamente o significado das consultas.
+    examples:
+      - title: Construa uma chave de partição pela data UTC do evento
+        engine: python
+        code: |
+          from datetime import datetime, timezone
+          from urllib.parse import quote
+
+          def object_key(event_time, country, batch_id):
+              instant = datetime.fromisoformat(event_time)
+              if instant.tzinfo is None:
+                  raise ValueError("O evento precisa informar o fuso")
+              day = instant.astimezone(timezone.utc).date().isoformat()
+              return (f"curated/events/dt={day}/country={quote(country, safe='')}/"
+                      f"part-{quote(batch_id, safe='')}.parquet")
+
+          key = object_key("2026-09-28T23:30:00-03:00", "BR", "batch-42")
+          print(key)
+          assert "dt=2026-09-29/" in key
+          assert key == object_key("2026-09-29T02:30:00+00:00", "BR", "batch-42")
+        note: Escolha explícita de UTC; construir uma chave não grava um arquivo nem implementa commit transacional.
+    takeaways:
+      - "Prefixos organizam chaves de objetos; não são diretórios POSIX."
+      - "Consistência forte por objeto não garante atomicidade de uma tabela com vários arquivos."
+      - "Parquet, filtros e compactação reduzem trabalho de leitura."
+      - "Lifecycle precisa respeitar versões e arquivos ainda referenciados."
+      - "Versioning, Object Lock e criptografia resolvem problemas distintos."
+    pitfalls:
+      - "Tratar 3.500 e 5.500 requisições por prefixo como tetos rígidos do bucket."
+      - "Criar uma partição por usuário e produzir milhões de arquivos pequenos."
+      - "Supor que criptografia ou versionamento substituem políticas de acesso e retenção."
+    exercises: [aws.s3-partition-keys, aws.s3-lifecycle-plan, aws.s3-access-hot-prefixes]
+    decks: [aws]
+    tags: [lakehouse, parquet, partitions, lifecycle, retention]
+    references:
+      - ref: aws-s3-overview
+        where: "How Amazon S3 works; Amazon S3 data consistency model; Features of Amazon S3."
+      - ref: aws-s3-performance
+        where: "Best practices design patterns: optimizing Amazon S3 performance, taxas por prefixo e escalabilidade gradual."
+      - ref: aws-s3-lifecycle
+        where: "Managing the lifecycle of objects, Transition actions e Expiration actions."
+      - ref: aws-s3-object-lock
+        where: "How S3 Object Lock works; Retention periods; Retention modes; Legal holds."
+      - ref: aws-s3-sse-kms
+        where: "Using server-side encryption with AWS KMS keys (SSE-KMS); Permissions; S3 Bucket Keys."
+
+  - id: aws.glue-catalog
+    track: aws
+    title: Glue Data Catalog e ETL com contratos claros
+    minutes: 11
+    summary: Diferencie metadados, descoberta e processamento; use partições e bookmarks sem atribuir garantias que eles não oferecem.
+    body: |
+      ## Catálogo não é armazenamento
+
+      Uma tabela externa precisa dizer ao motor onde estão os arquivos, quais colunas existem, como interpretá-las e como localizar partições. O Glue Data Catalog centraliza esses metadados e é compatível com o ecossistema de metastore Hive. Ele permite que serviços analíticos compartilhem definições, mas cadastrar uma tabela não move seus registros para dentro do catálogo. Pense em um mapa dos dados, com localização e estrutura, separado do conteúdo armazenado.
+
+      Essa separação ajuda a diagnosticar incidentes. “Tabela não encontrada” pode indicar catálogo ou região errados. “Acesso negado” pode envolver o catálogo, o bucket ou a chave de criptografia. “Coluna com tipo inesperado” pode ser divergência entre arquivos e definição. Antes de recriar tudo, identifique qual camada falhou. O mesmo nome de tabela em ambientes diferentes não prova que eles consultam os mesmos objetos.
+
+      ## Crawlers ou definição explícita
+
+      Crawlers inspecionam fontes, inferem estrutura e registram metadados. São úteis para descoberta inicial e para conjuntos que chegam sem uma definição já controlada. Entretanto, inferência descreve o que foi encontrado; não estabelece o contrato de negócio. Um campo que aparece numérico numa amostra pode conter texto depois. Arquivos de erro no mesmo caminho podem influenciar uma descoberta indesejada.
+
+      Para dados publicados com contrato, prefira controlar schema e alterações por DDL, API ou infraestrutura versionada. Declare quais colunas são obrigatórias, como tratar novas colunas e o que fazer com valores incompatíveis. Se usar crawler, configure seu comportamento de atualização e revise as mudanças. Uma escolha razoável é descobrir a camada de exploração e publicar tabelas de consumo com definição explícita e testes de qualidade.
+
+      Imagine uma coluna `price` enviada como texto e convertida para decimal na camada tratada. Deixar o crawler decidir o tipo a cada execução torna o consumo imprevisível. Em vez disso, preserve o valor original, valide a conversão e envie registros inválidos para uma saída identificável. O catálogo então representa o contrato aprovado, enquanto métricas mostram quantos registros não conseguiram cumpri-lo.
+
+      ## Partições e partition projection
+
+      Em tabelas externas tradicionais, registrar uma partição associa valores de chaves a localizações. Gravar um novo prefixo no S3 não garante que todos os consumidores já conheçam essa partição. O pipeline precisa definir quem atualiza os metadados e em que momento. Faça a publicação dos dados e o registro das partições obedecerem ao mesmo protocolo de entrega.
+
+      Partition pruning restringe a leitura às partições relevantes para um filtro. Partition projection é outro mecanismo: no Athena, propriedades da tabela descrevem regras para calcular valores e localizações de partições sem buscar cada registro no catálogo. Com projection ativada, Athena ignora os metadados de partições registrados para aquela tabela. O catálogo continua armazenando as propriedades, mas quem interpreta a projeção é o Athena.
+
+      Essa distinção é essencial quando Spark, EMR ou Redshift Spectrum também leem a tabela: eles não herdam automaticamente a projeção do Athena. Além disso, regras podem gerar localizações sem arquivos. Muitos caminhos vazios prejudicam o desempenho, e valores fora do intervalo configurado podem retornar zero linhas sem erro. Valide limites, fuso e padrão do caminho antes de confiar no resultado de uma consulta.
+
+      ## Jobs Spark e capacidade
+
+      Glue ETL oferece jobs com Apache Spark, integrados ao catálogo e a fontes de dados. Configure versão do runtime, dependências, role, conexões e workers como parte do código de implantação. O fato de o serviço administrar infraestrutura não elimina problemas de skew, shuffle, serialização ou memória do driver. Um `collect()` desnecessário continua sendo uma decisão ruim.
+
+      DPU é uma unidade de capacidade. Na definição padrão, uma DPU corresponde a quatro vCPUs e 16 GB de memória; um worker G.1X tem uma DPU. Não aplique essa proporção cegamente a toda família: existem workers com perfis diferentes, inclusive opções otimizadas para memória. Dimensione pelo tipo escolhido, pela documentação da versão e pelas métricas do job. Dobrar DPUs não garante reduzir o tempo pela metade.
+
+      ## Bookmarks e reprocessamento
+
+      Job bookmarks preservam estado para evitar reler entradas já processadas em fontes compatíveis. Para S3, o Glue considera o horário de última modificação dos objetos. Esse estado não equivale ao horário de negócio do evento. Um arquivo alterado pode voltar ao processamento, e uma atualização na origem precisa respeitar o mecanismo de acompanhamento usado pela fonte.
+
+      O código integra o ciclo de inicialização e commit do job; o contexto das transformações identifica elementos do estado. Resetar ou retroceder o bookmark não limpa arquivos de saída. Portanto, planeje destino idempotente, sobrescrita controlada ou saída separada para backfill. Um bookmark não é uma garantia transacional de exactly-once entre origem e destino. Teste a falha depois da escrita e antes da confirmação do progresso.
+
+      ## Glue ou EMR
+
+      Prefira avaliar Glue quando o problema é um ETL com integração ao catálogo e pouca necessidade de administrar clusters. Avalie EMR quando versões, bibliotecas, frameworks e controle do ambiente são decisivos. EMR Serverless também reduz a operação de infraestrutura, portanto “Glue é gerenciado, EMR é manual” é uma comparação incompleta. Compare compatibilidade, tempo de inicialização, previsibilidade, capacidade de diagnóstico e custo da carga inteira.
+
+      ## Como isso aparece na entrevista
+
+      Para “o backfill duplicou a tabela”, explique primeiro o destino e o estado do bookmark. Para “Athena encontra dados e Spark não”, examine projection, registro de partições e catálogo. Proponha um contrato versionado, uma política de evolução e um teste de recuperação. Sua escolha entre crawler e DDL deve refletir quem controla a fonte e quão estável precisa ser a interface de consumo.
+    examples:
+      - title: Progresso de entrada não desfaz efeitos no destino
+        engine: python
+        code: |
+          source = [{"id": 1, "modified": 10, "value": "a"},
+                    {"id": 2, "modified": 20, "value": "b"}]
+          bookmark = 0
+          append_sink = []
+          keyed_sink = {}
+          pending = [r for r in source if r["modified"] > bookmark]
+          # Primeira tentativa escreveu, mas falhou antes de confirmar progresso.
+          for attempt in (1, 2):
+              append_sink.extend(pending)
+              for row in pending:
+                  keyed_sink[row["id"]] = row
+              print(attempt, len(append_sink), len(keyed_sink))
+          bookmark = max(r["modified"] for r in pending)
+          assert len(append_sink) == 4 and len(keyed_sink) == 2
+          print("progresso confirmado:", bookmark)
+        note: Simulação conceitual de falha e retry, não uma reprodução do algoritmo interno de bookmarks do Glue.
+    takeaways:
+      - "O Data Catalog descreve os dados; não armazena os registros da tabela externa."
+      - "Crawler descobre estrutura; contrato precisa de controle explícito."
+      - "Partition projection é interpretada pelo Athena e não substitui metadados para todos os motores."
+      - "Dimensione workers pela família e pelo comportamento do job."
+      - "Bookmarks acompanham entradas e não limpam o destino de um backfill."
+    pitfalls:
+      - "Permitir que inferência de schema altere silenciosamente tabelas de consumo."
+      - "Esperar que Spark use automaticamente a partition projection do Athena."
+      - "Confundir bookmark com escrita idempotente ou transação entre serviços."
+    exercises: [aws.glue-schema-merge]
+    decks: [aws]
+    tags: [schema evolution, partitions, incremental loads, idempotency, spark]
+    references:
+      - ref: aws-glue-catalog
+        where: "Data discovery and cataloging in AWS Glue; Key features of the Data Catalog."
+      - ref: aws-glue-spark-jobs
+        where: "Defining job properties for Spark jobs, Worker type e Number of workers."
+      - ref: aws-glue-bookmarks
+        where: "Using job bookmarks in AWS Glue; Operational details; Best practices."
+      - ref: aws-athena-projection
+        where: "Understand partition pruning vs. partition projection; Considerations and limitations."
+      - ref: aws-emr-serverless
+        where: "What is Amazon EMR Serverless?; Concepts, Application e Workers."
+
+  - id: aws.athena-redshift
+    track: aws
+    title: Athena e Redshift, escolha pelo padrão de consulta
+    minutes: 12
+    summary: Compare SQL sobre o lake com um warehouse MPP, incluindo layout, capacidade, concorrência e modelo de cobrança.
+    body: |
+      ## A pergunta é sobre a carga
+
+      Athena e Redshift podem participar da mesma plataforma. Para escolher, descreva frequência, concorrência, volume lido, complexidade dos joins, tempo de resposta e necessidade de atualizar dados. Uma investigação eventual de logs e um painel consultado continuamente têm comportamentos distintos. Avalie também quem opera o ambiente e quanto esforço a equipe pode dedicar a modelagem, tuning e controle de capacidade.
+
+      Considere duas demandas sobre corridas. Uma pessoa investiga um incidente numa janela de duas horas; outra precisa atualizar indicadores de centenas de cidades ao longo do dia. No primeiro caso, acesso direto aos arquivos pode evitar uma carga adicional. No segundo, tabelas modeladas e agregados reutilizáveis podem justificar uma camada de serving. A escolha depende do conjunto de consultas, não apenas de uma execução isolada.
+
+      ## Athena sobre dados externos
+
+      Athena permite consultar dados no S3 usando SQL. O engine version 3 incorpora funcionalidades do ecossistema Trino, com alterações e integrações próprias da AWS. Não presuma equivalência integral com qualquer versão do Trino instalada localmente. Valide funções, tipos, tratamento de timestamps e comportamento da versão efetivamente selecionada. Os exemplos deste aplicativo executam no DuckDB e demonstram conceitos, não compatibilidade completa de dialetos.
+
+      No modelo SQL sob demanda, a cobrança considera bytes examinados, expressos em preço por TB. Há arredondamento por MB e mínimo de 10 MB por consulta. Esse modelo não descreve todas as opções do Athena: reservas de capacidade têm cobrança por capacidade, e Athena para Spark tem outro modelo. Armazenamento, requisições S3 e outros componentes aplicáveis continuam fora da conta isolada da consulta.
+
+      Reduza leitura com filtros sobre partições, seleção de colunas e formatos colunares comprimidos. `LIMIT` não é uma estratégia geral para reduzir bytes examinados. Filtrar uma data derivada de uma coluna pode não equivaler a restringir explicitamente a chave de partição. Observe o plano e as estatísticas de execução. Meça também planejamento: uma consulta pode ler pouco e gastar tempo descobrindo muitos arquivos ou partições.
+
+      ## Materialização e controle de consultas
+
+      CTAS cria uma tabela a partir do resultado de uma consulta e grava os dados correspondentes. É útil para transformar um conjunto exploratório numa saída organizada. UNLOAD grava o resultado em arquivos sem exigir a criação de uma tabela de destino. Escolha conforme o contrato de consumo; ambos precisam de estratégia para caminhos de saída, permissões, reexecução e limpeza de artefatos de falhas.
+
+      Workgroups ajudam a separar cargas e aplicar configurações, controles de uso e acompanhamento. Organize ambientes e equipes para atribuir consumo e proteger a capacidade de trabalho importante. Defina onde resultados ficam armazenados, quem pode lê-los e quando expiram. Um resultado de consulta contendo dados pessoais exige o mesmo cuidado que a tabela de origem. Limites de leitura ajudam a conter consultas acidentais, mas não substituem a revisão do layout.
+
+      ## Redshift e execução MPP
+
+      Redshift é um warehouse com processamento massivamente paralelo. A execução distribui trabalho e dados para realizar operações analíticas. Distribuição ruim pode causar transferência excessiva entre nós ou concentrar trabalho. Uma distribution key apropriada pode aproximar dados usados juntos em joins; uma chave muito enviesada pode fazer o contrário. Também existem escolhas automáticas, que devem ser avaliadas antes de impor configuração manual.
+
+      Sort keys organizam dados para favorecer filtros e reduzir blocos examinados, especialmente em intervalos relevantes. Não confunda sort key com índice B-tree nem distribution key com partição de diretório do lake. Escolha segundo consultas e distribuição observadas. Colunas frequentemente filtradas, cardinalidade, skew e volume de atualização importam mais que uma receita fixa de “sempre usar a data”.
+
+      Nos nós RA3, managed storage permite dimensionar computação e armazenamento de forma mais independente. O serviço administra dados entre armazenamento local de alto desempenho e a camada gerenciada baseada em S3. Isso não transforma uma tabela interna em um diretório Parquet que qualquer ferramenta deve editar. RA3 é uma opção de cluster provisionado, não a definição de todas as modalidades atuais do Redshift.
+
+      Redshift Serverless provisiona e ajusta capacidade sem exigir que você administre um cluster provisionado. A capacidade é expressa em RPUs, com cobrança de computação pelo uso e armazenamento considerado separadamente. Serverless ainda exige atenção a limites de uso, modelagem, concorrência e planos. Spectrum permite consultas a dados externos no S3 e pode combinar lake com tabelas internas; leitura externa também precisa de catálogo, permissões e layout adequados.
+
+      ## Faça uma comparação justa
+
+      Monte um pequeno conjunto representativo de consultas: investigação seletiva, agregação recorrente e join amplo. Registre latência, bytes examinados, concorrência e custo total estimado. Inclua carga e manutenção de tabelas, resultados S3 e esforço operacional. Não compare uma consulta Athena fria com um resultado já materializado do warehouse sem explicar a diferença. Considere uma solução híbrida quando exploração e serving têm requisitos distintos.
+
+      ## Como isso aparece na entrevista
+
+      Ao ouvir “Athena ou Redshift?”, peça o padrão de uso e proponha critérios de medição. Para um painel caro, investigue repetição de scans e possibilidade de agregados. Para um join lento no warehouse, examine redistribuição e skew. Termine com uma escolha condicionada aos requisitos e com o sinal que faria você revisá-la, como crescimento de concorrência ou mudança da janela de atualização.
+    examples:
+      - title: Estime a parcela de leitura de consultas sob demanda
+        engine: python
+        code: |
+          from decimal import Decimal, ROUND_CEILING
+
+          def scan_charge(scanned_bytes, usd_per_tb):
+          # Convenção binária explícita para a estimativa didática (MB e TB).
+              mb = Decimal(1024 ** 2)
+              billed_mb = max(Decimal(10),
+                              (Decimal(scanned_bytes) / mb).to_integral_value(rounding=ROUND_CEILING))
+              return billed_mb * mb / Decimal(1024 ** 4) * usd_per_tb
+
+          illustrative_rate = Decimal("5")  # Hipótese didática, não cotação regional.
+          for label, size in [("texto", 1024 ** 4), ("colunar seletivo", 64 * 1024 ** 3)]:
+              print(label, f"USD {scan_charge(size, illustrative_rate):.4f}")
+          assert scan_charge(1, illustrative_rate) == scan_charge(10 * 1024 ** 2, illustrative_rate)
+        note: Somente a parcela SQL por bytes examinados; tarifa parametrizada, sem custos S3, impostos ou reserva de capacidade.
+    takeaways:
+      - "Escolha o motor pelo conjunto de consultas e sua concorrência."
+      - "Athena SQL sob demanda cobra por bytes examinados; há outros modelos de capacidade."
+      - "CTAS materializa uma tabela; UNLOAD exporta resultados em arquivos."
+      - "Distribuição e ordenação no Redshift resolvem problemas diferentes."
+      - "RA3, Serverless e Spectrum precisam ser distinguidos na arquitetura."
+    pitfalls:
+      - "Usar LIMIT como garantia de redução do custo de leitura."
+      - "Supor que Athena engine 3 é idêntico a qualquer instalação de Trino."
+      - "Comparar motores sem incluir ingestão, armazenamento e concorrência."
+    exercises: [aws.athena-cost, aws.athena-partition-pruning, aws.design-warehouse-choice]
+    decks: [aws]
+    tags: [cloud cost, partitions, parquet, join strategies, serving]
+    references:
+      - ref: aws-athena-pricing
+        where: "SQL queries; SQL queries with Capacity Reservations; Additional costs; Example 1 – SQL query."
+      - ref: aws-athena-engine3
+        where: "Athena engine version 3, introdução; Breaking changes, Query syntax changes e Data processing changes."
+      - ref: aws-athena-projection
+        where: "Understand partition pruning vs. partition projection, redução das partições examinadas."
+      - ref: aws-redshift-architecture
+        where: "Amazon Redshift architecture, introdução sobre MPP; tópico Columnar storage."
+      - ref: aws-redshift-clusters
+        where: "Clusters and nodes in Amazon Redshift, parágrafos sobre RA3 e managed storage; Determining the number of nodes."
+      - ref: aws-redshift-serverless
+        where: "What is Amazon Redshift Serverless?, organização por workgroups e namespaces e acesso ao lake."
+
+  - id: aws.emr-spark
+    track: aws
+    title: Spark na AWS com EMR
+    minutes: 11
+    summary: Compare EC2, Serverless e EKS, dimensione pelo gargalo e trate armazenamento e interrupções como decisões de arquitetura.
+    body: |
+      ## O Spark continua sendo Spark
+
+      Rodar Spark na AWS não elimina driver, executors, stages, shuffle ou partições. O plano lógico continua virando trabalho distribuído, e uma chave enviesada continua concentrando tarefas. O que muda é o ambiente: provisionamento, identidade, conectores, rede, armazenamento e cobrança. Separe uma falha do código de uma falha de infraestrutura. Antes de trocar instâncias, localize o stage lento e veja se o problema é CPU, memória, disco, rede ou pouca possibilidade de paralelismo.
+
+      Use uma carga concreta: deduplicar eventos de corridas e juntar atributos de motoristas. Meça entrada, quantidade de arquivos, cardinalidade das chaves, bytes de shuffle e tamanho da saída. Repita com uma amostra representativa, incluindo a cidade mais movimentada. Uma amostra uniforme pequena pode esconder exatamente o skew que derruba a execução em produção. Documente também o prazo e a política de reexecução.
+
+      ## EMR sobre EC2
+
+      EMR on EC2 oferece clusters com frameworks do ecossistema de dados e controle sobre instâncias e configurações. Em um cluster típico, o nó primary coordena serviços; nós core executam trabalho e armazenam dados HDFS; nós task acrescentam computação sem armazenar blocos HDFS. Essa distinção importa quando você remove capacidade ou usa Spot. Guardar a única cópia durável do resultado no armazenamento transitório do cluster compromete a recuperação.
+
+      Esse modelo faz sentido quando a equipe precisa ajustar profundamente o ambiente, combinar aplicações ou controlar o perfil de máquinas. Em contrapartida, precisa cuidar de duração do cluster, capacidade ociosa, atualizações e falhas. Clusters efêmeros podem separar cargas e facilitar reprodução, mas o tempo de inicialização faz parte do prazo. Clusters persistentes amortizam inicialização, porém exigem isolamento e disciplina para encerrar recursos sem uso.
+
+      ## Fleets e Spot
+
+      Instance fleets expressam capacidade alvo e alternativas de tipos de instância, com parcelas On-Demand e Spot. Diversificar tipos compatíveis aumenta as opções de provisionamento. As unidades de capacidade precisam representar o planejamento feito pela equipe; não confunda um peso configurado com uma promessa de desempenho idêntico entre máquinas. Compare memória, disco e rede, além da contagem de processamento.
+
+      Informar várias subnets permite ao EMR escolher uma AZ adequada na criação do cluster; isso não distribui automaticamente os nós desse cluster por várias AZs. Também não significa que um cluster existente migra de zona quando ocorre uma interrupção regional. Explique essa fronteira ao discutir disponibilidade, pois ela altera a estratégia de recriação e a localização do estado durável.
+
+      Spot é uma opção útil para nós task em cargas tolerantes a interrupção. A perda de executors pode exigir recomputação e prejudicar o prazo, mesmo sem perda do dado de origem. Preserve capacidade base conforme o SLA e defina limites de expansão. Uma redução no preço por hora não representa economia se o job repetir trabalho continuamente ou perder a janela de publicação.
+
+      ## EMR Serverless e EMR on EKS
+
+      EMR Serverless executa aplicações Spark ou Hive sem exigir administração de clusters. Você seleciona release, configura a aplicação, submete jobs com uma runtime role e estabelece limites. O serviço gerencia workers conforme a necessidade. Capacidade pré-inicializada pode reduzir espera, mas precisa entrar na avaliação de custo. Serverless reduz operação de infraestrutura; não escolhe automaticamente bons joins nem conserta bibliotecas incompatíveis.
+
+      EMR on EKS leva aplicações EMR ao Amazon Elastic Kubernetes Service. É uma alternativa relevante quando já existe uma plataforma Kubernetes com equipe responsável, padrões de isolamento e operação maduros. O benefício de compartilhar infraestrutura deve ser comparado ao esforço de manter permissões, capacidade e observabilidade nesse ambiente. Não adote EKS apenas porque o job é distribuído: isso acrescenta decisões que uma equipe pequena talvez não precise administrar.
+
+      Compare as três opções usando o mesmo workload, dependências e critérios. EC2 enfatiza controle do cluster; Serverless reduz administração de capacidade; EKS integra o processamento à plataforma Kubernetes. Verifique suporte do runtime e das integrações na release escolhida. Evite construir uma matriz de funcionalidades como se fosse permanente, pois versões e disponibilidade regional mudam.
+
+      ## S3, EMRFS e dimensionamento
+
+      EMRFS é um conector tradicional para acessar S3 a partir do ecossistema Hadoop no EMR. Há uma atualização importante: desde EMR 7.10.0, S3A substitui EMRFS como conector S3 padrão. Confirme qual conector e qual committer sua release usa antes de copiar configurações antigas. Consistência forte do S3 não torna renomeações nem publicações de vários arquivos equivalentes às de um filesystem local.
+
+      Preserve dados duráveis no armazenamento apropriado e trate shuffle, caches e disco local como recursos de execução. Dimensione memória para o conjunto ativo de cada tarefa, com espaço para overhead, e distribua partições para ocupar executors sem criar tarefas minúsculas demais. O exemplo calcula ondas de execução sob hipóteses simplificadas; ele não prevê duração real. Skew, contenção e leitura remota podem mudar completamente o resultado.
+
+      ## Como isso aparece na entrevista
+
+      Para “migre um job Spark para AWS”, explique runtime, dependências, identidade, rede, armazenamento e publicação antes de escolher uma máquina. Para “como baratear?”, investigue tempo ocioso e shuffle, depois considere Spot e ajuste de capacidade. Mostre como recuperar uma execução interrompida e onde consultar seus logs. Termine justificando EC2, Serverless ou EKS pela maturidade da equipe e pelos requisitos da carga.
+    examples:
+      - title: Ondas de tarefas antes e depois de perder executors
+        engine: python
+        code: |
+          from math import ceil
+
+          def waves(partitions, executors, cores_per_executor):
+              slots = executors * cores_per_executor
+              if slots <= 0:
+                  raise ValueError("É preciso ter capacidade disponível")
+              return ceil(partitions / slots)
+
+          partitions = 240
+          for label, executors in [("capacidade inicial", 10), ("após interrupção", 6)]:
+              print(label, "ondas mínimas:", waves(partitions, executors, 4))
+          assert waves(240, 10, 4) == 6
+          assert waves(240, 6, 4) == 10
+        note: Uma tarefa por core, tarefas de tamanho igual e nenhum outro gargalo; não é um estimador de tempo de Spark.
+    takeaways:
+      - "O diagnóstico começa pelo plano e pelo stage, mesmo em serviço gerenciado."
+      - "EC2, Serverless e EKS oferecem graus diferentes de controle e operação."
+      - "Fleets diversificam capacidade; várias subnets não tornam o cluster multi-AZ."
+      - "Spot precisa de tolerância a interrupção e recuperação dentro do prazo."
+      - "Desde EMR 7.10.0, S3A é o conector S3 padrão no lugar de EMRFS."
+    pitfalls:
+      - "Dimensionar executors apenas pelo volume total da entrada."
+      - "Guardar o único resultado durável no disco de um cluster efêmero."
+      - "Copiar ajustes de EMRFS sem conferir release, conector e committer."
+    exercises: [aws.design-batch-platform]
+    decks: [aws]
+    tags: [spark, shuffle, skew, performance, reliability]
+    references:
+      - ref: aws-emr-fleets
+        where: "Instance fleet options; Setting target capacities; Multiple subnet (Availability Zones) options; Allocation strategy."
+      - ref: aws-emr-serverless
+        where: "Concepts, Release version, Job run, Workers e Pre-initialized capacity."
+      - ref: aws-emr-eks
+        where: "What is Amazon EMR on EKS?, implantação dos frameworks e compartilhamento da plataforma Kubernetes."
+      - ref: aws-emr-filesystem
+        where: "EMR File System (EMRFS), nota inicial sobre S3A desde 7.10.0 e aviso sobre speculative execution e committers."
+
+  - id: aws.streaming
+    track: aws
+    title: Streaming com Kinesis, Firehose, MSK e Flink
+    minutes: 12
+    summary: Separe transporte, entrega e processamento com estado; dimensione shards e planeje retenção e replay.
+    body: |
+      ## Quatro papéis diferentes
+
+      Streaming não é sinônimo de um único serviço. Separe o produtor que gera eventos, o transporte que permite consumi-los, a aplicação que transforma o fluxo e o destino que atende consultas. Kinesis Data Streams oferece um log particionado gerenciado; Amazon Data Firehose entrega dados a destinos; Amazon MSK oferece Kafka gerenciado; Managed Service for Apache Flink executa aplicações de processamento. Eles podem ser alternativas em uma camada e complementares em outra.
+
+      Antes de escolher, registre taxa média e pico, tamanho dos registros, quantidade de consumidores, latência exigida e tempo máximo de recuperação. Um fluxo de telemetria para arquivamento tem requisitos diferentes de detecção de fraude com estado por conta. Também pergunte sobre replay: reler o histórico para um consumidor novo é diferente de repetir somente uma entrega que falhou no destino.
+
+      ## Kinesis e shards
+
+      Um stream Kinesis é dividido em shards. No modo provisioned, você administra a quantidade de shards. Cada shard suporta escrita de até 1 MB/s ou 1.000 registros/s: as duas restrições precisam ser respeitadas, valendo a que saturar primeiro. Uma carga de registros pequenos pode esgotar a contagem antes de usar toda a capacidade em bytes. Inclua a partition key no planejamento do tamanho enviado.
+
+      Na leitura compartilhada via GetRecords, o limite total é 2 MB/s por shard, dividido entre consumidores que usam esse caminho. Há também limites de chamadas da API; planejar apenas bytes é insuficiente. Enhanced fan-out oferece até 2 MB/s por shard por consumidor registrado, com capacidade dedicada. Não descreva “2 MB/s de leitura” sem dizer qual modelo de consumo está sendo considerado.
+
+      A partition key influencia o shard que recebe o registro. Uma chave muito frequente pode sobrecarregar um shard mesmo quando existe capacidade livre no conjunto. A conta de shards por volume total é apenas um limite inferior. Se a aplicação exige ordem por entidade, distribuir uma entidade entre várias chaves altera o contrato de ordenação e pode exigir reconciliação no consumidor. Não use salting como solução automática sem discutir esse efeito.
+
+      ## Capacidade e retenção
+
+      No modo on-demand, o serviço administra a capacidade conforme o tráfego; no provisioned, a equipe configura os shards. On-demand reduz planejamento manual, mas não elimina quotas regionais, limites por chave nem cuidados com aumentos abruptos. Verifique o modo específico, a região e o histórico de tráfego antes de prometer absorção instantânea de qualquer pico. Compare a previsibilidade da carga com o esforço operacional de acompanhar capacidade.
+
+      A retenção padrão do Kinesis Data Streams é 24 horas e pode ser ampliada até 365 dias, com cobranças adicionais além da retenção padrão. Retenção é a janela disponível para recuperação e replay, não um backup eterno. Dimensione-a pelo pior atraso operacional aceitável, mais o tempo necessário para o consumidor alcançar novamente a produção. Retomar leitura no limite da janela pode ser tarde demais.
+
+      Não confunda tamanho máximo de registro com vazão sustentada. O suporte atual a registros grandes depende da configuração e das integrações; o exemplo usa registros pequenos e os limites sustentados por shard. Ao conectar serviços, verifique o menor limite do caminho inteiro. Um produtor aceitar determinado registro não garante que transformação, entrega e destino também o aceitem.
+
+      ## Firehose entrega, Flink transforma com estado
+
+      Firehose administra entrega para destinos como S3 e pode transformar os dados antes da entrega. O buffering por tamanho ou intervalo faz parte desse caminho. Portanto, “receber eventos continuamente” não significa publicar cada evento no destino sem espera. Escolha parâmetros considerando latência e quantidade de objetos gerados. Um buffer pequeno pode favorecer atualização rápida e produzir muitos arquivos pequenos no lake.
+
+      Para replay independente por múltiplas aplicações, avalie uma camada de stream com retenção explícita em vez de atribuir ao Firehose a semântica de um broker Kafka. Defina também como tratar falhas, registros inválidos e duplicatas. A aplicação consumidora precisa de chaves e regras para reconhecer reentregas quando elas ocorrerem. Confirme o comportamento específico do destino, pois uma garantia genérica para todos os conectores seria enganosa.
+
+      Managed Service for Apache Flink é apropriado quando a transformação precisa de estado, janelas e lógica contínua. A equipe ainda define event time, watermarks, tratamento de atrasos e recuperação. Checkpoints ajudam a restaurar progresso e estado, mas a garantia de ponta a ponta depende também da origem e do sink. Uma contagem correta após reinício exige que estado restaurado e efeitos externos sejam compatíveis.
+
+      ## Kinesis ou MSK
+
+      MSK gerencia infraestrutura para Apache Kafka e preserva seu ecossistema de clientes e ferramentas. É uma opção natural quando Kafka já é um contrato importante da plataforma. Ainda é preciso projetar tópicos, partições, retenção e consumidores. A responsabilidade concreta muda conforme a modalidade escolhida; gerenciado não significa que cardinalidade de chaves, lag e configuração deixam de importar.
+
+      Compare Kinesis e MSK por compatibilidade, operação, padrão de consumidores e custo total. Não converta shard para partição Kafka por uma equivalência fixa de desempenho. Faça testes com o perfil real de mensagens e de leitura. Acrescente margem para recuperação: um consumidor que só acompanha a taxa atual nunca reduz um backlog acumulado.
+
+      ## Como isso aparece na entrevista
+
+      Para “receba cem mil eventos por segundo”, peça o tamanho e a distribuição das chaves antes de calcular capacidade. Explique o limite inferior de shards, a margem e o teste de chave quente. Depois defina retenção, replay e publicação idempotente. Justifique Firehose pela entrega administrada, Flink pela transformação com estado e MSK pela necessidade de Kafka, sem apresentar esses serviços como substitutos equivalentes.
+    examples:
+      - title: Limite inferior de shards e impacto de uma chave quente
+        engine: python
+        code: |
+          from math import ceil
+          records_per_second = 7500
+          bytes_per_record_with_key = 400
+          # Convenção decimal explícita para a conta didática em MB/s.
+          mb = 1_000_000
+          by_records = ceil(records_per_second / 1000)
+          by_bytes = ceil(records_per_second * bytes_per_record_with_key / mb)
+          minimum = max(by_records, by_bytes)
+          hot_key_rate = 1400
+          print("limite inferior:", minimum, "shards")
+          print("uma chave excede a contagem por shard:", hot_key_rate > 1000)
+          print("leitura compartilhada agregada teórica:", minimum * 2, "MB/s")
+          assert minimum == 8
+        note: Registros pequenos, distribuição ideal e nenhuma margem; não cobre bursts, quotas de API nem dimensiona uma implantação real.
+    takeaways:
+      - "Dimensione escrita por bytes e registros, usando a restrição mais exigente."
+      - "GetRecords compartilha vazão; enhanced fan-out dedica vazão por consumidor e shard."
+      - "On-demand não elimina chaves quentes nem quotas."
+      - "Retenção deve cobrir atraso e tempo de recuperação do backlog."
+      - "Firehose entrega dados; Flink implementa processamento contínuo com estado."
+    pitfalls:
+      - "Calcular shards pela média global e ignorar concentração numa chave."
+      - "Confundir retenção do stream com garantia de exactly-once no destino."
+      - "Escolher MSK ou Kinesis sem avaliar clientes, replay e operação."
+    exercises: [aws.kinesis-shard-sizing, aws.design-kinesis-pipeline]
+    decks: [aws]
+    tags: [streaming, ingestion, retention, event time, watermark]
+    references:
+      - ref: aws-kinesis-quotas
+        where: "Quotas and limits, Data stream throughput, GetRecords transaction size e Data read rate per shard."
+      - ref: aws-kinesis-concepts
+        where: "Capacity Mode; Retention Period; Shard; Partition Key."
+      - ref: aws-firehose
+        where: "Learn key concepts, Buffer size and buffer interval; Understand data flow in Amazon Data Firehose."
+      - ref: aws-msk
+        where: "What is Amazon MSK?, gerenciamento da infraestrutura e compatibilidade com Apache Kafka."
+      - ref: aws-managed-flink
+        where: "What is Amazon Managed Service for Apache Flink?, aplicações Apache Flink e processamento de streaming."
+
+  - id: aws.orchestration
+    track: aws
+    title: Orquestração de dados com Step Functions e MWAA
+    minutes: 10
+    summary: Separe eventos, agendamento, coordenação e execução; escolha a ferramenta pelo ciclo de vida do pipeline.
+    body: |
+      ## Coordenar não é processar
+
+      Um orquestrador decide quando uma etapa pode começar, acompanha seu resultado e escolhe o próximo passo. O processamento pesado deve ficar num motor adequado ao volume. Pense num fechamento diário: verificar entradas, transformar, validar qualidade e publicar. O fluxo precisa distinguir ausência de dados, falha temporária e violação de contrato. Executar novamente todas as etapas sem entender qual efeito já ocorreu pode duplicar a saída.
+
+      Comece definindo unidade de trabalho e identidade da execução. Uma combinação de dataset, intervalo e versão do código pode identificar uma entrega. Essa identidade ajuda a correlacionar logs e controlar reprocessamentos. Evite usar apenas “agora” como parâmetro: um retry deve trabalhar sobre a mesma janela lógica, mesmo que o relógio tenha avançado para outro dia. Agendamento e significado temporal dos dados são coisas diferentes.
+
+      ## Step Functions
+
+      Step Functions coordena workflows descritos como máquinas de estados. Estados representam tarefas, decisões, esperas e caminhos paralelos; integrações permitem chamar serviços. Use-o quando o fluxo é orientado a estados explícitos e a integrações, com condições claras de sucesso e falha. A execução pode acompanhar um job externo em vez de manter uma função ocupada esperando o resultado.
+
+      Standard e Express têm características e garantias diferentes. Standard segue um modelo de execução exactly-once dos estados, salvo retries configurados; isso não torna automaticamente transacionais os efeitos em serviços externos. Express assíncrono usa at-least-once, enquanto Express síncrono tem semântica at-most-once. Escolha o tipo pelo comportamento e pelas integrações exigidas, não apenas pela aparência do diagrama.
+
+      Configure retries somente para erros recuperáveis, com espera e número de tentativas limitados. Separe tratamento de falha de validação de um timeout de rede. Quando uma chamada expira depois de o destino ter aceitado o pedido, o resultado pode ser ambíguo. Uma chave idempotente e uma consulta ao estado do job são mais úteis que lançar outro job imediatamente. Registre a decisão de recuperação como parte da execução.
+
+      ## MWAA e o modelo Airflow
+
+      Amazon MWAA gerencia um ambiente Apache Airflow. A equipe escreve DAGs em Python e usa operadores e sensores para coordenar tarefas. Esse modelo é especialmente interessante quando dependências entre pipelines, janelas de dados, backfills e integrações já fazem parte da prática da equipe. A AWS administra componentes da infraestrutura, mas código do DAG, dependências e comportamento das tarefas continuam exigindo manutenção.
+
+      Não transforme o worker Airflow no lugar de executar uma transformação distribuída enorme. Prefira submeter trabalho ao motor e acompanhar seu estado. Configure concorrência para que um backfill não consuma toda a capacidade reservada às entregas atuais. O histórico do orquestrador ajuda a saber o que rodou, mas a validação da saída precisa confirmar que o dado publicado atende ao contrato.
+
+      Ao comparar MWAA e Step Functions, pense no modelo de autoria, na experiência existente da equipe, na integração com outros ambientes e na forma de investigar falhas. Uma plataforma com muitos DAGs pode ganhar continuidade com Airflow. Um fluxo pontual de eventos e serviços pode ficar mais simples numa máquina de estados. Essa é uma decisão de operação e manutenção, além de uma comparação de funcionalidades.
+
+      ## EventBridge e Lambda
+
+      EventBridge conecta componentes por eventos. Event buses roteiam eventos por regras; Pipes conecta uma origem a um destino com possibilidades de transformação e enriquecimento. EventBridge Scheduler agenda invocações recorrentes ou únicas. Esses mecanismos podem iniciar o workflow, mas não substituem automaticamente o estado de um processo inteiro com várias dependências e compensações.
+
+      Lambda é útil para validações curtas, adaptação de mensagens e integração entre APIs. Uma invocação convencional tem timeout máximo de 900 segundos, ou 15 minutos. A faixa de memória configurável documentada vai de 128 a 10.240 MB, com recursos de CPU proporcionais à memória. Contas novas podem começar com quotas reduzidas; consulte a quota efetiva antes de dimensionar. O limite por invocação não deve ser confundido com a duração total de mecanismos de coordenação durável.
+
+      Não quebre arbitrariamente um ETL longo em funções só para contornar timeout. Primeiro verifique se as partes têm entradas e saídas independentes, estado recuperável e limites conhecidos. Se precisam de shuffle ou grandes volumes em memória, um motor distribuído pode ser mais adequado. Passe referências aos dados entre etapas, mantendo o conteúdo grande no armazenamento, em vez de transportar todo o dataset no payload de coordenação.
+
+      ## Glue workflows e critérios de escolha
+
+      Glue workflows organizam jobs, crawlers e triggers dentro do ecossistema Glue. São uma alternativa direta quando o processo é predominantemente Glue e suas dependências cabem nesse modelo. Se o fluxo cresce para muitos sistemas externos, aprovações ou lógica de recuperação complexa, reavalie a ferramenta. Evite manter duas camadas de orquestração disputando quem repete o mesmo trabalho.
+
+      Defina um responsável pelo retry de cada fronteira. Se produtor, função, orquestrador e job repetem independentemente, uma falha pode multiplicar tentativas. Use orçamento de tempo, limite de concorrência e estado terminal claro. O exemplo simula uma escrita confirmada antes de uma falha de resposta; a chave lógica impede que a repetição gere um segundo efeito. Em produção, essa proteção exige armazenamento durável e coordenação atômica.
+
+      ## Como isso aparece na entrevista
+
+      Para “orquestre o pipeline diário”, apresente janela lógica, dependências e critérios de publicação. Depois simule um timeout após o destino aceitar a escrita e mostre a recuperação. Justifique MWAA pela operação de DAGs, Step Functions pela coordenação por estados ou Glue workflows pela integração concentrada em Glue. Explique EventBridge como gatilho e Lambda como execução curta, sem atribuir a eles todo o papel de um orquestrador.
+    examples:
+      - title: Retry após uma resposta perdida
+        engine: python
+        code: |
+          committed = {}
+          calls = 0
+
+          def publish(key, payload):
+              global calls
+              calls += 1
+              if key not in committed:
+                  committed[key] = payload
+              if calls == 1:
+                  raise TimeoutError("A escrita ocorreu; a resposta se perdeu")
+              return committed[key]
+
+          for attempt in range(1, 4):
+              try:
+                  print("publicado:", publish(("trips", "2026-09-28", "v1"), 42))
+                  break
+              except TimeoutError:
+                  print("tentativa", attempt, "será repetida com a mesma chave")
+          assert len(committed) == 1 and calls == 2
+        note: Dicionário em memória apenas para ensino; um workflow real precisa de deduplicação durável e atômica.
+    takeaways:
+      - "O workflow coordena; o motor adequado processa os dados."
+      - "Janela lógica e identidade da execução precisam sobreviver a retries."
+      - "MWAA gerencia Airflow; Step Functions descreve estados e integrações."
+      - "EventBridge dispara ou roteia eventos, sem representar todo o estado do pipeline."
+      - "Lambda tem limite por invocação; Glue workflows atende dependências centradas em Glue."
+    pitfalls:
+      - "Confundir execução de estados exactly-once com transação entre destinos externos."
+      - "Recalcular a janela usando o relógio atual em cada retry."
+      - "Somar retries em várias camadas sem limite global de tentativas."
+    exercises: [aws.design-batch-platform]
+    decks: [aws]
+    tags: [orchestration, dag, state machine, retries, idempotency]
+    references:
+      - ref: aws-step-functions
+        where: "Choosing workflow type; Express Workflow types; Execution guarantees."
+      - ref: aws-mwaa
+        where: "Features; Architecture; Integration, componentes e responsabilidades do ambiente Airflow."
+      - ref: aws-eventbridge
+        where: "What Is Amazon EventBridge?, distinção entre event buses, pipes e EventBridge Scheduler."
+      - ref: aws-lambda-quotas
+        where: "Function configuration, deployment, and execution, Memory allocation e Function timeout; nota sobre contas novas."
+      - ref: aws-glue-workflows
+        where: "Overview of workflows in AWS Glue, componentes e mecanismos de início por triggers."
+
+  - id: aws.security-governance
+    track: aws
+    title: Segurança e governança do acesso aos dados
+    minutes: 12
+    summary: Investigue autorização em camadas, proteja chaves e caminhos de rede e audite acesso real aos dados.
+    body: |
+      ## Uma consulta atravessa várias autorizações
+
+      “Consigo ver a tabela, mas não consigo ler” é uma situação normal numa plataforma com camadas independentes. A identidade pode ter acesso ao catálogo sem permissão no objeto, ou ter acesso ao objeto sem poder usar a chave KMS. Também pode existir uma restrição de rede. Investigue o principal efetivo, a ação, o recurso e as condições da chamada. Aumentar tudo para administrador esconde a causa e amplia o risco.
+
+      Modele acesso por necessidade de negócio. Um analista pode consultar métricas agregadas sem precisar de identificadores pessoais; um job de ingestão pode escrever sem ler toda a história. Registre quem aprova cada permissão, sua justificativa e quando ela será revisada. Uma policy tecnicamente válida pode conceder muito mais acesso do que o contrato do produto exige.
+
+      ## Avaliação de políticas IAM
+
+      A regra inicial é negação implícita: uma ação precisa de autorização aplicável. Um explicit deny aplicável prevalece sobre allows. Políticas de identidade e de recurso podem participar da decisão, junto com controles como permissions boundaries e políticas de organização. Esses controles não devem ser confundidos com concessões independentes de acesso. Uma boundary limita permissões; não cria, sozinha, a permissão que falta.
+
+      Na mesma conta, políticas de identidade e de recurso podem combinar concessões, mas o resultado exato depende do tipo de principal e da forma da concessão. Há diferenças entre conceder a uma role e conceder diretamente a uma sessão assumida. Portanto, não ensine uma regra universal de “sempre fazer a interseção de todas as policies”. Use o fluxo documentado e inspecione o contexto da requisição.
+
+      Bucket policies são políticas de recurso e ajudam a expressar quem pode acessar o bucket e sob quais condições. Uma política de confiança também é baseada em recurso, mas controla quem assume a role. Separe essas duas perguntas. O avaliador local deste guia considera apenas ações e recursos com padrões simples; condições, sessões, boundaries, políticas organizacionais e regras especiais ficam fora de seu escopo.
+
+      ## KMS é uma camada própria
+
+      Key policies são centrais para controlar acesso a chaves KMS. Uma policy IAM não habilita automaticamente qualquer uso de uma chave; a configuração da key policy determina como permissões IAM podem participar. Diferencie administrar a chave de utilizá-la para operações criptográficas. Quem precisa descriptografar dados para um job não precisa necessariamente alterar política ou agendar exclusão da chave.
+
+      Ao investigar SSE-KMS, examine autorização no dado e na chave. Em compartilhamento entre contas, a permissão precisa ser estabelecida nos lados relevantes. Planeje o ciclo de vida da chave junto com o dos dados: remover ou desabilitar uma chave pode tornar arquivos necessários indisponíveis. Rotação de chaves, retenção de objetos e controle de usuários são mecanismos diferentes e devem ser testados separadamente.
+
+      ## Lake Formation e granularidade
+
+      Lake Formation permite administrar permissões sobre recursos de dados e aplicar filtros em consultas por motores integrados. Grants podem controlar tabelas e colunas; data filters acrescentam restrições de linhas e células. Uma regra de linhas por país e uma seleção de colunas sem identificadores podem representar dois requisitos independentes. Confirme a compatibilidade do motor e do formato com o recurso usado.
+
+      Esses filtros não devem ser tratados como transformação física que remove conteúdo dos arquivos originais. Se a mesma pessoa mantiver um caminho direto de leitura S3 fora do mecanismo governado, o projeto pode permitir contornar a restrição pretendida. Revise o caminho completo de acesso, as configurações de permissões existentes e o modo adotado na implantação. Governança requer fechar caminhos alternativos incompatíveis com a política.
+
+      Compartilhar dados entre contas exige mais que informar um ARN. Defina a identidade consumidora, a concessão ou role apropriada, os recursos do catálogo e a autorização de armazenamento e KMS quando aplicável. Escolha um procedimento consistente e teste a partir da identidade real do consumidor. Um teste feito com o administrador da conta produtora não prova que o consumidor terá o mesmo resultado.
+
+      ## Rede e auditoria
+
+      Um gateway VPC endpoint para S3 permite acesso sem depender de NAT ou internet gateway e não tem cobrança adicional pelo endpoint. Ele tem escopo e limitações de conectividade; não é um gateway genérico para qualquer rede remota. Interface endpoints oferecem outro modelo e podem ter custo adicional. Escolha pela topologia e pelas necessidades de acesso, não apenas pela palavra “privado”.
+
+      Endpoint policies acrescentam controle, mas não substituem as demais autorizações. Uma bucket policy que exige um endpoint específico pode bloquear ferramentas administrativas ou acessos pelo console que não passam por ele. Teste os caminhos legítimos antes de impor essa condição. DNS, rotas e identidade são camadas diferentes: uma conexão bem-sucedida não demonstra que a operação de leitura está autorizada.
+
+      CloudTrail registra atividade de API, mas eventos de dados precisam de configuração apropriada. Não suponha que habilitar auditoria de gerenciamento registre automaticamente todo GetObject. Data events de S3 permitem acompanhar operações em objetos, com seleção de escopo e cobrança própria. Defina quais evidências precisa guardar, por quanto tempo e quem pode acessá-las, evitando tanto lacunas quanto coleta indiscriminada sem finalidade.
+
+      ## Como isso aparece na entrevista
+
+      Para “um analista recebeu AccessDenied”, percorra sessão, ação, recurso, policies, chave, governança e rede com evidências. Para “compartilhe somente clientes do Brasil”, explique filtro de linhas, colunas permitidas e prevenção de acesso direto alternativo. Complete com um teste negativo e com o evento de auditoria esperado. Segurança bem explicada inclui provar o acesso permitido e provar que o acesso proibido falha.
+    examples:
+      - title: Allow, negação implícita e deny explícito
+        engine: python
+        code: |
+          from fnmatch import fnmatchcase
+          statements = [
+              {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::lake/curated/*"},
+              {"Effect": "Deny", "Action": "s3:*", "Resource": "arn:aws:s3:::lake/curated/pii/*"},
+          ]
+
+          def evaluate(action, resource):
+              matching = [s["Effect"] for s in statements
+                          if fnmatchcase(action.lower(), s["Action"].lower())
+                          and fnmatchcase(resource, s["Resource"])]
+              if "Deny" in matching:
+                  return "EXPLICIT_DENY"
+              return "ALLOW" if "Allow" in matching else "IMPLICIT_DENY"
+
+          assert evaluate("s3:GetObject", "arn:aws:s3:::lake/curated/x") == "ALLOW"
+          assert evaluate("s3:GetObject", "arn:aws:s3:::lake/curated/pii/x") == "EXPLICIT_DENY"
+          assert evaluate("s3:PutObject", "arn:aws:s3:::lake/curated/x") == "IMPLICIT_DENY"
+          for path in ["curated/x", "curated/pii/x", "raw/x"]:
+              print(path, evaluate("s3:GetObject", "arn:aws:s3:::lake/" + path))
+        note: Subconjunto didático com strings e wildcards; não use como ferramenta de autorização ou substituto do simulador IAM.
+    takeaways:
+      - "Explicit deny aplicável prevalece; ausência de autorização mantém a negação implícita."
+      - "O principal e o tipo de concessão afetam a avaliação das policies."
+      - "Permissões sobre dados e sobre chaves KMS precisam ser examinadas separadamente."
+      - "Filtros Lake Formation dependem do caminho governado e do motor integrado."
+      - "Endpoints privados não substituem autorização; data events precisam de configuração."
+    pitfalls:
+      - "Concluir que uma policy IAM Allow sempre basta para usar uma chave KMS."
+      - "Aplicar filtro de linhas e manter leitura direta irrestrita dos arquivos originais."
+      - "Achar que eventos de gerenciamento do CloudTrail incluem todas as leituras de objetos."
+    exercises: [aws.cloudtrail-access-denied, aws.design-data-lake]
+    decks: [aws]
+    tags: [architecture, validation, ownership, reliability]
+    references:
+      - ref: aws-iam-evaluation
+        where: "Policy evaluation logic; Evaluating identity-based policies with resource-based policies, boundaries e Organizations SCPs/RCPs."
+      - ref: aws-kms-key-policies
+        where: "Key policies in AWS KMS, relação entre key policies e IAM policies."
+      - ref: aws-lake-formation-filters
+        where: "Data filtering and cell-level security in Lake Formation, Column-level, Row-level e Cell-level security."
+      - ref: aws-s3-vpc-endpoints
+        where: "Considerations; Control access using bucket policies; Edit the VPC endpoint policy."
+      - ref: aws-cloudtrail-data-events
+        where: "Logging data events with AWS CloudTrail; Data events, operações de objetos S3 e seleção de eventos."
+      - ref: aws-iam-roles
+        where: "Roles terms and concepts, Trust policy e acesso por roles entre contas."
+
+  - id: aws.cost-operations
+    track: aws
+    title: Custos, operação e preparação para DEA-C01
+    minutes: 11
+    summary: Relacione consumo ao valor entregue, monitore sinais acionáveis e conecte a trilha aos quatro domínios do exame.
+    body: |
+      ## Custo é consequência do trabalho executado
+
+      Uma arquitetura barata por hora pode ser cara por entrega confiável. Meça custo por unidade de negócio: por milhão de eventos válidos, por tabela publicada ou por consulta útil. Inclua falhas e reprocessamentos no denominador correto. Se metade das execuções precisa repetir trabalho, comparar apenas o preço do worker esconde o principal desperdício. Comece pela decomposição do fluxo e identifique quem produz cada componente da conta.
+
+      Para uma plataforma de corridas, acompanhe volume recebido, aceito, rejeitado, armazenado e consultado. Use a mesma janela temporal ao relacionar essas métricas ao custo. Um backfill planejado pode aumentar a fatura e reduzir uma dívida operacional importante. O objetivo não é minimizar qualquer aumento, mas explicar o gasto e garantir que ele atende a uma necessidade com responsável e prazo.
+
+      ## Principais direcionadores
+
+      No S3, armazenamento é apenas uma parcela: requisições, transições, recuperação em certas classes e transferência também importam. Versões antigas e resultados de consultas podem crescer sem aparecer no volume lógico da tabela. Arquivos pequenos amplificam operações e planejamento. Ao avaliar lifecycle, considere requisitos de restauração e cobranças da classe escolhida, em vez de mover tudo para a classe com menor preço nominal por GB.
+
+      Transferência depende da origem, destino, região e caminho de rede. Não use “todo tráfego interno é gratuito” nem “todo tráfego entre serviços é cobrado” como regra universal. Identifique as rotas reais, inclusive NAT, endpoints e cópias entre regiões. Uma otimização de computação pode ter pouco efeito se a maior parcela está na movimentação desnecessária de dados.
+
+      Athena SQL sob demanda acompanha bytes examinados. Partições, colunas selecionadas e formato alteram essa parcela; consultas repetidas sobre o mesmo histórico podem justificar materialização. Diferencie esse modelo das reservas de capacidade. Controle resultados intermediários e saídas, que também ocupam armazenamento. O custo de uma consulta não representa sozinho o custo de manter todo o caminho disponível para executá-la.
+
+      Glue ETL cobra computação em DPU-tempo conforme a modalidade; crawlers e catálogo têm componentes próprios. EMR on EC2 acrescenta o preço do EMR ao de EC2 e, quando aplicável, EBS. EMR Serverless considera recursos consumidos pelos workers. Redshift provisionado combina computação e componentes de armazenamento; Serverless usa capacidade em RPUs e armazenamento separado. Preços, mínimos e opções comerciais dependem do serviço e da região, por isso não memorize uma tarifa universal.
+
+      ## Faça atribuição antes de otimizar
+
+      Defina tags de custo como proprietário, ambiente e produto de dados, com valores consistentes. Tags definidas pelo usuário precisam ser ativadas como cost allocation tags para aparecerem na análise correspondente de cobrança. Criar uma tag num recurso e ativá-la para custos são passos diferentes. Confira também quais recursos e componentes aceitam tags; uma convenção não elimina custos compartilhados automaticamente.
+
+      Para recursos comuns, escolha uma regra de rateio explícita. Pode ser por bytes processados, tempo de execução ou capacidade reservada, dependendo da relação com o gasto. Apresente a regra como aproximação e revise quando o perfil mudar. O exemplo local usa participação no volume somente para demonstrar uma atribuição reproduzível. Um rateio aparentemente preciso, mas sem ligação com o consumo, gera discussões e incentivos ruins.
+
+      ## Métricas e alarmes que levam a uma ação
+
+      CloudWatch organiza métricas e alarmes para acompanhar recursos e aplicações. Um alarme de métrica avalia pontos em períodos e compara o comportamento com uma condição; estados incluem OK, ALARM e INSUFFICIENT_DATA. Defina o tratamento de dados ausentes de acordo com o sinal. Falta de uma métrica de conclusão pode indicar problema, enquanto ausência de erros não deve necessariamente produzir uma página de incidente.
+
+      Combine sinais técnicos com sinais do produto de dados. CPU e memória ajudam no diagnóstico, mas frescor, completude, duplicatas e atraso de publicação dizem se o consumidor recebeu algo utilizável. Algumas dessas métricas precisam ser emitidas pela aplicação; não espere que um serviço descubra sozinho a definição de “receita correta”. Escolha dimensões com cuidado para manter métricas úteis e custo observável.
+
+      Cada alerta deve indicar responsável, impacto provável e primeira ação. Um runbook pode verificar chegada da origem, consultar o identificador da execução, comparar volume e isolar uma partição defeituosa. Teste recuperação e replay periodicamente. Alarmar uma fila crescente sem capacidade de esvaziá-la apenas informa que o atraso continuará aumentando. O plano operacional deve incluir margem e limite para o reprocessamento.
+
+      ## Use o Data Analytics Lens
+
+      O Well-Architected Data Analytics Lens aplica práticas de arquitetura a workloads analíticos. Use-o para revisar escolhas em conjunto, considerando operação, segurança, confiabilidade, desempenho, custo e sustentabilidade. Transforme a revisão em perguntas concretas: quem usa o dado, qual atraso tolera, como testar a qualidade e como recuperar uma falha? Registre riscos, decisões e melhorias priorizadas. Uma revisão útil produz ações verificáveis, não apenas um diagrama aprovado.
+
+      ## Mapa para o exame
+
+      O guia oficial DEA-C01 organiza o conteúdo pontuado em quatro domínios. **Data Ingestion and Transformation, 34%**, se conecta a `aws.glue-catalog`, `aws.emr-spark`, `aws.streaming` e `aws.orchestration`. **Data Store Management, 26%**, se conecta a `aws.s3-data-lake`, `aws.glue-catalog` e `aws.athena-redshift`. **Data Operations and Support, 22%**, é praticado neste guia e em orquestração. **Data Security and Governance, 18%**, se conecta a `aws.security-governance` e `aws.foundations`.
+
+      Esse mapa é uma orientação de estudo, não cobertura integral do exame. Leia os task statements e a lista atual de serviços em escopo; complemente as lacunas com documentação e prática. O exame avalia escolhas de implementação e operação, enquanto uma entrevista pode aprofundar raciocínio, programação e experiência. Use os percentuais para organizar revisão, sem tratar memorização de produtos como substituto de engenharia.
+
+      ## Como isso aparece na entrevista
+
+      Para “reduza a conta em 30%”, peça a decomposição dos custos e preserve o SLA. Proponha uma hipótese mensurável, como diminuir scans repetidos ou desligar capacidade ociosa, e avalie impacto em latência e recuperação. Explique tags, métricas, alertas e dono da ação. Uma boa resposta apresenta como verificar economia por entrega, sem esconder perdas de qualidade ou transferir trabalho excessivo para a operação.
+    examples:
+      - title: Rateie um custo compartilhado por volume processado
+        engine: python
+        code: |
+          from decimal import Decimal
+          shared_cost = Decimal("120.00")  # Fatura hipotética, não tarifa AWS.
+          workloads = {"ingestao": 600, "curadoria": 300, "backfill": 100}
+          total_volume = sum(workloads.values())
+          allocation = {name: shared_cost * Decimal(volume) / Decimal(total_volume)
+                        for name, volume in workloads.items()}
+          for name, cost in allocation.items():
+              print(name, f"USD {cost:.2f}")
+          assert sum(allocation.values()) == shared_cost
+          print("critério: participação nos GB processados")
+        note: Critério de rateio explícito; não estima a cobrança real de nenhum serviço nem substitui tags de custo.
+    takeaways:
+      - "Meça custo por entrega confiável, incluindo reprocessamento."
+      - "Armazenamento, requisições, computação e transferência precisam de análise separada."
+      - "Tags de custo exigem convenção e ativação para a análise de cobrança."
+      - "Alarmes devem ter dono, ação e tratamento explícito de dados ausentes."
+      - "O mapa DEA-C01 orienta prioridades, mas não representa cobertura integral do exame."
+    pitfalls:
+      - "Comparar preço por hora sem comparar tempo, qualidade e número de tentativas."
+      - "Assumir que toda tag criada aparece automaticamente como dimensão de custo."
+      - "Reduzir capacidade sem reservar margem para recuperar um backlog."
+    exercises: [aws.athena-cost, aws.s3-lifecycle-plan]
+    decks: [aws]
+    tags: [cloud cost, metrics, observability, reliability, ownership]
+    references:
+      - ref: aws-cost-allocation-tags
+        where: "Organizing and tracking costs using AWS cost allocation tags, ativação e tipos de tags."
+      - ref: aws-cloudwatch-alarms
+        where: "Using Amazon CloudWatch alarms, definição de metric alarm; Common features of CloudWatch alarms, nota sobre missing data."
+      - ref: aws-analytics-lens
+        where: "How to use this lens, revisão de arquiteturas confiáveis, seguras, eficientes e sustentáveis."
+      - ref: aws-dea-exam-guide
+        where: "Content outline, os quatro domínios e seus pesos; Introduction; AWS Services for the Exam."
+      - ref: aws-athena-pricing
+        where: "SQL queries; SQL queries with Capacity Reservations; Additional costs."
