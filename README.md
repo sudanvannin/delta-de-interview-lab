@@ -13,10 +13,11 @@ semanas.
 |---|---|
 | **141 exercícios** | SQL (40), Python (23), Spark (20), Streaming (8), ETL/ELT (10), Modelagem (8), System Design (14), Comportamental (18). Enunciados em inglês, com tradução para português em um clique. |
 | **Correção automática** | SQL no DuckDB, Python em processo isolado com testes escondidos, Spark 4 local com Delta Lake (inclusive inspeção do plano físico) e Structured Streaming de verdade (watermark, dados atrasados, dedupe, `foreachBatch`, checkpoint). ETL testa o estado final das tabelas e roda duas vezes para provar idempotência. |
-| **Feedback de entrevistador** | System design e comportamental avaliados pelo Codex da sua máquina: veredito, nota, cada item da rubrica, o que faltou e perguntas de follow-up. |
+| **Apoio de IA em todas as telas** | Botão **IA** no topo, com Claude ou Codex (os CLIs já logados na máquina, sem chave de API): dica sem entregar a solução, explicação do erro da verificação, revisão de código, explicação do quiz, perguntas sobre guias, debrief de simulado, coach do dia, perguntas de entrevista sobre uma tabela e chat livre com o contexto da tela. |
+| **Feedback de entrevistador** | System design e comportamental avaliados pela IA escolhida: veredito, nota, cada item da rubrica, o que faltou e perguntas de follow-up. |
 | **45 guias de estudo** | Em português, com 71 exemplos executáveis, pontos para a entrevista, pegadinhas e **204 referências** a artigos originais (MapReduce, Spark, Delta, Dataflow, Kafka, CUPED), especificações (Delta, Iceberg), livros (Kleppmann, Kimball, Akidau, Kohavi, Ramalho), leis (LGPD, GDPR) e textos de engenharia (Google SRE, Amazon Builders' Library, Uber, Winand). |
 | **Biblioteca curada** | 160 recursos com autor, todos testados na web (`validate_content --links`: HTTP 200 e título da página coerente). |
-| **Aba Codex** | Conta, plano, quanto resta da janela de 5 h e da semanal, modelos disponíveis e o modelo usado no feedback, lidos dos arquivos locais do Codex (sem gastar cota). |
+| **Abas IA e Codex** | Provedor padrão, modelo e esforço de cada um, histórico de pedidos; conta, plano e quanto resta da cota do Codex (lidos dos arquivos locais, sem gastar cota). |
 | **Plano diário** | 4 semanas (SQL/modelagem, Spark/Streaming/ETL, system design, simulados), com revisão espaçada do que você já acertou (3, 7, 21 e 60 dias). O estudo do dia segue o que você errou e os seus pontos fracos. |
 | **Seu progresso** | Cada acerto e erro fica salvo localmente, com backup diário automático e exportar/importar. |
 | **Simulados** | Loops cronometrados por empresa, com placar. |

@@ -62,11 +62,11 @@ seguinte, na frente dos outros.
 - No exercício, a barra lateral recolhe para um trilho de ícones (modo foco).
 
 System design e comportamental usam um editor de texto com modelo, rubrica do entrevistador e resposta modelo. O botão
-**Pedir feedback** manda a sua resposta para o Codex instalado na máquina (sem chave de API), que responde como um
-entrevistador sênior em cerca de um minuto: veredito (de *strong hire* a *no hire*), nota, cada item da rubrica
+**Pedir feedback** manda a sua resposta para a IA escolhida (Claude ou Codex, pelo CLI da máquina, sem chave de API),
+que responde como um entrevistador sênior em cerca de um minuto: veredito (de *strong hire* a *no hire*), nota, cada item da rubrica
 (cobriu, parcial, faltou) com comentário, o que faltou, perguntas de follow-up para treinar e próximos passos. O
-feedback fica salvo na aba **Feedback** e avisa quando a resposta mudou depois dele. Modelo e esforço padrão:
-`gpt-6-astra`, `medium` (configurações `review_model` e `review_effort`).
+feedback fica salvo na aba **Feedback** e avisa quando a resposta mudou depois dele. Provedor, modelo e esforço vêm
+da aba **IA**.
 
 ![System design](img/system-design.png)
 
@@ -101,6 +101,32 @@ A **Biblioteca** tem 160 recursos, todos testados na web, com filtros por trilha
 Sequência de dias, heatmap de 26 semanas, progresso por trilha e nível, acerto no quiz, tentativas recentes,
 histórico dos simulados, **pontos fracos** (os assuntos com menor taxa de acerto, com exercícios e o guia para atacar
 cada um) e quantas revisões estão pendentes.
+
+## Apoio de IA (Claude ou Codex)
+
+Toda tela tem o botão **IA** na barra do topo. Ele abre um painel com as ações de IA daquela tela e um campo para
+perguntar qualquer coisa; a IA recebe o contexto da tela (enunciado, seu código, o resultado da verificação, o guia
+aberto). No topo do painel você escolhe quem responde: **Claude** (o Claude Code desta máquina) ou **Codex**.
+
+| Tela | O que a IA faz |
+|---|---|
+| Hoje e Progresso | Coach: as 3 prioridades do dia, o foco da semana e um risco que você está ignorando, a partir do seu progresso real |
+| Exercício de código | **Dica** sem entregar a solução, **Explicar o erro** da última verificação, **Revisar meu código** (compara com a referência só depois que você passa) |
+| System Design e Comportamental | **Pedir feedback** (rubrica item a item) e perguntas sobre como estruturar a resposta |
+| Teoria | Explicar a pergunta que você acabou de responder, com exemplo e o porquê da alternativa errada |
+| Guias e Spark Lab | Perguntas sobre o guia ou o módulo, respondidas com base no texto e nas referências |
+| Simulados | Debrief do último simulado, como o entrevistador daria |
+| Dados | Três perguntas de entrevista sobre a tabela aberta, para praticar no Playground |
+| Playground | Explicar o código, o resultado, o erro ou o plano físico |
+| Estudo e DataCamp | Qual guia ler agora e quais os próximos cursos |
+
+Os botões também aparecem onde fazem mais falta: *Dica IA* na barra do exercício, *Explicar o erro* ou *Revisar meu
+código* no resultado da verificação, *Explicar com IA* no quiz e *Perguntar à IA* no guia.
+
+A aba **IA** (em Recursos) define o provedor padrão, o modelo e o esforço de cada um (Claude: Sonnet, Opus, Fable ou
+Haiku; Codex: os modelos da sua conta) e mostra o histórico dos pedidos. As respostas levam de 10 a 60 segundos. As
+chamadas rodam sem ferramentas, sem acesso aos seus arquivos e sem guardar sessão; cada pedido usa a sua assinatura do
+Claude ou a sua cota do Codex.
 
 ## Codex
 

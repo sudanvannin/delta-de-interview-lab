@@ -37,6 +37,7 @@ flowchart LR
 | `studio/plan_items.py` | tipos de item do plano (Strategy): criar, dizer se foi cumprido e completar para a tela |
 | `studio/spaced.py` | revisão espaçada: quando cada exercício aprovado volta (3, 7, 21 e 60 dias; recaída no dia seguinte) |
 | `studio/insights.py` | pontos fracos: taxa de acerto das tentativas por assunto (tag) |
+| `studio/ai/` | apoio de IA (Strategy): `providers.py` (Claude pelo `claude -p`, Codex pelo `codex exec`, os dois sem ferramentas e sem sessão), `tasks.py` (uma tarefa por funcionalidade, com o contexto montado no servidor), `settings.py` (provedor padrão, modelo e esforço) e `service.py` (pedidos em segundo plano e histórico) |
 | `studio/codex_status.py` | aba Codex: lê `~/.codex` (modelos, último retrato de limites de uso das sessões, versão) e `codex login status`; nunca lê credenciais |
 | `studio/weblinks.py` | validação na web dos links da biblioteca (HTTP 200, `<meta refresh>`, soft 404, título coerente), usada por `validate_content --links` |
 | `studio/reviewers.py` | feedback de entrevistador para respostas escritas (Strategy): `CodexReviewer` chama o Codex CLI local com saída em JSON Schema; roda em segundo plano |
@@ -59,7 +60,10 @@ o método; adicionar um tipo novo é escrever uma classe e registrá-la, sem toc
 | `spark_worker` | `check.mode` | `evaluate` (as que comparam DataFrame usam *Template Method* em `DataFrameCheck.target`) | `ResultCheck`, `StateCheck`, `AssertCheck`, mais `PlanRule` para exigir ou proibir operadores do plano físico |
 | `plan_items` | `kind` do item | `make`, `is_done`, `decorate` | `ExerciseItem`, `ReviewItem`, `QuizItem`, `GuideItem`, `MockItem`, `SparkLabItem`, `DataCampItem` |
 | `planner` | ordem de prioridade | `candidates` (cadeia: a primeira fonte com guia não lido vence) | `RecentFailures`, `WrongQuizDecks`, `WeakTopics`, `PhaseStudy` |
-| `reviewers` | disponibilidade do Codex | `available`, `review` | `CodexReviewer`, `UnavailableReviewer` |
+| `reviewers` | provedor padrão da IA | `available`, `review` | `ProviderReviewer` (Claude ou Codex), `UnavailableReviewer` |
+| `ai/providers` | provedor escolhido | `available`, `models`, `complete` | `ClaudeProvider`, `CodexProvider`, `UnavailableProvider` |
+| `ai/tasks` | funcionalidade | `build` (prompt a partir do contexto) | dica, explicar erro, revisar código, quiz, guia, Spark Lab, simulado, coach, DataCamp, Playground, dados, chat |
+| `static/ai.js` | rota da tela | `ROUTE_ACTIONS`: ações e contexto do painel de IA | uma entrada por tela |
 | `api/quiz` | deck pedido | função de seleção | `review`, `mix`, deck |
 | `validate_content` | flag da CLI | `(Options) -> int` | exercícios, `--guides`, `--i18n`, `--links` |
 | `app.js` | `engine` / `kind` | mapas `ENGINES` e `PLAN_KINDS` (espelham os do servidor) | rótulo, linguagem do editor, nota, espera; rótulo, detalhes e destino do item |
