@@ -21,9 +21,15 @@ from studio.paths import STATIC
 from studio.runners import sql_runner
 
 
-def _warm_engines() -> None:
-    """Aquece em segundo plano os caches de correcao dos motores leves (a primeira verificacao fica instantanea)."""
+def _warm_engines(stop: threading.Event) -> None:
+    """Aquece em segundo plano os caches de correcao dos motores leves (a primeira verificacao fica instantanea).
+
+    :param stop: sinal de desligamento; o aquecimento para no proximo exercicio para o servidor encerrar sem deixar
+        uma consulta do DuckDB rodando enquanto o Python finaliza (isso aborta o processo).
+    """
     for ex in list(catalog().exercises.values()):
+        if stop.is_set():
+            return
         engine = engines.get(ex["engine"])
         if not engine.heavy:
             engine.warm(ex)
@@ -44,8 +50,12 @@ async def lifespan(_app: FastAPI):
     for engine in engines.all_engines():
         if auto_heavy or not engine.heavy:
             engine.start()
-    threading.Thread(target=_warm_engines, daemon=True, name="warm-engines").start()
+    stop = threading.Event()
+    warm = threading.Thread(target=_warm_engines, args=(stop,), daemon=True, name="warm-engines")
+    warm.start()
     yield
+    stop.set()
+    warm.join(timeout=30)
     for engine in engines.all_engines():
         engine.stop()
 
