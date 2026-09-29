@@ -1,0 +1,652 @@
+exercises:
+  aws.s3-partition-keys:
+    title: Criar e podar partições horárias no S3
+    prompt: |
+      Implemente `partition_keys(bucket, table, records, start, end)` usando apenas a biblioteca padrão.
+      Os registros contêm `ts`; todos os timestamps são strings UTC válidas `YYYY-MM-DDTHH:MM:SSZ`.
+      Bucket e table são nomes não vazios, sem barras. Crie uma URI de partição Hive por registro,
+      preservando ordem e duplicatas: `s3://bucket/table/dt=YYYY-MM-DD/hour=HH/`.
+      São prefixos de partições, não nomes completos de objetos.
+
+      Enumere também o conjunto mínimo de prefixos **horários** cujo intervalo intersecta `[start, end)`.
+      Inclua horas mesmo sem registros fornecidos; não substitua prefixos horários por prefixos diários.
+      Ordene os prefixos de leitura cronologicamente, sem duplicatas. Se `start >= end`, não retorne
+      prefixos de leitura. As horas nas extremidades podem conter registros fora do intervalo;
+      portanto, a leitura ainda exige um filtro de linhas. Não altere a entrada nem acesse o S3.
+
+      **Saída:** `(record_keys, read_prefixes)`, uma tupla de duas listas de strings.
+
+  aws.kinesis-shard-sizing:
+    title: Dimensionar shards provisionados do Kinesis
+    prompt: |
+      Implemente `required_shards(records_per_second, average_bytes, consumers, enhanced=False)`.
+      As entradas são inteiros não negativos, average_bytes é positivo e enhanced é booleano.
+      Modele Kinesis Data Streams provisionado: cada shard aceita no máximo 1.000 registros/s E
+      1 MB/s de escrita. Consumidores padrão compartilham 2 MB/s de leitura por shard; enhanced
+      fan-out oferece a CADA consumidor 2 MB/s dedicados por shard. Cada consumidor lê o stream
+      completo uma vez, na mesma taxa de entrada. Nesta conta, use 1 MB = 1.000.000 bytes.
+
+      Considere chaves perfeitamente balanceadas, sem agregação, overhead ou tráfego de recuperação.
+      Ignore cotas de chamadas de API e limites individuais de registros. Zero consumidores não gera
+      demanda de leitura. Retorne o máximo dos três requisitos arredondados para cima: registros de
+      escrita, bytes de escrita e leitura. Mantenha pelo menos um shard, mesmo com tráfego zero.
+      Este é um limite inferior, não um plano de capacidade de produção.
+
+      **Saída:** um inteiro, o número mínimo de shards provisionados sob essas hipóteses.
+
+  aws.iam-policy-evaluator:
+    title: Avaliar políticas de identidade simplificadas
+    prompt: |
+      Implemente `evaluate_request(action, resource, policies)`. Policies é uma lista de dicionários
+      com `Statement`, que pode ser um dicionário de statement ou uma lista deles. Cada statement
+      contém `Effect` (Allow ou Deny), `Action` e `Resource`; os dois últimos são strings ou listas
+      de strings. Listas vazias não correspondem a nada. As entradas são válidas nessa gramática.
+
+      Um statement corresponde quando pelo menos um padrão Action E um padrão Resource correspondem
+      às strings completas da requisição. Action ignora maiúsculas/minúsculas; Resource as diferencia.
+      Somente `*` (zero ou mais caracteres, inclusive `/`) e `?` (exatamente um caractere) são curingas;
+      todos os demais caracteres, inclusive colchetes, são literais. A correspondência é um glob
+      simplificado da string inteira, não uma validação completa de ARN da AWS. Qualquer Deny
+      correspondente prevalece, independentemente da ordem. Caso contrário, prevalece um Allow
+      correspondente; se não houver, a negação é implícita.
+
+      Conditions, variáveis de políticas, políticas de recursos, boundaries, SCPs, sessões, NotResource
+      e NotAction estão fora do escopo. NotAction pode ser discutido como extensão não avaliada.
+      Não altere entradas nem chame AWS; esta não é uma biblioteca de autorização para produção.
+
+      **Saída:** exatamente `"Allow"`, `"ExplicitDeny"` ou `"ImplicitDeny"`.
+
+  aws.athena-cost:
+    title: Estimar custo do Athena e economia de layout
+    prompt: |
+      Implemente `athena_cost(before, after, price_per_tb, minimum_mb=10, mb_bytes=1000000, tb_bytes=1000000000000)`.
+      Before e after são listas do mesmo tamanho de inteiros não negativos: bytes lidos por SELECTs
+      bem-sucedidos e faturáveis antes e depois de adotar formato colunar e particionamento. Uma entrada
+      de zero bytes ainda representa um SELECT faturável neste modelo, não DDL ou consulta com falha.
+      As listas podem ser vazias.
+
+      O Athena arredonda a leitura de cada consulta PARA CIMA ao MB inteiro, com mínimo de 10 MB;
+      aqui as unidades e o mínimo são configuráveis. Use
+      `max(minimum_mb, ceil(bytes / mb_bytes)) * mb_bytes` por consulta e por layout. Some os bytes
+      faturáveis, divida por tb_bytes e multiplique por price_per_tb. Preços são não negativos;
+      tamanhos de unidades são inteiros positivos e minimum_mb é inteiro não negativo. As unidades
+      decimais padrão são uma convenção do exercício, não uma cotação regional.
+
+      Savings é custo anterior menos custo novo; savings_pct é 100 * savings / custo anterior, ou 0
+      se o custo anterior for zero. Economia negativa é válida. Use Decimal(str(price_per_tb)) e
+      ROUND_HALF_UP; arredonde valores monetários para SEIS casas e porcentagem para DUAS, somente
+      após calcular os totais sem arredondamento. Retorne floats, sem exigir zeros finais.
+
+      **Saída:** dicionário com `before_cost`, `after_cost`, `savings`, `savings_pct`.
+
+  aws.s3-lifecycle-plan:
+    title: Escolher classes de armazenamento considerando permanência mínima
+    prompt: |
+      Implemente `lifecycle_plan(objects, prices)`. Cada objeto está atualmente em S3 STANDARD e tem
+      `id` único, inteiro não negativo `age_days`, inteiro `retain_until_day >= age_days`, `size_gb`
+      positivo (pelo menos 0.001) e `access` igual a `hot`, `infrequent` ou `archive`. Prices mapeia
+      STANDARD, STANDARD_IA, GLACIER e DEEP_ARCHIVE para preços mensais por GB não negativos.
+      As entradas são válidas.
+
+      Aplique a política conservadora desta empresa, não regras universais de transição do S3:
+      STANDARD é sempre elegível. STANDARD_IA também exige acesso não hot, idade >= 30 e pelo menos
+      30 dias restantes de retenção. GLACIER (Flexible Retrieval) exige acesso archive, idade >= 90
+      e pelo menos 90 dias restantes. DEEP_ARCHIVE exige acesso archive, idade >= 180 e pelo menos
+      180 dias restantes. Objetos archive toleram atrasos de restauração. Os dias restantes são
+      retain_until_day - age_days. Os testes de 30/90/180 dias restantes evitam compromissos de
+      permanência mínima após a transição de hoje; a idade do objeto NÃO satisfaz o compromisso da
+      nova classe. A AWS permite exclusão antecipada, mas ela pode gerar cobrança.
+
+      Escolha a classe elegível com menor preço fornecido; empates seguem STANDARD, STANDARD_IA,
+      GLACIER, DEEP_ARCHIVE, nessa ordem. Estime o custo mensal de armazenamento como size_gb * preço,
+      sem proporcionalidade pela retenção. Ignore recuperação, requisições, overhead de metadados,
+      impostos e taxas de transição. Este modelo cobre armazenamento, não a fatura completa de lifecycle.
+      Use Decimal(str(value)); arredonde somente a soma final para 2 casas com ROUND_HALF_UP.
+
+      **Saída:** `(assignments, monthly_cost)`, com assignments como lista de tuplas `(id, class)` na
+      ordem de entrada e monthly_cost como float. Entrada vazia retorna `([], 0.0)`. Não altere entradas.
+
+  aws.glue-schema-merge:
+    title: Mesclar schemas de JSON e sinalizar tipos incompatíveis
+    prompt: |
+      Implemente `merge_schemas(samples)`, recebendo uma lista de dicionários de objetos JSON.
+      Valores podem ser null, booleanos, inteiros de 64 bits com sinal, floats finitos, strings ou
+      objetos aninhados; arrays estão fora do escopo. Nomes de campos são não vazios e não contêm
+      pontos. Não altere samples. Este contrato determinístico é inspirado em crawlers e não pretende
+      reproduzir exatamente o algoritmo de inferência do Glue.
+
+      Infira cada campo entre amostras: bool -> boolean; inteiro de 32 bits com sinal -> int; outro
+      inteiro -> bigint; float -> double; str -> string; dict -> struct. Tipos numéricos ampliam de
+      int -> bigint -> double sem quebra. Valores null/ausentes não competem com tipos concretos.
+      Apenas observações null/ausentes produzem tipo null. Tipos não numéricos distintos, ou numérico
+      versus não numérico, produzem string e sinalizam o caminho como breaking, mesmo quando um tipo
+      já é string. Boolean não é numérico. Em conflito struct/escalar, sinalize somente o pai e não
+      infira filhos.
+
+      Um campo é nullable se estiver ausente ou null em qualquer amostra daquele nível de struct.
+      Para um struct preservado, infira filhos apenas entre os dicionários não nulos observados;
+      pai ausente/null torna o pai nullable, não todos os filhos. Um campo novo é nullable se não
+      existia em amostras anteriores. Ausência aumenta nullability, mas não é breaking neste contrato.
+
+      **Saída:** `{'schema': fields, 'breaking': paths}`. Fields mapeia nomes para nós
+      `{'type': TYPE, 'nullable': BOOL}`; nós struct também contêm `fields` recursivamente.
+      Insira nomes alfabeticamente em cada nível. Paths contém caminhos incompatíveis únicos,
+      separados por pontos e ordenados alfabeticamente. Entrada vazia produz
+      `{'schema': {}, 'breaking': []}`.
+
+  aws.cloudtrail-access-denied:
+    title: Detectar rajadas de negações do CloudTrail em uma hora móvel
+    prompt: |
+      Analise `cloudtrail_events`, uma tabela normalizada semelhante ao CloudTrail. `userIdentity_arn`
+      representa userIdentity.arn achatado, abreviado aqui para facilitar a leitura; eventID é único
+      e os horários são UTC. Conte somente errorCode exatamente igual a 'AccessDenied' e identidades
+      não nulas. Outros códigos de negação da AWS estão deliberadamente fora do escopo do detector.
+
+      Em CADA timestamp distinto de negação t de CADA identidade, avalie a janela inclusiva
+      `[t - INTERVAL '1 hour', t]`. Emita janelas com estritamente mais de 2 negações. Eventos no
+      mesmo t pertencem à mesma janela de saída. Identifique a ação mais negada nessa mesma janela;
+      action é `eventSource || ':' || eventName`, com desempate pela ação alfabeticamente menor.
+      Use funções de janela para a contagem móvel e o ranking de ações.
+
+      **Saída:** `principal`, `window_end`, `denied_count`, `top_action`, `top_action_count`,
+      ordenados por principal e depois window_end, ambos crescentes. Contagens são inteiras.
+
+  aws.s3-access-hot-prefixes:
+    title: Medir pressão de requisições e erros por prefixo no S3
+    prompt: |
+      `s3_access_logs` contém campos já interpretados de logs de acesso do S3, com aliases snake_case;
+      cada linha é uma requisição, as chaves já foram decodificadas de URL e os horários são UTC.
+      Nenhum acesso à rede é necessário. Mantenha SOMENTE operações GET/HEAD de objeto
+      (`REST.GET.OBJECT`, `REST.HEAD.OBJECT`) como read e PUT/COPY/DELETE de objeto
+      (`REST.PUT.OBJECT`, `REST.COPY.OBJECT`, `REST.DELETE.OBJECT`) como write. Ignore outras operações
+      e chaves nulas. Agrupe por bucket, segundo truncado, primeiro segmento da chave INCLUINDO a
+      barra final e classe de requisição. Chaves sem barra usam '(root)'. Esses prefixos lógicos são
+      uma aproximação para monitoramento, não o mapa interno de partições do S3.
+
+      A orientação AWS é pelo menos 5.500 GET/HEAD e 3.500 PUT/COPY/POST/DELETE por segundo por
+      prefixo particionado, com expansão gradual. São referências de desempenho, NÃO limites rígidos.
+      A métrica deste exercício exclui POST. Marque near_guidance quando a contagem for >= 80% da
+      referência da classe. Erros têm http_status >= 400; inclua falhas na contagem e no denominador.
+      Emita TODOS os grupos observados, inclusive os abaixo da referência; não crie segundos vazios.
+
+      **Saída:** `bucket`, `second`, `prefix`, `request_class`, `requests`, `error_rate_pct`
+      (100 * erros / requisições, arredondado para 2 casas), `near_guidance` (booleano).
+      Ordene por bucket, second, prefix, request_class, todos crescentes.
+
+  aws.athena-partition-pruning:
+    title: Estimar partições do Glue lidas e custo do Athena
+    prompt: |
+      Modele uma tabela Hive com partições catalogadas `glue_partitions(dt, hour, location, bytes)` e
+      SELECTs planejados, bem-sucedidos, em `query_ranges`. dt/hour são strings com zeros à esquerda;
+      cada location única cobre uma hora UTC começando em
+      `CAST(dt || ' ' || hour || ':00:00' AS TIMESTAMP)`. Os intervalos são não vazios e semiabertos
+      [start_ts, end_ts).
+
+      Quando uses_partition_predicate é true, a consulta inclui predicados dt/hour que selecionam
+      exatamente as partições cujas horas se sobrepõem ao intervalo. Quando false, filtra somente
+      uma coluna não particionada de timestamp do evento: considere que TODAS as partições são lidas.
+      No Hive, o Athena não infere automaticamente a relação entre essa coluna e as chaves de partição.
+      Leia todos os bytes de cada partição selecionada, mesmo com sobreposição parcial de hora.
+      Ignore poda de colunas e row groups. Horas ausentes no catálogo não contribuem; preserve
+      consultas que não selecionam nenhuma partição.
+
+      Cobre cada consulta por max(10, ceil(total_bytes / 1000000)) MB, inclusive SELECTs de zero bytes
+      neste modelo simplificado. O custo é billable_bytes / 1000000000000 * price_per_tb. NÃO aplique
+      mínimo ou arredondamento por partição. Preços são exemplos fornecidos, não cotações regionais.
+
+      **Saída:** `query_id`, `locations` (URIs em ordem alfabética unidas por ','; string vazia se nenhuma),
+      `partition_count`, `scanned_bytes`, `billable_bytes`, `cost_usd` (arredondado para 6 casas).
+      Ordene por query_id crescente. Contagens e colunas de bytes devem ser inteiras.
+
+  aws.design-data-lake:
+    title: Lake de varejo governado com S3 e Iceberg
+    prompt: |
+      Projete um data lake AWS para um varejista com 2 TB/dia de CDC de pedidos, snapshots de estoque
+      e eventos web. Retenha sete anos de fatos financeiros e 90 dias de clickstream identificável;
+      atenda 100 analistas de merchandising, finanças e equipes regionais. Dados curados devem estar
+      disponíveis em uma hora; totais financeiros diários devem ser reconciliados até 06:00 UTC.
+      Correções de pedidos chegam até sete dias depois. Use zonas raw/curated no S3, Glue Catalog,
+      Lake Formation, Athena e uma escolha explícita de Iceberg. Aborde restrições por região e coluna,
+      exclusões, evolução de schema, manutenção, backfills e custos de leitura/armazenamento.
+      Diferencie metadados de catálogo e segurança dos dados físicos. Nenhum deployment ou conta AWS
+      é necessário; explicite hipóteses e faça as contas localmente.
+
+      **Saída:** design de 600-1.000 palavras nas oito seções numeradas do template, uma arquitetura
+      ASCII, estimativa de capacidade, fórmula de custo com hipóteses identificadas e decisões explícitas
+      de recuperação e governança. Não existe uma única topologia de serviços obrigatória.
+    rubric:
+      - Quantifica volume diário e retido e separa retenção financeira de clickstream.
+      - Desenha caminhos de ingestão, raw, processamento, curated, catálogo, governança e consulta.
+      - Escolhe Iceberg com catálogo compatível com AWS e explica transações e visibilidade de snapshots.
+      - Define chaves de pedido/item, ordenação de CDC, deduplicação e correções de sete dias.
+      - Escolhe partições e tamanhos de arquivo pelos acessos, sem explosão de diretórios de alta cardinalidade.
+      - Separa descoberta por crawler de mudanças governadas de schema e trata registros incompatíveis.
+      - Combina controles de tabela/linha/coluna do Lake Formation com IAM, S3, KMS e proteção dos resultados.
+      - Define gates de reconciliação e alertas mensuráveis de atualização em uma hora e fechamento às 06:00.
+      - Planeja compactação, expiração de snapshots, limpeza de órfãos e exclusão de dados pessoais nas cópias.
+      - Torna backfills determinísticos e descreve publicação atômica e limites de rollback.
+      - Modela armazenamento, bytes lidos, ETL, catálogo, requisições e operação, com controles por workgroup.
+    reference: |
+      ## 1. Requisitos e hipóteses
+      Eu esclareceria se 2 TB significa bytes comprimidos na chegada, quais registros financeiros
+      precisam continuar identificáveis e se o isolamento regional é uma obrigação legal ou conveniência
+      analítica. Considero entrada comprimida, uma região principal, atualização analítica horária e
+      fechamento financeiro em UTC. Sete anos se aplicam aos fatos financeiros necessários, não a todo
+      payload bruto. Identificadores de clickstream expiram após 90 dias. Conflitos entre retenção legal
+      e exclusão exigem classificação acordada antes de definir políticas de armazenamento. Cada dataset
+      tem responsável e uma janela documentada para correções.
+
+      ## 2. Estimativas de capacidade e custo
+      A entrada média é aproximadamente 23 MB/s; uma rajada de dez vezes chega a 230 MB/s. Noventa
+      dias no volume completo representam 180 TB; sete anos seriam cerca de 5,11 PB antes das cópias.
+      Esse último número é um teto, pois somente o subconjunto financeiro exige retenção longa.
+      O custo mensal é GB retidos vezes preço da classe, mais TB consultados vezes preço de leitura,
+      processamento, requisições, operações de catálogo e manutenção. Se 1.000 consultas diárias leem
+      20 GB cada, o consumo é aproximadamente 20 TB/dia; com hipótese ilustrativa de US$ 5/TB, são
+      US$ 100/dia antes das demais cobranças.
+
+      ## 3. Arquitetura
+      ```text
+      Orders CDC / inventory / web events
+                     |
+                     v
+      S3 raw + manifests -> Glue Spark validation -> S3 curated Iceberg
+                |                  |                        |
+                |             quarantine              Glue Catalog
+                |                                           |
+                +---- replay inputs                 Lake Formation
+                                                            |
+                                                     Athena -> results -> BI
+      ```
+      Os manifestos raw registram offsets de origem, checksums, versões de schema e horários de chegada.
+      Catálogo e governança descrevem e autorizam acesso; não são outra cópia física do lake. Roles de
+      execução e de analistas são separadas, com workgroups do Athena distintos por equipe.
+
+      ## 4. Modelo de dados e armazenamento
+      Pedidos curados usam order_id e line_id com versão de origem e marcadores de exclusão. Estoque usa
+      produto, local e horário do snapshot; clickstream usa event_id e event_time. Escolho Iceberg no
+      Glue Catalog porque correções, commits transacionais, evolução de schema e leitura de snapshots
+      são relevantes. Verificaria capacidades das versões escolhidas de Athena e Glue antes de habilitar
+      operações específicas. Particionaria vendas por data de negócio, considerando região somente
+      quando o volume justificar. Começaria com Parquet comprimido de aproximadamente 256 MB e mediria.
+      Evitaria uma partição por cliente. Caminhos raw usam data de ingestão para descoberta confiável no replay.
+
+      ## 5. Processamento e publicação
+      Jobs horários validam contratos, deduplicam IDs, ordenam CDC pela sequência da origem e aplicam
+      correções às tabelas curadas. Horário de chegada sozinho não pode sobrescrever uma versão de
+      negócio mais nova. Crawlers podem descobrir datasets raw, mas migrações revisadas controlam schemas
+      curados. Colunas novas e anuláveis passam por validação de compatibilidade; tipos incompatíveis vão
+      para quarentena. A publicação usa o commit do formato de tabela após os controles de qualidade,
+      oferecendo snapshots confirmados aos leitores, sem saída parcialmente escrita. A reconciliação
+      diária compara manifestos, contagens de pedidos, devoluções e totais antes da certificação financeira.
+
+      ## 6. Governança, qualidade e monitoramento
+      Lake Formation concede acesso às tabelas com filtros regionais de linha e restrições de colunas
+      pessoais nos caminhos de consulta suportados. Roles IAM, políticas S3 e permissões KMS devem
+      impedir que acesso direto aos objetos contorne esses controles. Também criptografaria e restringiria
+      os resultados do Athena: uma consulta filtrada ainda pode gerar exportação sensível. Auditamos
+      concessões e acessos, testamos roles permitidas e negadas e acompanhamos atualização, manifestos
+      ausentes, quarentena, diferenças financeiras e bytes lidos por equipe. Alertas antecipam violações
+      de uma hora e risco de fechamento às 06:00, com responsáveis e procedimentos de recuperação.
+
+      ## 7. Falhas, exclusão e backfills
+      O replay usa manifestos imutáveis em versão isolada da tabela, com código fixado. Valide as datas
+      afetadas antes de publicar e coordene escritores para evitar correções conflitantes. Preserve
+      snapshots para rollback, mas programe compactação, expiração e limpeza de órfãos com janelas
+      seguras. Nunca expire cegamente arquivos S3 ainda usados pelo Iceberg. A exclusão por privacidade
+      remove linhas atuais e considera snapshots históricos, identificadores raw, exportações, réplicas
+      e backups dentro do prazo documentado. Rollback não pode ressuscitar dados legalmente excluídos.
+      Um exercício de recuperação regional restaura objetos, catálogo utilizável e permissões.
+
+      ## 8. Trade-offs e próximos experimentos
+      Parquet simples com partições Hive é mais fácil para dados somente de acréscimo, mas este cenário
+      se beneficia do histórico e das correções do Iceberg. Isso traz manutenção e obrigações de
+      compatibilidade. Eu mediria poda e custo de merge com correções de sete dias, simularia falha de
+      commit e testaria governança com roles reais. Limites de leitura por workgroup, filtros de partição
+      e arquivos compactados evitam desperdício; lifecycle deve preservar disponibilidade e prazos de
+      restauração. Sucesso significa números financeiros reproduzíveis e autonomia governada, além de
+      simplesmente colocar todas as fontes no S3.
+
+  aws.design-kinesis-pipeline:
+    title: Clickstream com replay usando Kinesis e Flink
+    prompt: |
+      Projete ingestão de clickstream com média de 20.000 eventos/s e pico de 120.000 eventos/s, com
+      1.000 bytes/evento, incluindo overhead de dimensionamento. Três consumidores independentes leem
+      todos os eventos. Dashboards precisam de agregados de um minuto em até 30 segundos após o fim
+      do minuto; dados raw duráveis devem chegar ao S3 em cinco minutos. Eventos podem se repetir,
+      atrasar 24 horas ou exigir replay de sete dias. Disponibilize dados curados em S3 e Redshift.
+
+      Escolha Kinesis Data Streams ou MSK e justifique Managed Service for Apache Flink e/ou Firehose.
+      Mesmo escolhendo MSK, compare o limite inferior do Kinesis provisionado: 1.000 registros/s E
+      1 MB/s de escrita por shard; 2 MB/s de leitura compartilhada entre consumidores padrão ou
+      2 MB/s por consumidor enhanced fan-out por shard. Use 1 MB = 1.000.000 bytes. Discuta chaves
+      quentes e folga para replay. Delimite qualquer promessa de exatamente uma vez, identifique
+      fronteiras de commit dos sinks e proponha monitoramento. Trabalhe offline; não precisa provisionar
+      recursos nem usar credenciais AWS.
+
+      **Saída:** 600-1.000 palavras nas oito seções, arquitetura ASCII, estimativas numéricas de shards
+      padrão/enhanced, identidade dos eventos, procedimento de recuperação e modelo de custo.
+    rubric:
+      - Calcula pico de 120 MB/s, 120 shards para escrita, 180 para leitura padrão e mínimo de 120 com enhanced.
+      - Acrescenta folga explícita e explica por que a contagem total de shards não resolve uma chave quente.
+      - Justifica Kinesis versus MSK considerando ecossistema, ordenação, operação e custo.
+      - Diferencia processamento stateful por event time no Flink da entrega com buffers do Firehose.
+      - Define IDs estáveis, versões de schema, timestamps e chaves sem assumir ordenação global.
+      - Separa dashboards provisórios em 30 segundos das correções por atraso de 24 horas.
+      - Delimita consistência dos checkpoints e descreve publicação segura contra duplicatas em S3 e Redshift.
+      - Define retenção de replay de sete dias, arquivo raw mais durável e entradas versionadas de replay.
+      - Monitora throttling, lag, checkpoints, atraso de watermark, atualização dos sinks e quarentena.
+      - Trata falhas parciais do produtor, registros problemáticos, indisponibilidade do sink e isolamento de replay.
+      - Modela custo de shards/fan-out ou brokers, Flink, entrega, armazenamento e carga do warehouse.
+    reference: |
+      ## 1. Requisitos e semântica dos eventos
+      Eu esclareceria se o prazo do dashboard vale para primeira visualização ou resultado definitivo.
+      Com eventos 24 horas atrasados, considero agregados provisórios de um minuto disponíveis em
+      30 segundos, seguidos por correções explícitas. A entrega raw tem objetivo de atualização de
+      cinco minutos. Replay de sete dias é requisito de recuperação; proponho 30 dias de raw no S3.
+      Produtores atribuem event_id estável antes da primeira tentativa e o preservam nos retries.
+      Confirmação de entrega significa ingestão durável, não atualização concluída em todas as tabelas.
+
+      ## 2. Estimativas de vazão e custo
+      A entrada de pico é 120 MB/s. A taxa de registros exige 120 shards, assim como os bytes de
+      escrita. Três consumidores padrão exigem 360 MB/s de leitura compartilhada, portanto o mínimo
+      é 180 shards. Enhanced fan-out precisa de somente 120 sob esses limites, pois cada consumidor
+      tem leitura dedicada. Eu avaliaria inicialmente 240 shards provisionados com enhanced fan-out,
+      oferecendo duas vezes a capacidade de escrita, e testaria skew e recuperação. O volume médio
+      raw é aproximadamente 1,728 TB/dia; 30 dias representam 51,84 TB antes de compressão. O custo
+      inclui shard-horas, ingestão, consumidores e leitura fan-out, Flink, entrega, S3 e Redshift.
+      Preços regionais continuam como parâmetros; fan-out não deve ser tratado como gratuito.
+
+      ## 3. Arquitetura e escolha de serviços
+      ```text
+      SDK -> collectors -> Kinesis Data Streams
+                               |-> archive consumer / Firehose -> S3 raw
+                               |-> Managed Flink -> versioned aggregates -> Redshift
+                               |                         +-> S3 curated
+                               +-> independent fraud consumer
+      S3 raw -> isolated replay job -> validated replacement outputs
+      ```
+      Kinesis atende uma equipe sem operação Kafka nem dependência de conectores Kafka. MSK faz
+      sentido quando compatibilidade, ferramentas existentes ou controle de partições predominam;
+      nesse caso, dimensionaria brokers e partições com testes. Flink resolve janelas e joins com estado.
+      Firehose pode armazenar em buffer e entregar o arquivo, mas não substitui agregação por event time
+      nem um log geral de replay. A conta de capacidade inclui conservadoramente os três consumidores
+      que leem o stream completo.
+
+      ## 4. Chaves, schemas e armazenamento
+      Cada evento contém event_id, session_id pseudonimizado, event_time, ingestion_time, schema_version
+      e metadados de consentimento. Particione por hash estável da sessão quando sua ordenação importar.
+      Detecte dados grandes demais ou inválidos antes da aceitação e envie-os à quarentena com motivo
+      acionável. Uma sessão muito ativa ou chave sintética compartilhada não se resolve apenas adicionando
+      shards; revise as chaves onde a ordenação permitir. Arquivos raw guardam posições de origem e
+      checksums. Parquet curado é particionado por data do evento e compactado; chaves de agregados
+      incluem minuto, dimensões e versão do cálculo.
+
+      ## 5. Processamento e semântica de entrega
+      Flink deduplica por event_id e usa janelas por event time com estado limitado. O dashboard publica
+      cedo, identificando números provisórios; entradas tardias geram substituições de agregados ou
+      reconciliação até 24 horas depois. Watermark é uma política de completude, não prova de que
+      clientes não enviarão eventos anteriores. Checkpoints coordenam progresso da origem e estado,
+      mas não tornam automaticamente todos os efeitos externos exatamente uma vez. Use um sink de
+      arquivos transacional compatível ou arquivos determinísticos em staging com manifestos confirmados.
+      Redshift recebe staging, deduplica por chaves estáveis e aplica merge transacional com um registro
+      de lotes. Repetir uma carga concluída não soma as mesmas contagens novamente.
+
+      ## 6. Monitoramento e SLOs
+      Monitore falhas de produtores e resultados parciais de lotes, throttling de escrita/leitura, skew
+      por shard, lag, duração e falha de checkpoints, backpressure, watermark e idade dos sinks.
+      Compare totais aceitos com arquivados e curados por intervalo da origem. Alerte quando a entrega
+      raw se aproximar de cinco minutos ou agregados provisórios perderem o objetivo de 30 segundos.
+      Acompanhe duplicatas, correções, idade da quarentena e custo por milhão de eventos. Um stream
+      aparentemente saudável com carga Redshift parada ainda é incidente para quem usa o dashboard.
+
+      ## 7. Recuperação e replay
+      Configure explicitamente retenção de pelo menos sete dias; o padrão não basta. Restaure Flink
+      de checkpoint ou snapshot compatível e preserve identificadores estáveis de commit dos sinks.
+      Produtores repetem apenas entradas que falharam, com backoff; consumidores toleram duplicatas.
+      Na indisponibilidade de um sink, acompanhe o backlog contra o horizonte de retenção e recupere
+      pelo S3 se necessário. Replays usam código, schema e intervalos fixados, nova versão de cálculo
+      e capacidade isolada. Compare totais antes de mudar consumidores atomicamente para resultados
+      corrigidos. Eventos problemáticos vão à quarentena com replay, sem bloquear indefinidamente uma partição.
+
+      ## 8. Trade-offs e próximos experimentos
+      Enhanced fan-out isola leitores, mas altera custo; leitura padrão pode bastar com menos consumidores.
+      Dedupe de 24 horas pode exigir muito estado, então mediria tamanho e usaria reconciliação pelo
+      arquivo em replays mais antigos. Testaria envios duplicados, recuperação de checkpoint durante
+      commit e recuperação de sete dias enquanto tráfego novo continua. O critério de aceitação é
+      estabilidade dos totais de negócio e atualização controlada durante falhas, não um rótulo irrestrito
+      de exatamente uma vez.
+
+  aws.design-warehouse-choice:
+    title: Escolher Redshift, Athena e Spectrum para BI
+    prompt: |
+      Um varejista tem 200 TB de histórico comprimido no S3 e um subconjunto analítico frequente
+      de 5 TB, crescendo 100 GB/dia. Duzentos usuários de dashboards geram 40 consultas simultâneas
+      no pico e precisam de resposta p95 abaixo de cinco segundos, com atualização horária.
+      Vinte analistas executam 100 consultas exploratórias/dia, cada uma lendo aproximadamente
+      200 GB após poda. Dashboards atualizam 2.000 vezes/dia, lendo aproximadamente 5 GB por execução
+      se usarem Athena diretamente. Compare Redshift, Athena e Redshift Spectrum; escolha o caminho
+      principal de BI e o exploratório. Discuta dist/sort keys versus otimização automática, modelo
+      estrela, concorrência e joins entre armazenamentos.
+
+      SOMENTE para comparação ilustrativa de 30 dias, considere Athena e Spectrum provisionado a
+      US$ 5/TB decimal lido, um cluster candidato Redshift provisionado a US$ 4/hora por 720 horas e
+      um workload candidato Redshift Serverless consumindo 6.000 RPU-horas a US$ 0,40/RPU-hora.
+      São estimativas fictícias fornecidas, não cotações AWS nem prova de desempenho equivalente.
+      Liste separadamente armazenamento, ETL, requisições, capacidade extra de concorrência e operação.
+      Spectrum no Redshift provisionado adiciona leitura à cobrança do cluster; consultas externas
+      no Serverless usam cobrança por RPU.
+
+      **Saída:** 600-1.000 palavras nas oito seções, arquitetura ASCII, comparação numérica de custo,
+      decisões de modelagem, plano de validação do SLO e comportamento em falhas e recuperação.
+      Trabalhe inteiramente offline; não é preciso conta AWS nem executar benchmarks.
+    rubric:
+      - Separa BI previsível de baixa latência de exploração e joins históricos.
+      - Calcula 600 TB/mês exploratórios e 300 TB/mês de dashboards, custando US$ 3.000 e US$ 1.500.
+      - Calcula US$ 2.880 provisionados e US$ 2.400 Serverless sem afirmar desempenho equivalente.
+      - Explica Spectrum como consulta externa ao S3 pelo Redshift, não warehouse independente.
+      - Diferencia cobrança de leitura do Spectrum provisionado e RPU do Serverless, incluindo custos omitidos.
+      - Define granularidade dos fatos, dimensões, correções e agregados ou materialized views.
+      - Justifica distribuição e ordenação ou AUTO com joins, filtros de data e evidências de skew.
+      - Usa isolamento de workloads e concorrência medida sem prometer vazão ilimitada.
+      - Mantém eficientes partições do lake, arquivos colunares, metadados e joins históricos.
+      - Define controles de acesso, gates de qualidade/atualização, métricas e benchmark realista de p95.
+      - Oferece cargas idempotentes, rollback/recuperação e decisão em etapas com critérios mensuráveis.
+    reference: |
+      ## 1. Requisitos e hipóteses
+      Eu confirmaria se cinco segundos incluem renderização do BI, quantos dashboards compartilham
+      agregados e quais joins precisam de detalhe histórico. Considero tempo de resposta do banco,
+      40 consultas simultâneas, atualização horária e S3 curado como fonte da verdade. Escolheria
+      Redshift para BI frequente e Athena para exploração, reservando Spectrum para joins históricos
+      seletivos a partir do Redshift. Essa é uma hipótese inicial: escolher um serviço não comprova
+      o SLO de latência. Cache no dashboard pode ajudar, mas deve informar atualização e ser testado
+      separadamente de execuções sem cache.
+
+      ## 2. Comparação de capacidade e custo
+      Exploração lê 100 vezes 0,2 TB por dia, ou 600 TB em 30 dias, custando US$ 3.000 pela tarifa
+      fornecida. Dashboards diretamente no Athena leem mais 2.000 vezes 0,005 TB diários: 300 TB/mês
+      e US$ 1.500. O total somente de leitura é US$ 4.500. Redshift provisionado custa 720 vezes US$ 4,
+      ou US$ 2.880; o exemplo Serverless custa 6.000 vezes US$ 0,40, ou US$ 2.400. São alternativas
+      de computação, não cobranças somadas nem garantias de vazão equivalente. Manter exploração no
+      Athena adiciona seus US$ 3.000 a qualquer alternativa de BI. Spectrum provisionado soma TB
+      externos efetivos vezes US$ 5 ao cluster; consultas externas Serverless consomem RPU. Inclua
+      armazenamento gerenciado, S3, cargas, requisições, concorrência e engenharia antes da decisão financeira.
+
+      ## 3. Arquitetura e roteamento de workloads
+      ```text
+      Sources -> validated hourly lake tables -> S3 history + Glue Catalog
+                           |                        |          |
+                      batch manifest                |        Athena -> analysts
+                           v                        |
+                    Redshift staging                +-> Spectrum external schema
+                           |                                  |
+                    facts + dimensions <----------------------+
+                           |
+                    aggregates / BI semantic layer -> dashboards
+      ```
+      O roteamento afasta varreduras irrestritas dos dashboards interativos. Spectrum permite juntar
+      histórico selecionado do S3 com dimensões internas sem carregar todos os 200 TB. Joins históricos
+      repetidos podem virar agregados internos curados para evitar reler o lake continuamente.
+
+      ## 4. Modelo, distribuição e ordenação
+      Modele vendas no grão de item do pedido com quantidade, valor líquido, devolução, data de negócio
+      e chaves dimensionais. Dimensões de cliente e produto mantêm histórico somente onde o relatório
+      exige. Deduplicate atualizações de CDC antes de carregar fatos e defina como devoluções revisam
+      datas anteriores. Mantenha agregados loja/dia e produto/dia para dashboards comuns. Comece com
+      distribuição e ordenação AUTO, depois examine planos e skew representativos. Uma chave de cliente
+      bem distribuída pode colocalizar joins grandes; região com baixa cardinalidade pode concentrar
+      processamento. Dimensões pequenas podem ser replicadas. Ordenação por data pode melhorar filtros
+      de intervalo, mas depende dos predicados e custo de manutenção. Evite escolher chaves só pelo nome.
+
+      ## 5. Cargas e concorrência de consultas
+      Cargas horárias recebem um manifesto em staging, validam contagens e totais e executam merge
+      em transação controlada. Um registro de lotes torna retries seguros. Atualize agregados após a
+      versão confirmada dos fatos e exponha um watermark ao BI. Configure gerenciamento de workloads
+      para isolar filas de dashboards, cargas e exploração; avalie concurrency scaling ou capacidade
+      Serverless com orçamento explícito. Quarenta consultas pesadas não equivalem a quarenta buscas
+      em cache. Particione dados externos por datas frequentemente filtradas, use arquivos colunares
+      comprimidos e meça pushdown e bytes lidos. Consultas externas ainda usam recursos Redshift em
+      partes do planejamento e execução.
+
+      ## 6. Segurança, qualidade e SLOs
+      Separe roles de carga, analista e dashboard. Proteja consistentemente dados S3, catálogo externo,
+      chaves KMS, tabelas e resultados Athena. Dimensões restritas exigem controles equivalentes nos
+      dois motores para que outro caminho não exponha atributos pessoais. Reconcilie pedidos e valores
+      monetários antes de publicar. Meça p95, espera em fila, spill, skew, duração das cargas, atualização
+      de agregados e leitura externa. Alerte quando a atualização horária estiver em risco; dados antigos
+      certificados devem ser identificados, em vez de substituídos por uma atualização incompleta.
+
+      ## 7. Falhas e recuperação
+      Preserve manifestos e versões de carga no lake para reconstruir ou restaurar o warehouse e depois
+      recuperar o atraso. Teste snapshots e restauração com objetivos explícitos, por exemplo uma hora
+      de atraso recuperável nas entradas e quatro horas para restaurar dashboards. Um merge com falha
+      sofre rollback; repetir o lote não duplica fatos. Recalcule datas de agregados afetadas por correções.
+      Se o caminho do lake falhar, BI frequente continua disponível; se o warehouse falhar, Athena
+      pode oferecer relatórios emergenciais limitados, com expectativa diferente de latência, sem prometer
+      failover transparente.
+
+      ## 8. Trade-offs e plano de benchmark
+      Athena reduz gestão de infraestrutura para leituras irregulares; um warehouse pode amortizar
+      joins repetidos e oferecer atendimento interativo otimizado. Spectrum reduz cópias, mas pode
+      adicionar leitura e latência. Eu testaria a mistura de dashboards com e sem cache, na concorrência
+      de pico, incluindo carga horária e join histórico seletivo. Compararia custo por atualização
+      bem-sucedida, filas e esforço operacional. Só escolheria capacidade provisionada ou Serverless
+      após essa evidência, revendo o roteamento quando o conjunto frequente ou a frequência das
+      consultas mudar.
+
+  aws.design-batch-platform:
+    title: Batch noturno confiável com Glue e EMR
+    prompt: |
+      Projete uma plataforma batch noturna AWS que processa 8 TB de entrada comprimida em 60 datasets.
+      Manifestos de entrada ficam completos às 01:00 UTC; saídas certificadas devem estar prontas às
+      06:00 UTC. A maioria dos jobs usa joins e agregações Spark SQL; dez exigem bibliotecas próprias
+      e shuffle intenso. Fontes podem reenviar arquivos, schemas podem mudar e um operador pode pedir
+      backfill de 30 dias enquanto o SLA noturno continua. Compare AWS Glue, EMR Serverless e EMR
+      em EC2 com Spot; escolha padrões e exceções justificadas. Escolha Step Functions ou MWAA para
+      orquestração.
+
+      Discuta dependências, limites de concorrência, retries, publicação idempotente, bookmarks versus
+      manifestos, interrupções Spot, qualidade, segurança e custo. Use preços estimados identificados
+      como hipóteses ou variáveis simbólicas; o aluno não precisa consultar preços, provisionar recursos
+      ou ter conta AWS. Não suponha que serverless significa capacidade ilimitada ou ausência de operação.
+
+      **Saída:** 600-1.000 palavras nas oito seções, arquitetura ASCII, estimativa de capacidade do
+      caminho crítico, fórmula de comparação de custos, política de retry e procedimento seguro de backfill.
+    rubric:
+      - Converte 8 TB em cinco horas para aproximadamente 444 MB/s e reserva tempo de recuperação no caminho crítico.
+      - Compara integração Glue, controles de runtime/capacidade EMR Serverless e flexibilidade operacional EC2.
+      - Escolhe motor padrão e exceções apoiadas em evidência para bibliotecas e shuffle.
+      - Escolhe Step Functions ou MWAA conforme workflow, dependências e operação da equipe.
+      - Define manifestos imutáveis, chaves de dataset/execução, contratos e tratamento de duplicatas.
+      - Explica que bookmarks Glue acompanham progresso da origem e não limpam nem tornam destinos idempotentes.
+      - Publica saídas validadas por transação ou manifesto sem supor rename atômico de diretório S3.
+      - Usa retries limitados com backoff e distingue falhas transitórias de infraestrutura de dados inválidos.
+      - Coloca trabalho tolerante a interrupção em Spot, com estado durável e fallback orientado pelo prazo.
+      - Isola e limita backfills de 30 dias preservando capacidade noturna e resultados determinísticos.
+      - Inclui gates de qualidade, separação IAM/KMS, prazos observáveis e custo completo de computação/armazenamento/retry.
+    reference: |
+      ## 1. Requisitos e hipóteses
+      Eu identificaria a maior cadeia de dependências, se todas as 60 saídas têm o mesmo prazo e se
+      8 TB representa entrada comprimida antes da expansão. Considero chegada comprimida, manifesto
+      diário estável às 01:00 e agregados certificados às 06:00. Atraso da fonte é incidente separado,
+      com escalonamento explícito, não justificativa para publicar totais incompletos silenciosamente.
+      Fixe datas de negócio em UTC e dê a cada dataset um responsável, contrato de schema, entradas
+      esperadas, regras de reconciliação e versão reproduzível da transformação. Backfills preservam esses contratos.
+
+      ## 2. Estimativas de capacidade e custo
+      Oito TB decimais em cinco horas exigem aproximadamente 444 MB/s de processamento efetivo de
+      entrada. Reservar uma hora para validação e recuperação eleva a meta das quatro horas restantes
+      para aproximadamente 556 MB/s. Nenhum número inclui descompressão, releituras ou amplificação
+      por shuffle. Eu testaria joins representativos e dimensionaria o caminho crítico, em vez de
+      dividir recursos igualmente entre 60 jobs. Trinta dias acrescentam cerca de 240 TB. Compare
+      DPU-horas Glue vezes preço com vCPU-horas, GB-horas de memória e armazenamento aplicável do
+      EMR Serverless. Para EC2, some instância-horas, cobrança EMR, EBS, inicialização ociosa e desperdício
+      em retries. Todas as opções incluem S3, catálogo, orquestração, logs e manutenção; capacidade
+      barata interrompida pode ficar cara perto do prazo.
+
+      ## 3. Arquitetura e orquestração
+      ```text
+      Sources -> S3 immutable landing + daily manifests
+                            |
+                     Step Functions workflow
+                            |
+               validate -> bounded parallel job groups
+                            |               |
+                         Glue          EMR Serverless
+                            +-------+-------+
+                                    v
+                         staged outputs + quality gates
+                                    |
+                         committed curated tables -> consumers
+      Backfill controller -> separate capacity + manifests -> compare -> publish
+      ```
+      Escolho Step Functions para um workflow AWS definido, com conclusão explícita de jobs, retries
+      e caminhos de falha. Um ambiente Airflow existente, com muitas dependências de calendário e
+      operadores, favoreceria MWAA. Nenhum orquestrador deve carregar dados em massa no payload das
+      tarefas: passe caminhos de manifestos, chaves de execução e referências de estado. Dependências
+      entre datasets controlam execução; paralelismo limitado evita que ramos independentes esgotem
+      toda a capacidade disponível.
+
+      ## 4. Escolha de motores e contratos
+      Glue é o padrão para ETL convencional que se beneficia de integração ao catálogo e Spark gerenciado.
+      Avalio EMR Serverless para os dez jobs customizados com shuffle intenso quando controles de
+      runtime ou empacotamento oferecem benefício mensurável. Glue também executa bibliotecas próprias;
+      a distinção é compatibilidade testada e custo, não limitação absoluta do produto. EMR em EC2 é
+      exceção para controle mais profundo do host ou utilização sustentada que justifique operar clusters.
+      A identidade da origem inclui dataset, data de negócio, versão ou checksum do objeto e lote do
+      produtor. Reenvio com identidade igual não duplica totais; conteúdo alterado exige revisão explícita.
+
+      ## 5. Execução e publicação
+      Cada execução lê manifesto fixo e escreve em staging único, com código e dependências fixados.
+      Valide schema, completude, contagens, unicidade e totais monetários antes de publicar. Use commit
+      Iceberg ou ponteiro para manifesto versionado como fronteira visível ao leitor. Rename de diretório
+      S3 não é transação atômica. Registre a versão confirmada da saída e consulte esse registro antes
+      de repetir a publicação. Bookmarks Glue evitam releitura de origens suportadas, mas não oferecem
+      deduplicação de negócio nem limpeza do destino. Reiniciar um bookmark não apaga saída antiga.
+      Manifestos explícitos continuam sendo a autoridade para reprodução e backfills.
+
+      ## 6. Segurança, qualidade e monitoramento
+      Atribua roles restritas aos caminhos de entrada, staging e saída, com permissões compatíveis de
+      KMS e catálogo. Separe publicação de produção de acesso exploratório e não coloque credenciais
+      nos argumentos dos jobs. Acompanhe vazão, fila, utilização, spill, skew, tarefas com falha e duração
+      de estágios contra o caminho crítico restante. Alerte sobre previsão de perda do prazo antes
+      das 06:00. Falhas de qualidade bloqueiam certificação e preservam a versão certificada anterior.
+      Logs e linhagem identificam manifesto, transformação, snapshot de saída e solicitante do backfill.
+
+      ## 7. Retries, falhas Spot e backfills
+      Repita throttling transitório ou perda de worker com backoff exponencial e jitter, por exemplo
+      três tentativas dentro de timeout limitado. Schemas inválidos e erros determinísticos seguem
+      diretamente para tratamento com responsável. Evite multiplicar retries do orquestrador por retries
+      excessivos do motor. Em EC2, mantenha coordenação e capacidade essencial confiáveis e use tasks
+      Spot diversificadas para trabalho tolerante a interrupção; dados oficiais ficam no S3. Recalcule
+      shuffle perdido e use On-Demand quando o prazo exigir. Backfills têm concorrência própria,
+      manifestos fixados, saídas isoladas e locks de publicação por data. Compare resultados antes de
+      substituir datas de produção e impeça replay antigo de sobrescrever uma correção mais nova da origem.
+
+      ## 8. Trade-offs e próximos experimentos
+      Serverless reduz administração de máquinas, mas ainda exige limites, planejamento de inicialização,
+      testes de dependências e monitoramento de custo. EC2 oferece controle com custo operacional.
+      Eu mediria um job normal e um join pesado com skew em cada candidato, injetaria falha de
+      publicação e perda de worker e ensaiaria backfill limitado junto da execução noturna. Escolheria
+      a configuração que cumpre prazo com margem de recuperação e menor custo total medido,
+      documentando quando a decisão deve ser revista.

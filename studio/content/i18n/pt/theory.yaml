@@ -1,4 +1,100 @@
 questions:
+  aws.q19:
+    q: |
+      Um stream tem tráfego imprevisível e vários consumidores que precisam de throughput de leitura independente. Qual combinação é mais apropriada?
+    options: ["Usar modo provisionado com throughput compartilhado de `GetRecords`; ele escala shards automaticamente e dá um canal privado a cada consumidor.", "Usar S3 Lifecycle com uma partition key do Kinesis; ele fornece leituras de streaming sem shards.", "Considerar capacidade on-demand para tráfego imprevisível e enhanced fan-out para consumidores que precisam de throughput dedicado por shard.", "Usar enhanced fan-out somente com Firehose; Kinesis Data Streams não pode registrar consumidores enhanced."]
+  aws.q20:
+    q: |
+      Uma equipe precisa de um caminho totalmente gerenciado que armazene em buffer registros de streaming e os entregue ao S3 ou Redshift sem operar consumers, brokers ou código de entrega. Qual serviço é mais adequado?
+    options: ["Kinesis Data Streams, porque é principalmente um pipeline gerenciado de entrega a destinos sem aplicação consumidora.", "Amazon MSK, porque é um buffer serverless de entrega ao S3 e não expõe conceitos do Kafka.", "Crawler do AWS Glue, porque crawlers entregam registros continuamente a todo sink configurado.", "Amazon Data Firehose, porque é gerenciado para entrega a destinos como S3 e Redshift e também pode ler de um Kinesis stream existente."]
+  aws.q21:
+    q: |
+      Uma função AWS Lambda convencional precisa executar por 25 minutos em uma invocação síncrona. Qual é a conclusão correta?
+    options: ["Ela excede o limite de timeout padrão da Lambda de 900 segundos (15 minutos); o trabalho deve ser dividido ou movido para um serviço adequado a jobs mais longos.", "Ela é válida se a função tiver pelo menos 1 GB de memória.", "Ela é válida somente quando a função é invocada pelo S3.", "A Lambda não tem limite de timeout quando o handler é escrito em Python."]
+  aws.q22:
+    q: |
+      Qual escolha distingue melhor AWS Step Functions de Amazon MWAA para um workflow de dados?
+    options: ["Step Functions serve somente para SQL, enquanto MWAA serve somente para object storage.", "Step Functions é um orquestrador serverless de máquina de estados para serviços AWS; MWAA fornece Apache Airflow gerenciado para DAGs Python e exige um ambiente implantado.", "MWAA é um modo de shards do Kinesis, enquanto Step Functions é uma classe de armazenamento S3.", "Eles são serviços idênticos, com o mesmo formato de definição e o mesmo modelo operacional."]
+  aws.q23:
+    q: |
+      Uma role tem um `Allow` IAM para `s3:GetObject`, e o Lake Formation concede ao usuário acesso a linhas e colunas selecionadas de uma tabela registrada. Um SCP do AWS Organizations nega explicitamente `s3:GetObject`. Qual é o resultado?
+    options: ["A requisição tem sucesso porque um Allow baseado em identidade sempre sobrescreve um SCP.", "A requisição tem sucesso porque as concessões do Lake Formation são avaliadas depois e cancelam todos os efeitos das políticas IAM.", "A requisição é negada porque um Deny explícito aplicável sobrescreve Allows; o filtro de linha ou coluna do Lake Formation não cancela esse deny.", "A requisição tem sucesso, mas retorna todas as linhas porque um SCP não pode afetar acesso ao data plane."]
+  aws.q24:
+    q: |
+      Qual afirmação combina corretamente o comportamento de observabilidade e contabilização de custos da AWS para uma plataforma de dados?
+    options: ["CloudTrail registra somente payloads da aplicação, requisições GET e PUT do S3 são gratuitas, e tags aparecem automaticamente no billing.", "CloudTrail substitui a autorização IAM, transferência de dados pela internet é sempre gratuita, e tags de alocação de custos nunca precisam ser ativadas.", "Data events do CloudTrail estão sempre habilitados e são gratuitos, transferências S3 na mesma região sempre são cobradas, e qualquer tag de recurso é automaticamente uma dimensão de billing.", "Management events do CloudTrail registram atividade de API do control plane, enquanto data events exigem configuração; requisições S3 e transferências aplicáveis podem gerar custo, e tags de alocação definidas pelo usuário precisam ser ativadas nos relatórios de billing."]
+  aws.q13:
+    q: |
+      Um usuário do Redshift precisa consultar arquivos Parquet no S3 sem carregá-los primeiro em tabelas locais do Redshift. Qual capacidade é destinada a esse caso?
+    options: ["Redshift Spectrum com tabelas externas e um external schema.", "`VACUUM` do Redshift, que importa arquivos para a região ordenada.", "Snapshots do Redshift Serverless, que expõem cada objeto S3 como uma tabela local.", "S3 Lifecycle, que transforma arquivos externos em blocos do Redshift."]
+  aws.q14:
+    q: |
+      Uma equipe quer um endpoint analítico sem provisionar um cluster Redshift de longa duração. Qual conceito do Redshift Serverless deve usar?
+    options: ["Uma pasta de partição do Spectrum, que é o único recurso de computação Serverless.", "Um workgroup Serverless associado a um namespace; a AWS gerencia os recursos de computação do endpoint.", "Um crawler do Glue configurado como tipo de node do Redshift.", "Um S3 access point que automaticamente se torna um banco Redshift."]
+  aws.q15:
+    q: |
+      Qual par descreve corretamente comandos comuns de movimentação de dados do Redshift?
+    options: ["`COPY` exporta resultados de consultas para o S3, enquanto `UNLOAD` importa arquivos do S3 para uma tabela.", "`COPY` muda a sort key de uma tabela, enquanto `UNLOAD` muda seu estilo de distribuição.", "`COPY` carrega dados de uma fonte como o S3 para o Redshift, enquanto `UNLOAD` grava resultados de consultas em um ou mais arquivos no S3.", "`COPY` e `UNLOAD` são APIs do KMS que nunca leem ou gravam dados."]
+  aws.q16:
+    q: |
+      Um cluster EMR de longa duração precisa de capacidade barata e interrompível para trabalho Spark sem estado. Qual colocação de Spot geralmente é a mais segura?
+    options: ["Usar Spot somente para o primary node, porque a terminação dele não pode afetar o cluster.", "Usar Spot para core nodes que mantêm dados persistentes no HDFS e manter todos os task nodes On-Demand.", "Usar Spot para o application master em capacidade core, porque task nodes nunca são interrompidos.", "Usar Spot para task nodes, mantendo a capacidade primary e normalmente core como On-Demand quando disponibilidade ou dados forem importantes."]
+  aws.q17:
+    q: |
+      Qual é o principal benefício operacional do Amazon EMR Serverless para jobs Spark ou Hive intermitentes?
+    options: ["Ele provisiona, escala e libera workers automaticamente para os jobs, sem exigir que a equipe configure e opere um cluster EMR.", "Ele substitui o S3 e armazena os dados de entrada dentro do processo do driver.", "Ele garante que todo job rode em instâncias Spot sem risco de interrupção.", "Ele exige um cluster permanente para que toda a capacidade de workers fique reservada."]
+  aws.q18:
+    q: |
+      No modo de capacidade provisionada do Amazon Kinesis Data Streams, qual throughput um shard suporta no modelo documentado de shards?
+    options: ["10 MB/s de escrita e 10 MB/s de leitura, sem limite de quantidade de registros.", "Até 1 MB/s e 1.000 registros/s para escrita, e até 2 MB/s para leitura.", "Exatamente 1 GB/s tanto para leitura quanto para escrita, independentemente da quantidade de shards.", "2 MB/s de escrita e 1 MB/s de leitura, porque leituras são sempre o gargalo."]
+  aws.q07:
+    q: |
+      Um job agendado do AWS Glue relê os mesmos arquivos de entrada do S3 em toda execução. Qual mudança pode tornar as entradas S3 compatíveis incrementais?
+    options: ["Adicionar mais DPUs; computação extra muda quais arquivos já foram processados.", "Executar o crawler depois de cada task; crawlers deduplicam automaticamente a saída do job.", "Habilitar job bookmarks do Glue e usar o job de forma consistente para persistir o estado das entradas entre execuções bem-sucedidas.", "Usar uma política IAM com `s3:DeleteObject`; excluir arquivos antigos é o que significa bookmark."]
+  aws.q08:
+    q: |
+      Na terminologia de ETL do AWS Glue, o que representa uma DPU de acordo com o modelo documentado de recursos?
+    options: ["Uma DPU é um vCPU e 4 GB de memória.", "Uma DPU é uma instância EC2, independentemente do tipo de worker.", "Uma DPU é uma partição lógica do S3 e não tem significado de computação.", "Uma DPU equivale a 4 vCPUs e 16 GB de memória."]
+  aws.q09:
+    q: |
+      No modelo padrão de preços SQL do Athena, qual mudança normalmente reduz o custo da consulta?
+    options: ["Particionar os dados, usar um formato colunar e selecionar somente as colunas necessárias para que o Athena leia menos bytes.", "Adicionar `ORDER BY` a toda consulta; ordenar faz o Athena cobrar por linha retornada em vez de dados escaneados.", "Armazenar os dados no S3 Standard-IA; o Athena não cobra a taxa de scan para objetos de acesso infrequente.", "Executar a consulta em uma função Lambda maior; o preço do Athena é baseado na memória da Lambda."]
+  aws.q10:
+    q: |
+      Uma tabela tem milhões de valores de partição de data previsíveis. Qual afirmação descreve corretamente pruning de partição e partition projection no Athena?
+    options: ["Um predicado de partição faz o Athena ler todas as partições, enquanto projection copia cada partição para o Glue.", "Um predicado na chave de partição pode eliminar partições; projection pode calcular valores a partir das propriedades da tabela e evitar uma consulta `GetPartitions` para o Athena.", "Partition projection funciona para Redshift Spectrum e EMR exatamente da mesma forma e ignora o layout do S3.", "Projection elimina a necessidade de um predicado de partição porque o Athena examina todos os valores projetados sem custo."]
+  aws.q11:
+    q: |
+      Uma equipe quer transformar dados CSV brutos no S3 em Parquet particionado com compressão Snappy usando SQL do Athena. Qual recurso foi projetado para isso?
+    options: ["Um permissions boundary do IAM anexado ao workgroup do Athena.", "Uma ACL de bucket S3 combinada com `MSCK REPAIR TABLE`.", "Uma consulta `CREATE TABLE AS SELECT` (CTAS) que grava o resultado transformado no S3.", "Um data event do CloudTrail que converte registros depois que eles são lidos."]
+  aws.q12:
+    q: |
+      Qual afirmação distingue melhor distribution keys de sort keys no Amazon Redshift?
+    options: ["Uma distribution key criptografa linhas, enquanto uma sort key escolhe a chave KMS da tabela.", "Uma distribution key controla a ordenação do resultado SQL, enquanto uma sort key escolhe a Availability Zone do cluster.", "As duas chaves fazem a mesma coisa: replicam cada linha para cada node.", "Uma distribution key influencia qual node slice armazena uma linha e pode reduzir movimento em joins; uma sort key ordena os dados em disco e pode permitir pular blocos em filtros."]
+  aws.q01:
+    q: |
+      Um engenheiro de dados envia um objeto com sucesso para o Amazon S3 e imediatamente faz um GET e um LIST para sua chave. Qual afirmação está correta?
+    options: ["O S3 oferece consistência forte de leitura após gravação para operações PUT e DELETE, incluindo objetos novos e sobrescritas, em todas as regiões da AWS.", "O GET tem consistência eventual, então a aplicação precisa esperar antes de ler o objeto.", "Somente chaves novas têm consistência forte; sobrescritas exigem versionamento para ficarem visíveis.", "O LIST pode atrasar indefinidamente mesmo depois de um PUT bem-sucedido, então a chave deve ser armazenada em outro banco."]
+  aws.q02:
+    q: |
+      Uma equipe armazena objetos acessados aproximadamente uma vez por mês, mas que precisam continuar disponíveis com acesso em milissegundos quando solicitados. Qual classe de armazenamento do S3 é a melhor entre estas opções?
+    options: ["S3 Glacier Deep Archive, porque tem o menor preço de armazenamento e leituras em milissegundos.", "S3 Standard-IA, porque é projetado para dados acessados com pouca frequência que ainda precisam de acesso em milissegundos.", "S3 One Zone-IA, porque é sempre mais durável que S3 Standard-IA entre Availability Zones.", "S3 Glacier Flexible Retrieval, porque objetos arquivados podem ser lidos imediatamente sem restauração."]
+  aws.q03:
+    q: |
+      Uma equipe do lake quer que objetos com mais de 180 dias sejam movidos automaticamente para o S3 Glacier Deep Archive. Qual mecanismo deve ser configurado?
+    options: ["Uma bucket policy do S3 que muda a classe de armazenamento durante cada GET.", "Uma view do Athena que reescreve os metadados do objeto quando uma consulta executa.", "Uma regra do S3 Lifecycle com uma ação de transição baseada na idade do objeto.", "Uma configuração de buffer do Kinesis Data Firehose que arquiva objetos após a entrega."]
+  aws.q04:
+    q: |
+      Uma carga produz uma taxa muito alta de requisições para objetos em um data lake no S3. Qual desenho usa melhor as orientações de escala de requisições do S3?
+    options: ["Colocar todos os objetos em um prefixo e confiar que o nome do bucket distribuirá as requisições.", "Usar somente chaves sequenciais, porque o desempenho de requisições do S3 independe dos prefixos.", "Adicionar mais Availability Zones ao bucket; os limites de requisição do S3 são atribuídos por Availability Zone.", "Quando um prefixo virar um hot spot, distribuir a carga entre vários prefixos para que as requisições possam escalar em paralelo."]
+  aws.q05:
+    q: |
+      Uma empresa exige criptografia no lado do servidor para objetos S3 e quer uma chave gerenciada pelo cliente, com controle por key policy e auditoria do KMS. Qual escolha atende ao requisito?
+    options: ["Usar SSE-KMS com uma chave do AWS KMS e conceder as permissões KMS necessárias.", "Usar SSE-S3 e editar a ACL do objeto para tornar a chave gerenciada pelo cliente.", "Usar versionamento do S3; as versões são criptografadas com uma chave escolhida pela aplicação.", "Usar somente criptografia no lado do cliente; o S3 não pode usar chaves KMS para criptografia no lado do servidor."]
+  aws.q06:
+    q: |
+      Qual é o papel principal do AWS Glue Data Catalog e de um crawler do Glue em uma arquitetura de lake?
+    options: ["O crawler executa transformações Spark e o Catalog armazena as linhas transformadas.", "O Data Catalog armazena metadados de tabelas, enquanto o crawler examina fontes suportadas para inferir ou atualizar schemas e partições.", "O Catalog é um object store que substitui o S3, e crawlers copiam todos os arquivos para ele.", "O crawler concede permissões aos usuários finais, enquanto o Catalog criptografa cada objeto S3 com uma chave separada."]
   spark.q01:
     q: |
       Ao executar `df.collect()` em um DataFrame com 1 bilhão de linhas, qual afirmação é mais precisa?

@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <title>delta</title>
+  <meta name="theme-color" content="#0F1012">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="delta">
+  <link rel="manifest" href="/static/mobile/manifest.webmanifest">
+  <link rel="icon" type="image/png" href="/static/mobile/icon-192.png">
+  <link rel="apple-touch-icon" href="/static/mobile/icon-180.png">
+  <link rel="stylesheet" href="/static/mobile/mobile.css?v=m2">
+</head>
+<body>
+  <header class="top"><a class="brand" href="#/" aria-label="delta, início"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M31.5 9.5C27.5 6 17 7 18 12.5c.8 4.4 14 7.4 14 16.5a8 8 0 1 1-16 0c0-6 5-9 9.5-10.5"/></svg><b>delta</b></a>
+    <span class="net" id="net" hidden>offline: mostrando o que já foi carregado</span></header>
+  <main id="app" tabindex="-1"></main>
+  <a class="ai-fab" id="ai-fab" href="#/ai" aria-label="Perguntar à IA">IA</a>
+  <nav class="tabs" aria-label="Seções">
+    <a href="#/" data-tab="home"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="3.5"/></svg><span>Hoje</span></a>
+    <a href="#/quiz" data-tab="quiz"><svg viewBox="0 0 24 24"><path d="M9.2 9a3 3 0 1 1 4.3 2.7c-1 .5-1.5 1.2-1.5 2.3M12 17.5h.01"/><circle cx="12" cy="12" r="9"/></svg><span>Quiz</span></a>
+    <a href="#/cards" data-tab="cards"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="13" height="14" rx="2"/><path d="M8 3h10a2 2 0 0 1 2 2v12"/></svg><span>Cartões</span></a>
+    <a href="#/study" data-tab="study"><svg viewBox="0 0 24 24"><path d="M3 5.5A1.5 1.5 0 0 1 4.5 4H10a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H3z"/><path d="M21 5.5A1.5 1.5 0 0 0 19.5 4H14a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h7z"/></svg><span>Estudo</span></a>
+    <a href="#/more" data-tab="more"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="19" cy="12" r="1.6"/></svg><span>Mais</span></a>
+  </nav>
+  <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+  <script src="/static/mobile/mobile.js?v=m2"></script>
+</body>
+</html>

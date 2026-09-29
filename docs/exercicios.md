@@ -2,7 +2,7 @@
 
 # Catálogo de exercícios
 
-121 exercícios em 7 trilhas. Os enunciados estão em inglês, como na entrevista, com tradução para português no app (botão PT). Cada exercício tem solução de referência, dicas e a explicação "Como pensar".
+154 exercícios em 9 trilhas. Os enunciados estão em inglês, como na entrevista, com tradução para português no app (botão PT). Cada exercício tem solução de referência, dicas e a explicação "Como pensar".
 
 
 ## SQL (40)
@@ -112,6 +112,22 @@ Fácil 4 · Médio 12 · Difícil 4
 | `spark.salted-city-join`<br>Salt a skewed city join<br><sub>Adicionar salt a um join de cidade com skew</sub> | Difícil | PySpark | Uber, Databricks | 22 | salting, skew, join, AQE |
 | `spark.delta-scd2-merge`<br>Maintain a Delta SCD2 dimension with MERGE<br><sub>Manter uma dimensão Delta SCD2 com MERGE</sub> | Difícil | PySpark | Databricks, Airbnb | 25 | Delta Lake, MERGE, SCD2, slowly changing dimension |
 
+## Streaming (8)
+
+Structured Streaming: janelas, watermark, dados atrasados, dedupe e sinks idempotentes. Spark local.  
+Fácil 2 · Médio 4 · Difícil 2
+
+| Exercício | Nível | Motor | Empresas | Min | Assuntos |
+|---|---|---|---|---|---|
+| `streaming.file-to-delta`<br>Land valid events in Delta<br><sub>Grave eventos válidos no Delta</sub> | Fácil | PySpark | Amazon, Databricks | 15 | streaming, json, filter, delta lake |
+| `streaming.enrich-users`<br>Enrich a stream with a user dimension<br><sub>Enriqueça um stream com uma dimensão de usuários</sub> | Fácil | PySpark | Meta, Amazon | 20 | streaming, join, aggregation, delta lake |
+| `streaming.tumbling-counts`<br>Publish closed event-time windows<br><sub>Publique janelas de event time encerradas</sub> | Médio | PySpark | Netflix, Meta | 20 | streaming, window, watermark, event time |
+| `streaming.late-data`<br>Prove that an expired event is dropped<br><sub>Comprove o descarte de um evento expirado</sub> | Médio | PySpark | Uber, Netflix | 25 | streaming, watermark, late arriving data, window |
+| `streaming.deduplicate-events`<br>Deduplicate retries across micro-batches<br><sub>Remova reenvios duplicados entre micro-batches</sub> | Médio | PySpark | Meta, Airbnb | 20 | streaming, watermark, deduplication, idempotency |
+| `streaming.checkpoint-restart`<br>Resume a file stream from its checkpoint<br><sub>Retome um stream de arquivos pelo checkpoint</sub> | Médio | PySpark | Amazon, Databricks | 25 | streaming, reliability, incremental loads, delta lake |
+| `streaming.merge-upserts`<br>Make foreachBatch upserts replay-safe<br><sub>Torne upserts em foreachBatch seguros para replay</sub> | Difícil | PySpark | Databricks, Uber | 35 | streaming, merge, upsert, idempotency, delta lake |
+| `streaming.session-windows`<br>Merge sessions across micro-batches<br><sub>Una sessões entre micro-batches</sub> | Difícil | PySpark | Netflix, Airbnb | 35 | streaming, sessionization, window, watermark |
+
 ## ETL / ELT (10)
 
 Dedupe, MERGE, SCD2, CDC, idempotencia, cargas incrementais e qualidade de dados.  
@@ -146,13 +162,36 @@ Fácil 0 · Médio 4 · Difícil 4
 | `model.design-rides-marketplace`<br>Design an Uber marketplace model<br><sub>Projetar um modelo de marketplace da Uber</sub> | Difícil | Texto | Uber, Lyft | 45 | marketplace, lifecycle, SCD2, supply and demand |
 | `model.airbnb-star-whiteboard`<br>Airbnb booking, search, and review star schema<br><sub>Esquema estrela de reservas, buscas e avaliações do Airbnb</sub> | Difícil | Texto | Airbnb, Amazon, Google | 60 | star schema, whiteboard, search funnel, reviews |
 
-## System Design (8)
+## AWS (13)
 
-Pipelines batch e streaming, lakehouse, CDC, LLM pipelines. Com rubrica e resposta modelo.  
-Fácil 0 · Médio 0 · Difícil 8
+AWS para engenharia de dados: S3, Glue, Athena, Redshift, EMR, Kinesis, IAM e custo, sem precisar de conta.  
+Fácil 2 · Médio 7 · Difícil 4
 
 | Exercício | Nível | Motor | Empresas | Min | Assuntos |
 |---|---|---|---|---|---|
+| `aws.s3-partition-keys`<br>Build and prune hourly S3 partitions<br><sub>Criar e podar partições horárias no S3</sub> | Fácil | Python | Amazon, Airbnb | 20 | Amazon S3, partitions, date ranges |
+| `aws.athena-cost`<br>Estimate Athena scan cost and layout savings<br><sub>Estimar custo do Athena e economia de layout</sub> | Fácil | Python | Amazon, Airbnb | 20 | Amazon Athena, cloud cost, parquet |
+| `aws.kinesis-shard-sizing`<br>Size provisioned Kinesis shards<br><sub>Dimensionar shards provisionados do Kinesis</sub> | Médio | Python | Amazon, Netflix | 20 | Amazon Kinesis, streaming, fan-out |
+| `aws.s3-lifecycle-plan`<br>Choose storage classes without early-deletion commitments<br><sub>Escolher classes de armazenamento considerando permanência mínima</sub> | Médio | Python | Amazon, Netflix | 25 | Amazon S3, lifecycle, cloud cost |
+| `aws.glue-schema-merge`<br>Merge sampled JSON schemas and flag incompatible types<br><sub>Mesclar schemas de JSON e sinalizar tipos incompatíveis</sub> | Médio | Python | Amazon, Databricks | 35 | AWS Glue, schema evolution, recursion, json |
+| `aws.cloudtrail-access-denied`<br>Detect rolling-hour CloudTrail denial bursts<br><sub>Detectar rajadas de negações do CloudTrail em uma hora móvel</sub> | Médio | SQL (DuckDB) | Amazon, Databricks | 30 | AWS CloudTrail, window functions, time window, tie-breaking |
+| `aws.s3-access-hot-prefixes`<br>Measure S3 prefix request pressure and errors<br><sub>Medir pressão de requisições e erros por prefixo no S3</sub> | Médio | SQL (DuckDB) | Amazon, Netflix | 25 | Amazon S3, log processing, conditional aggregation, metrics |
+| `aws.design-warehouse-choice`<br>Choose Redshift, Athena, and Spectrum for BI<br><sub>Escolher Redshift, Athena e Spectrum para BI</sub> | Médio | Texto | Amazon, Airbnb | 35 | Amazon Redshift, Amazon Athena, Amazon Redshift Spectrum, star schema, trade-offs, cloud cost |
+| `aws.design-batch-platform`<br>Reliable nightly batch with Glue and EMR<br><sub>Batch noturno confiável com Glue e EMR</sub> | Médio | Texto | Amazon, Netflix, Databricks | 35 | AWS Glue, Amazon EMR, AWS Step Functions, Amazon MWAA, batch, backfill, orchestration |
+| `aws.iam-policy-evaluator`<br>Evaluate simplified identity policies<br><sub>Avaliar políticas de identidade simplificadas</sub> | Difícil | Python | Amazon, Databricks | 35 | AWS IAM, set logic, regex |
+| `aws.athena-partition-pruning`<br>Estimate scanned Glue partitions and Athena cost<br><sub>Estimar partições do Glue lidas e custo do Athena</sub> | Difícil | SQL (DuckDB) | Amazon, Airbnb, Databricks | 35 | Amazon Athena, AWS Glue, partitions, interval overlap, cloud cost |
+| `aws.design-data-lake`<br>Governed retail lake on S3 and Iceberg<br><sub>Lake de varejo governado com S3 e Iceberg</sub> | Difícil | Texto | Amazon, Airbnb, Databricks | 45 | Amazon S3, AWS Glue, AWS Lake Formation, Amazon Athena, lakehouse, architecture |
+| `aws.design-kinesis-pipeline`<br>Replayable clickstream with Kinesis and Flink<br><sub>Clickstream com replay usando Kinesis e Flink</sub> | Difícil | Texto | Amazon, Netflix, Uber | 45 | Amazon Kinesis, Amazon MSK, Amazon Data Firehose, Amazon Managed Service for Apache Flink, streaming, idempotency |
+
+## System Design (14)
+
+Pipelines batch e streaming, lakehouse, CDC, LLM pipelines. Com rubrica e resposta modelo.  
+Fácil 0 · Médio 2 · Difícil 12
+
+| Exercício | Nível | Motor | Empresas | Min | Assuntos |
+|---|---|---|---|---|---|
+| `design.metrics-layer`<br>Company-wide metrics and semantic layer<br><sub>Camada corporativa de métricas e semântica</sub> | Médio | Texto | Airbnb, Uber, Databricks | 40 | metrics, grain, dimensions, pre-aggregation, lineage |
+| `design.batch-orchestration`<br>Operating two thousand daily dependent jobs<br><sub>Operação de dois mil jobs diários dependentes</sub> | Médio | Texto | Airbnb, Amazon, Google | 40 | orchestration, dag, retries, idempotency, backfill, ownership |
 | `design.ad-click-aggregation`<br>Billing-grade real-time ad click aggregation<br><sub>Agregação de cliques em anúncios em tempo real com precisão para faturamento</sub> | Difícil | Texto | Meta, Google | 45 | streaming, ads, deduplication, accuracy |
 | `design.ride-metrics-streaming`<br>Real-time ride supply, demand, and surge metrics<br><sub>Métricas em tempo real de oferta, demanda e tarifa dinâmica de corridas</sub> | Difícil | Texto | Uber | 45 | streaming, geospatial, windows, batch |
 | `design.netflix-viewing-history`<br>Viewing history for playback and analytics<br><sub>Histórico de visualização para reprodução e análise</sub> | Difícil | Texto | Netflix | 45 | low-latency, event-sourcing, GDPR, streaming |
@@ -161,11 +200,15 @@ Fácil 0 · Médio 0 · Difícil 8
 | `design.llm-document-pipeline`<br>Reliable LLM document extraction pipeline<br><sub>Pipeline confiável de extração de documentos com LLM</sub> | Difícil | Texto | Google, Amazon, Databricks | 45 | LLM, orchestration, evaluation, human-in-the-loop |
 | `design.data-quality-platform`<br>Data quality and observability platform<br><sub>Plataforma de qualidade de dados e observabilidade</sub> | Difícil | Texto | Databricks, Google, Amazon | 45 | data quality, observability, contracts, lineage |
 | `design.feature-store`<br>Consistent offline and online feature store<br><sub>Feature store consistente entre offline e online</sub> | Difícil | Texto | Uber, Airbnb, Databricks | 45 | ML platform, feature store, point-in-time, serving |
+| `design.experimentation-platform`<br>Trustworthy daily experimentation scorecards<br><sub>Scorecards diários confiáveis de experimentação</sub> | Difícil | Texto | Netflix, Uber, Airbnb, Microsoft | 45 | metrics, cohorts, data quality, point-in-time, batch |
+| `design.clickstream-logging`<br>Governed mobile and web event logging<br><sub>Registro governado de eventos mobile e web</sub> | Difícil | Texto | Meta, Google, Amazon | 45 | ingestion, schema evolution, deduplication, sessionization, event time |
+| `design.gdpr-deletion`<br>Auditable deletion across the data estate<br><sub>Exclusão auditável em todo o ambiente de dados</sub> | Difícil | Texto | Uber, Databricks, Amazon | 45 | gdpr, tombstones, lineage, retention, state machine |
+| `design.warehouse-migration`<br>Zero-downtime warehouse migration to a cloud lakehouse<br><sub>Migração de warehouse para lakehouse na nuvem sem indisponibilidade</sub> | Difícil | Texto | Uber, Netflix, Airbnb | 45 | lakehouse, reconciliation, cloud cost, schema evolution, backfill |
 
-## Comportamental (12)
+## Comportamental (18)
 
 Historias STAR para Leadership Principles da Amazon e perguntas de conflito/impacto da Meta.  
-Fácil 0 · Médio 7 · Difícil 5
+Fácil 0 · Médio 10 · Difícil 8
 
 | Exercício | Nível | Motor | Empresas | Min | Assuntos |
 |---|---|---|---|---|---|
@@ -176,11 +219,17 @@ Fácil 0 · Médio 7 · Difícil 5
 | `beh.frugality-cloud-cost`<br>Tell me about a time you reduced data infrastructure cost<br><sub>Conte sobre uma vez em que você reduziu o custo da infraestrutura de dados</sub> | Médio | Texto | Amazon, Databricks, Uber | 5 | Frugality, Spark, cloud cost |
 | `beh.conflict-teammate-stakeholder`<br>Tell me about a conflict with a teammate or stakeholder<br><sub>Conte sobre um conflito com um colega ou uma parte interessada</sub> | Médio | Texto | Meta, Amazon, Google, Airbnb | 5 | conflict, communication, collaboration |
 | `beh.learn-new-technology-fast`<br>Tell me about a time you learned something new quickly<br><sub>Conte sobre uma vez em que você aprendeu algo novo rapidamente</sub> | Médio | Texto | Google, Meta, Databricks, Netflix | 5 | learning, adaptability, technical depth |
+| `beh.insist-highest-standards`<br>Tell me about a time you raised the quality bar when good enough was tempting<br><sub>Conte sobre uma vez em que voce elevou o padrao de qualidade quando o suficiente parecia tentador</sub> | Médio | Texto | Amazon, Google, Databricks | 15 | data quality, validation, reliability, reviews |
+| `beh.develop-others`<br>Tell me about a time you helped another engineer grow<br><sub>Conte sobre uma vez em que voce ajudou outro engenheiro a crescer</sub> | Médio | Texto | Amazon, Meta, Google | 16 | leadership, learning, collaboration, technical depth |
+| `beh.ambiguous-requirements`<br>Tell me about a time you delivered despite ambiguous requirements<br><sub>Conte sobre uma vez em que voce entregou apesar de requisitos ambiguos</sub> | Médio | Texto | Meta, Google, Netflix | 17 | adaptability, prioritization, metrics, validation |
 | `beh.dive-deep-discrepancy`<br>Tell me about a time you debugged a data discrepancy<br><sub>Conte sobre uma vez em que você investigou uma divergência de dados</sub> | Difícil | Texto | Amazon, Google, Uber | 5 | Dive Deep, data quality, debugging |
 | `beh.bias-for-action`<br>Tell me about a decision you made with incomplete data<br><sub>Conte sobre uma decisão que você tomou com dados incompletos</sub> | Difícil | Texto | Amazon, Airbnb, Uber | 5 | Bias for Action, incomplete data, risk |
 | `beh.disagree-and-commit`<br>Tell me about a time you disagreed with a decision<br><sub>Conte sobre uma vez em que você discordou de uma decisão</sub> | Difícil | Texto | Amazon, Meta, Google | 5 | Disagree and Commit, influence, trade-offs |
 | `beh.invent-and-simplify`<br>Tell me about a complex pipeline you simplified<br><sub>Conte sobre um pipeline complexo que você simplificou</sub> | Difícil | Texto | Amazon, Databricks, Netflix | 5 | Invent and Simplify, architecture, maintainability |
 | `beh.impactful-project`<br>What was your most impactful data project<br><sub>Qual foi seu projeto de dados de maior impacto</sub> | Difícil | Texto | Meta, Amazon, Uber, Netflix | 5 | impact, metrics, leadership |
+| `beh.influence-without-authority`<br>Tell me about a time you influenced another team without formal authority<br><sub>Conte sobre uma vez em que voce influenciou outro time sem autoridade formal</sub> | Difícil | Texto | Meta, Google, Airbnb | 18 | influence, contracts, schema evolution, collaboration |
+| `beh.say-no-prioritize`<br>Tell me about a time you said no to a senior stakeholder to protect a critical deliverable<br><sub>Conte sobre uma vez em que voce disse nao a um stakeholder senior para proteger uma entrega critica</sub> | Difícil | Texto | Amazon, Meta, Uber | 18 | prioritization, trade-offs, deadline, reliability |
+| `beh.think-big`<br>Tell me about a time you proposed and funded a bigger data-platform vision<br><sub>Conte sobre uma vez em que voce propôs e financiou uma visao maior para a plataforma de dados</sub> | Difícil | Texto | Amazon, Databricks, Netflix | 20 | architecture, impact, maintainability, leadership |
 
 ## Simulados
 
