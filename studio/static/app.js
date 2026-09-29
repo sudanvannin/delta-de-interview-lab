@@ -83,6 +83,7 @@ const ICONS = {
   ai: '<path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8z"/><path d="M18.5 15l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
   codex: '<path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"/><path d="M8.5 10l2.5 2-2.5 2M12.5 14h3"/>',
   data: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14.5h18M9 9v11"/>',
+  phone: '<rect x="6.5" y="2.5" width="11" height="19" rx="2.5"/><path d="M10.5 18.5h3"/>',
   sparklab: '<path d="M5 3h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5z"/><path d="M9 3v18M12.5 8h3M12.5 12h3"/>',
   datacamp: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M10 8.5v7l6-3.5z"/>',
   study: '<path d="M3 5.5A1.5 1.5 0 0 1 4.5 4H10a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H3z"/><path d="M21 5.5A1.5 1.5 0 0 0 19.5 4H14a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h7z"/>',
@@ -335,7 +336,7 @@ function renderNav() {
     { label: 'Trilhas', items: tracks.map((t) => [TRACK_ICON[t.id], t.title, `#/track/${t.id}`, `${t.done}/${t.total}`]) },
     { label: 'Estudo', items: [['study', 'Guias e biblioteca', '#/study', S.boot.study ? `${S.boot.study.read}/${S.boot.study.total}` : ''], ['aws', 'AWS', '#/aws']] },
     { label: 'Treino', items: [['theory', 'Teoria', '#/quiz', `${S.boot.decks.reduce((a, d) => a + d.count, 0)}`], ['mocks', 'Simulados', '#/mocks'], ['playground', 'Playground', '#/playground'], ['data', 'Dados', '#/data']] },
-    { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp'], ['ai', 'IA', '#/ai'], ['codex', 'Codex', '#/codex']] },
+    { label: 'Recursos', items: [['sparklab', 'Spark Lab', '#/sparklab'], ['datacamp', 'DataCamp', '#/datacamp'], ['ai', 'IA', '#/ai'], ['codex', 'Codex', '#/codex'], ['phone', 'Celular', '#/celular']] },
   ];
   $('#nav').innerHTML = groups.map((g) => `
     <div class="nav-group"><div class="nav-label">${g.label}</div>
