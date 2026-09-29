@@ -51,8 +51,7 @@ def ask(task_name: str, ctx: tasks.TaskContext, provider_name: str | None = None
     """
     task = tasks.get(task_name)
     prompt = task.build(ctx)
-    name = provider_name or settings.default_provider()
-    provider = providers.get(name)
+    name, provider = providers.resolve(provider_name or settings.default_provider())
     ok, why = provider.available()
     if not ok:
         raise AIError(why)

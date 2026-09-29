@@ -847,3 +847,174 @@ def test_aws_roadmap_links_real_content(api_client: TestClient) -> None:
     assert len(data["modules"]) == len(roadmap["modules"]) and data["total"] > 0
     assert data["quiz"]["count"] >= 20 and data["library"] and data["exam"]["source"]["url"].startswith("https://")
     assert all(m["guides"] and m["exercises"] for m in data["modules"])
+
+
+# ------------------------------------------------------------------ versao mobile
+def test_lan_policy_requires_pairing_and_blocks_code_and_settings() -> None:
+    from studio import mobile
+
+    tok = mobile.token()
+    assert mobile.token() == tok  # criado uma vez e guardado
+    for path in ("/m", "/m/", "/static/mobile/mobile.js", "/favicon.ico"):
+        assert mobile.lan_policy("GET", path, None) is None, path
+    assert mobile.lan_policy("GET", "/api/mobile/home", None)[0] == 401
+    assert mobile.lan_policy("GET", "/api/mobile/home", tok[:-1] + "x")[0] == 401
+    assert mobile.lan_policy("GET", "/api/mobile/home", tok) is None
+    assert mobile.lan_policy("POST", "/api/quiz/answer", tok) is None
+    blocked = (("POST", "/api/run"), ("POST", "/api/check"), ("POST", "/api/import"), ("POST", "/api/reload"),
+               ("POST", "/api/spark/start"), ("PUT", "/api/settings"), ("PUT", "/api/ai/settings"),
+               ("PUT", "/api/codex/settings"), ("PUT", "/api/exercise/sql.x/draft"), ("DELETE", "/api/exercise/sql.x/draft"),
+               ("GET", "/api/mobile/status"), ("POST", "/api/mobile/enable"), ("POST", "/api/mobile/rotate"))
+    for method, path in blocked:
+        assert mobile.lan_policy(method, path, tok)[0] == 403, path
+
+    assert mobile.is_lan({"server": ("192.168.0.2", mobile.LAN_PORT)}) and not mobile.is_lan({"server": ("127.0.0.1", 8000)})
+    new = mobile.rotate_token()
+    assert new != tok and mobile.lan_policy("GET", "/api/mobile/ping", tok)[0] == 401
+    assert mobile.lan_policy("GET", "/api/mobile/ping", new) is None
+
+
+def test_lan_port_serves_the_phone_but_never_runs_code(api_client: TestClient) -> None:
+    from studio import mobile
+
+    lan = TestClient(server.app, base_url=f"http://testserver:{mobile.LAN_PORT}")  # mesma app, porta do celular
+    page = lan.get("/m")
+    assert page.status_code == 200 and "/static/mobile/mobile.js" in page.text
+    assert lan.get("/static/mobile/manifest.webmanifest").status_code == 200
+    assert lan.get("/api/mobile/home").status_code == 401
+    assert lan.get("/api/export").status_code == 401
+
+    headers = {"X-Delta-Token": mobile.token()}
+    assert lan.get("/api/mobile/ping", headers=headers).json() == {"ok": True}
+    assert lan.get("/api/mobile/home?lang=pt", headers=headers).status_code == 200
+    run = lan.post("/api/run", json={"id": "sql.monthly-revenue", "code": "SELECT 1"}, headers=headers)
+    assert run.status_code == 403 and "PC" in run.json()["detail"]
+    assert lan.get("/api/mobile/status", headers=headers).status_code == 403
+    # no PC nada muda: sem token e com tudo liberado
+    assert api_client.get("/api/mobile/status").status_code == 200
+    assert api_client.post("/api/run", json={"id": "sql.monthly-revenue", "code": "SELECT 1"}).status_code == 200
+
+
+def test_api_mobile_enable_rotate_and_pairing_url(api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from studio import mobile
+    from studio.api.deps import STATE
+
+    calls: list[str] = []
+    monkeypatch.setattr(mobile.LanServer, "start", lambda self, timeout=5: calls.append("start") or True)
+    monkeypatch.setattr(mobile.LanServer, "stop", lambda self: calls.append("stop"))
+    monkeypatch.setattr(mobile, "lan_addresses", lambda: ["192.168.0.10"])
+    STATE.pop("lan", None)
+    try:
+        on = api_client.post("/api/mobile/enable", json={"enabled": True}).json()
+        assert on["enabled"] and calls == ["start"] and store.get_setting("mobile_enabled") == "1"
+        assert on["urls"] == [f"http://192.168.0.10:{mobile.LAN_PORT}/m#pair={mobile.token()}"]
+        rotated = api_client.post("/api/mobile/rotate").json()
+        assert rotated["urls"][0] != on["urls"][0] and rotated["urls"][0].endswith(mobile.token())
+        off = api_client.post("/api/mobile/enable", json={"enabled": False}).json()
+        assert not off["enabled"] and calls == ["start", "stop"]
+
+        monkeypatch.setattr(mobile.LanServer, "start", lambda self, timeout=5: False)
+        assert api_client.post("/api/mobile/enable", json={"enabled": True}).status_code == 409
+        assert store.get_setting("mobile_enabled") == "0"
+    finally:
+        STATE.pop("lan", None)
+        store.set_setting("mobile_enabled", "0")
+
+
+def test_api_mobile_home_marks_what_the_phone_can_do(api_client: TestClient) -> None:
+    home = api_client.get("/api/mobile/home?lang=pt").json()
+    assert home["items"] and home["total"] == len(home["items"])
+    for it in home["items"]:
+        if it["kind"] in ("exercise", "review"):
+            is_text = CATALOG.exercises[it["ref"]]["engine"] == "text"
+            assert it["mobile"] == is_text and it["link"] == f"#/{'text' if is_text else 'read'}/{it['ref']}"
+        elif it["kind"] in ("quiz", "guide"):
+            assert it["mobile"] and it["link"]
+        elif it["kind"] in ("mock", "sparklab"):
+            assert not it["mobile"]
+    assert {d["id"] for d in home["decks"]} == {d["id"] for d in CATALOG.theory}
+    assert home["cards"]["total"] > 100 and home["study"]["total"] == len(CATALOG.guides)
+    assert sum(t["total"] for t in home["tracks"]) == len(CATALOG.exercises)
+
+    texts = api_client.get("/api/mobile/texts?lang=pt").json()["items"]
+    assert len(texts) == sum(e["engine"] == "text" for e in CATALOG.exercises.values())
+    assert {t["track"] for t in texts} >= {"design", "behavioral"}
+
+
+def test_mobile_cards_follow_leitner(api_client: TestClient) -> None:
+    from datetime import timedelta
+
+    from studio import mobile
+
+    cards = mobile.build_cards(CATALOG)
+    assert {c["id"].split(":")[0] for c in cards} == {"take", "pit", "rubric", "aws", "aws-q"}
+    assert len({c["id"] for c in cards}) == len(cards)
+    assert all(c["front"] and c["back_html"] and c["source"].startswith("#/") for c in cards)
+
+    data = api_client.get("/api/mobile/cards?deck=aws&limit=500").json()
+    assert data["cards"] and len(data["cards"]) <= 100 and all(c["deck"] == "aws" for c in data["cards"])
+    card = next(c for c in data["cards"] if c["state"] is None)
+    today = date.today()
+
+    def review(knew: bool) -> dict:
+        return api_client.post("/api/mobile/cards/review", json={"card_id": card["id"], "knew": knew}).json()
+
+    first = review(True)
+    assert first["box"] == 1 and first["due"] == (today + timedelta(days=store.CARD_INTERVALS[0])).isoformat()
+    second = review(True)
+    assert second["box"] == 2 and second["due"] == (today + timedelta(days=store.CARD_INTERVALS[1])).isoformat()
+    lapse = review(False)
+    assert lapse["box"] == 1 and lapse["due"] == today.isoformat() and lapse["lapses"] == 1 and lapse["reviews"] == 3
+    again = api_client.get("/api/mobile/cards?deck=aws&limit=100").json()
+    assert again["cards"][0]["id"] == card["id"]  # vencido hoje: volta primeiro
+    assert store.activity().get(today.isoformat(), 0) >= 3
+    assert api_client.post("/api/mobile/cards/review", json={"card_id": "nao:existe", "knew": True}).status_code == 404
+
+
+def test_ai_job_comes_with_rendered_html(api_client: TestClient, fake_ai: FakeAIProvider) -> None:
+    job = api_client.post("/api/ai/ask", json={"task": "chat", "question": "oi", "page": "celular"}).json()
+    done = _wait_job(api_client, job["id"])
+    assert done["status"] == "done" and "<strong>falsa</strong>" in done["response_html"]
+
+
+def test_phone_resends_are_idempotent(api_client: TestClient) -> None:
+    q = next(iter(CATALOG.questions.values()))
+    before = store.quiz_stats()["decks"].get(q["deck"], {}).get("answered", 0)
+    body = {"qid": q["id"], "choice": q["answer"], "event_id": "ev-quiz-1"}
+    first = api_client.post("/api/quiz/answer", json=body).json()
+    again = api_client.post("/api/quiz/answer", json=body).json()
+    assert first["correct"] and not first["duplicate"] and again["duplicate"]
+    assert store.quiz_stats()["decks"][q["deck"]]["answered"] == before + 1
+
+    card = next(c for c in api_client.get("/api/mobile/cards?deck=design&limit=100").json()["cards"] if c["state"] is None)
+    review = {"card_id": card["id"], "knew": True, "event_id": "ev-card-1"}
+    one = api_client.post("/api/mobile/cards/review", json=review).json()
+    two = api_client.post("/api/mobile/cards/review", json=review).json()
+    assert one["reviews"] == 1 and two["reviews"] == 1 and two["duplicate"] and two["box"] == one["box"]
+    assert len(api_client.get("/api/mobile/cards?limit=-5").json()["cards"]) >= 1  # limite fora da faixa vira 1..100
+
+
+def test_ai_from_the_phone_only_uses_tool_free_providers(api_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from studio import mobile
+    from studio.ai import providers as ai_providers
+
+    safe, risky = FakeAIProvider(), FakeAIProvider()
+    safe.tool_free, risky.name = True, "risky"  # risky: como o Codex, tem ferramentas
+    monkeypatch.setattr(ai_providers, "PROVIDERS", {"risky": risky, "safe": safe})
+    store.set_setting("ai_provider", "risky")
+    try:
+        # no PC vale o provedor escolhido
+        job = api_client.post("/api/ai/ask", json={"task": "chat", "question": "oi"}).json()
+        assert job["provider"] == "risky"
+        # pelo celular, o provedor com ferramentas cede lugar ao sem ferramentas
+        lan = TestClient(server.app, base_url=f"http://testserver:{mobile.LAN_PORT}")
+        headers = {"X-Delta-Token": mobile.token()}
+        job = lan.post("/api/ai/ask", json={"task": "chat", "question": "oi", "provider": "risky"}, headers=headers).json()
+        assert job["provider"] == "safe"
+        assert _wait_job(api_client, job["id"])["status"] == "done"
+        monkeypatch.setattr(ai_providers, "PROVIDERS", {"risky": risky})
+        denied = lan.post("/api/ai/ask", json={"task": "chat", "question": "oi"}, headers=headers)
+        assert denied.status_code == 400 and "Claude" in denied.json()["detail"]
+        assert ai_providers.TOOLS_ALLOWED.get() is True  # a restricao nao vaza para fora do pedido
+    finally:
+        store.set_setting("ai_provider", "claude")

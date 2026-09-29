@@ -12,6 +12,8 @@ Quem usa pede o provedor a :func:`get` e chama :meth:`AIProvider.complete`, sem 
 """
 from __future__ import annotations
 
+from contextvars import ContextVar
+
 import json
 import shutil
 import subprocess
@@ -59,12 +61,14 @@ class AIProvider(ABC):
     :cvar label: nome para a interface.
     :cvar default_model: modelo usado quando nao ha configuracao.
     :cvar default_effort: esforco de raciocinio padrao.
+    :cvar tool_free: ``True`` quando o modelo nao tem ferramenta nenhuma (nao le arquivos nem roda comandos).
     """
 
     name: ClassVar[str]
     label: ClassVar[str]
     default_model: ClassVar[str]
     default_effort: ClassVar[str] = "medium"
+    tool_free: ClassVar[bool] = False
 
     @abstractmethod
     def executable(self) -> str | None:
@@ -139,6 +143,7 @@ class ClaudeProvider(AIProvider):
     """Claude pelo Claude Code CLI (``claude -p``), sem ferramentas e sem sessao persistida."""
 
     name = "claude"
+    tool_free = True  # --tools ""
     label = "Claude"
     default_model = "sonnet"
     EFFORTS = ["low", "medium", "high", "xhigh", "max"]
@@ -255,3 +260,27 @@ def get(name: str | None) -> AIProvider:
     :returns: o provedor; :class:`UnavailableProvider` se o nome nao existe.
     """
     return PROVIDERS.get(name or "") or UnavailableProvider(f"provedor de IA desconhecido: {name}")
+
+
+#: ``False`` durante pedidos que chegaram pela rede local (celular): ai so vale provedor sem ferramentas, porque o
+#: Codex, mesmo em sandbox somente leitura, consegue ler arquivos do PC. O middleware ``lan_guard`` liga e desliga.
+TOOLS_ALLOWED: ContextVar[bool] = ContextVar("delta_ai_tools_allowed", default=True)
+
+
+def resolve(name: str | None) -> tuple[str, AIProvider]:
+    """Provedor para o pedido atual, respeitando :data:`TOOLS_ALLOWED`.
+
+    Sem ferramentas permitidas (pedido do celular), um provedor com ferramentas cede lugar ao primeiro provedor sem
+    ferramentas disponivel.
+
+    :param name: provedor pedido (ou o padrao).
+    :returns: ``(nome, provedor)``; :class:`UnavailableProvider` se nada serve.
+    """
+    provider = get(name)
+    if TOOLS_ALLOWED.get() or getattr(provider, "tool_free", False):
+        return name or "", provider
+    for other, candidate in PROVIDERS.items():
+        if getattr(candidate, "tool_free", False) and candidate.available()[0]:
+            return other, candidate
+    return "none", UnavailableProvider("pelo celular a IA roda so com o Claude (sem ferramentas); o Codex pode ler "
+                                       "arquivos do PC e fica so no PC. Instale e faca login no Claude Code.")

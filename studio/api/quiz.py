@@ -78,5 +78,5 @@ def quiz_answer(body: dict = Body(...)):
     if not q:
         raise HTTPException(404, "pergunta nao encontrada")
     correct = int(body.get("choice", -1)) == q["answer"]
-    store.record_answer(q["id"], q["deck"], correct)
-    return {"correct": correct, "answer": q["answer"]}
+    recorded = store.record_answer(q["id"], q["deck"], correct, body.get("event_id"))
+    return {"correct": correct, "answer": q["answer"], "duplicate": not recorded}

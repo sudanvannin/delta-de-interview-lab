@@ -51,6 +51,15 @@ MIGRATIONS: list[str] = [
         model TEXT, question TEXT, response TEXT, status TEXT, error TEXT, ms INTEGER, ts TEXT NOT NULL);
     CREATE INDEX IF NOT EXISTS ai_requests_ctx ON ai_requests (context_key, ts);
     """,
+    """
+    CREATE TABLE IF NOT EXISTS card_reviews (card_id TEXT PRIMARY KEY, box INTEGER NOT NULL, due TEXT NOT NULL,
+        reviews INTEGER NOT NULL DEFAULT 0, lapses INTEGER NOT NULL DEFAULT 0, last_ts TEXT);
+    CREATE TABLE IF NOT EXISTS card_log (id INTEGER PRIMARY KEY AUTOINCREMENT, card_id TEXT, knew INTEGER, ts TEXT);
+    """,
+    # envios ja processados da fila offline do celular (reenvio nao duplica resposta nem revisao)
+    """
+    CREATE TABLE IF NOT EXISTS client_events (event_id TEXT PRIMARY KEY, ts TEXT);
+    """,
 ]
 SCHEMA_VERSION = len(MIGRATIONS)
 BACKUP_KEEP = 14
@@ -470,14 +479,34 @@ def ai_usage() -> dict[str, int]:
 
 
 # ------------------------------------------------------------------ quiz
-def record_answer(qid: str, deck: str, correct: bool) -> None:
+def _seen_event(event_id: str | None) -> bool:
+    """Marca um envio do celular como processado (chamar dentro de ``_lock``, junto com a gravacao que protege).
+
+    :param event_id: id gerado pelo celular antes do primeiro envio; ``None`` para envios do PC.
+    :returns: ``True`` se o envio ja tinha sido processado (reenvio da fila offline).
+    """
+    if not event_id:
+        return False
+    if _read("SELECT 1 FROM client_events WHERE event_id = ?", (event_id,)):
+        return True
+    _write("INSERT INTO client_events (event_id, ts) VALUES (?, ?)", (event_id, now()))
+    return False
+
+
+def record_answer(qid: str, deck: str, correct: bool, event_id: str | None = None) -> bool:
     """Registra uma resposta do quiz.
 
     :param qid: id da pergunta.
     :param deck: deck da pergunta.
     :param correct: se acertou.
+    :param event_id: id do envio do celular (reenvios sao ignorados).
+    :returns: ``False`` se era um reenvio ja registrado.
     """
-    _write("INSERT INTO quiz_answers (qid, deck, correct, ts) VALUES (?, ?, ?, ?)", (qid, deck, int(correct), now()))
+    with _lock:
+        if _seen_event(event_id):
+            return False
+        _write("INSERT INTO quiz_answers (qid, deck, correct, ts) VALUES (?, ?, ?, ?)", (qid, deck, int(correct), now()))
+    return True
 
 
 def quiz_answers_on(day: str) -> dict[str, int]:
@@ -654,9 +683,46 @@ def passed_since(exercise_ids: list[str], since: str) -> dict[str, bool]:
     return out
 
 
+# ------------------------------------------------------------------ cartoes de revisao (versao mobile)
+#: Dias ate a proxima revisao por caixa de Leitner (acertou: sobe uma caixa; errou: volta para a 1).
+CARD_INTERVALS = (1, 2, 4, 8, 16, 32)
+
+
+def card_states() -> dict[str, dict]:
+    """Estado de cada cartao ja revisado.
+
+    :returns: por id de cartao: ``box``, ``due`` (data ISO), ``reviews``, ``lapses`` e ``last_ts``.
+    """
+    return {r["card_id"]: dict(r) for r in _read("SELECT * FROM card_reviews")}
+
+
+def review_card(card_id: str, knew: bool, event_id: str | None = None) -> dict:
+    """Registra uma revisao no sistema de Leitner e agenda a proxima.
+
+    Lembrou: sobe uma caixa e volta daqui a :data:`CARD_INTERVALS` dias. Esqueceu: volta para a caixa 1, vencido hoje.
+
+    :param card_id: id do cartao.
+    :param knew: ``True`` se o aluno lembrou.
+    :param event_id: id do envio do celular (um reenvio devolve o estado atual sem revisar de novo).
+    :returns: o novo estado (``box``, ``due``, ``reviews``, ``lapses``).
+    """
+    with _lock:
+        if _seen_event(event_id):
+            return {**(card_states().get(card_id) or {}), "duplicate": True}
+        prev = card_states().get(card_id) or {"box": 0, "reviews": 0, "lapses": 0}
+        box = min(prev["box"] + 1, len(CARD_INTERVALS)) if knew else 1
+        due = (date.today() + timedelta(days=CARD_INTERVALS[box - 1] if knew else 0)).isoformat()
+        state = {"card_id": card_id, "box": box, "due": due, "reviews": prev["reviews"] + 1,
+                 "lapses": prev["lapses"] + (0 if knew else 1), "last_ts": now()}
+        _write("INSERT OR REPLACE INTO card_reviews (card_id, box, due, reviews, lapses, last_ts) VALUES (?, ?, ?, ?, ?, ?)",
+               (card_id, box, due, state["reviews"], state["lapses"], state["last_ts"]))
+        _write("INSERT INTO card_log (card_id, knew, ts) VALUES (?, ?, ?)", (card_id, int(knew), state["last_ts"]))
+    return state
+
+
 # ------------------------------------------------------------------ atividade
 def activity(extra_days: list[str] | None = None) -> dict[str, int]:
-    """Atividade por dia: tentativas, respostas do quiz, textos e itens marcados.
+    """Atividade por dia: tentativas, respostas do quiz, textos, itens marcados, cartoes revisados e guias lidos.
 
     :param extra_days: dias com atividade externa (Spark Lab), contados uma vez cada.
     :returns: contagem por dia ISO.
@@ -665,7 +731,9 @@ def activity(extra_days: list[str] | None = None) -> dict[str, int]:
     for sql in ("SELECT substr(ts, 1, 10) d, COUNT(*) n FROM attempts GROUP BY 1",
                 "SELECT substr(ts, 1, 10) d, COUNT(*) n FROM quiz_answers GROUP BY 1",
                 "SELECT substr(updated_at, 1, 10) d, COUNT(*) n FROM writeups GROUP BY 1",
-                "SELECT day d, COUNT(*) n FROM plan_checks GROUP BY 1"):
+                "SELECT day d, COUNT(*) n FROM plan_checks GROUP BY 1",
+                "SELECT substr(ts, 1, 10) d, COUNT(*) n FROM card_log GROUP BY 1",
+                "SELECT substr(first_ts, 1, 10) d, COUNT(*) n FROM guide_reads GROUP BY 1"):
         for r in _read(sql):
             counts[r["d"]] = counts.get(r["d"], 0) + r["n"]
     for d in extra_days or []:

@@ -232,9 +232,9 @@ def default_reviewer() -> WriteupReviewer:
     """
     from studio.ai import providers, settings
 
-    name = settings.default_provider()
+    name, provider = providers.resolve(settings.default_provider())
     model, effort = settings.model_for(name)
-    reviewer = ProviderReviewer(providers.get(name), model, effort)
+    reviewer = ProviderReviewer(provider, model, effort)
     ok, why = reviewer.available()
     return reviewer if ok else UnavailableReviewer(why)
 

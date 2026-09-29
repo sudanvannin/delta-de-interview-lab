@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, HTTPException
 from studio import store
 from studio.ai import providers, service, settings, tasks
 from studio.ai.providers import AIError
-from studio.api.deps import catalog, schema
+from studio.api.deps import catalog, render, schema
 
 router = APIRouter(prefix="/api/ai")
 
@@ -16,7 +16,8 @@ def _provider_info(name: str, provider: providers.AIProvider) -> dict:
     ok, why = provider.available()
     model, effort = settings.model_for(name)
     return {"name": name, "label": provider.label, "available": ok, "reason": None if ok else why,
-            "models": provider.models() if ok else [], "model": model, "effort": effort}
+            "models": provider.models() if ok else [], "model": model, "effort": effort,
+            "tool_free": getattr(provider, "tool_free", False)}
 
 
 @router.get("")
@@ -54,7 +55,8 @@ def ai_job(job_id: str):
     found = service.job(job_id)
     if not found:
         raise HTTPException(404, "pedido nao encontrado (o servidor pode ter reiniciado)")
-    return found
+    # resposta ja em HTML: a versao mobile nao depende de biblioteca de markdown vinda de CDN
+    return {**found, "response_html": render(found["response"]) if found.get("response") else None}
 
 
 @router.get("/history")
