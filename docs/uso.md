@@ -162,6 +162,54 @@ histórico de feedbacks pedidos pelo delta. Ali também se escolhe o modelo e o 
 Tudo é lido dos arquivos locais do Codex (`~/.codex`); abrir a aba não gasta cota. O retrato de uso é o da última
 execução do Codex nesta máquina.
 
+## Celular
+
+O delta tem uma versão para celular com o que não exige escrever e executar código. No PC, abra **Recursos > Celular**
+ou a rota `#/celular` e clique em **Ligar acesso pelo celular**. O delta sobe um segundo servidor na porta `8765`,
+visível nas interfaces da rede local, e mostra um QR code com o endereço do PC e a chave de pareamento.
+
+1. Deixe o celular na mesma rede Wi-Fi do PC. O PC também pode estar ligado ao roteador por cabo.
+2. Na primeira vez, permita que o Python use a rede quando o Windows perguntar. Permita em redes privadas.
+3. Leia o QR code com a câmera e abra o endereço. A chave fica no fragmento `#pair=`, que não é enviado ao servidor.
+4. Se quiser, instale o app: no iPhone, Safari > Compartilhar > **Adicionar à Tela de Início**; no Android, Chrome >
+   menu > **Instalar app**.
+
+No celular, as abas são **Hoje**, **Quiz**, **Cartões**, **Estudo** e **Mais**, além do botão **IA**. Hoje separa o
+que dá para fazer no celular do que precisa ser feito no PC. Exercícios de SQL, Python e Spark aparecem para leitura,
+mas não executam código. O celular também oferece quiz por deck, explicações com IA, guias que podem ser marcados como
+lidos, respostas escritas de system design, comportamental e AWS com rubrica, autoavaliação, feedback de entrevistador
+por IA e resposta modelo, o roteiro AWS com tutor, conversa com a IA e progresso.
+
+Os **Cartões** usam revisão Leitner, com intervalos de 1, 2, 4, 8, 16 e 32 dias. Eles são gerados dos pontos-chave e
+pegadinhas dos guias, das rubricas de design e comportamental e do roteiro AWS. A atividade do dia também conta cartões
+revisados e guias lidos.
+
+### Offline e segurança
+
+Sem conexão com o PC, o celular mostra o que já foi aberto e guarda localmente respostas do quiz, revisões de cartões,
+guias lidos e respostas escritas. Quando a conexão volta, a fila é enviada automaticamente ou pelo botão de
+sincronização em **Mais**. O chat de IA mantém seu histórico no celular, mas a IA continua rodando no PC.
+
+A porta `8765` recusa pedidos sem a chave. Mesmo com a chave, ela bloqueia execução de código, Spark, importação,
+recarga, configurações e o controle do acesso pelo celular. A chave segue no cabeçalho `X-Delta-Token` depois do
+pareamento. Mantenha o QR code privado e deixe o PC com o delta aberto para usar o celular.
+
+Pedidos de IA que chegam pelo celular usam só o **Claude**, que roda sem ferramenta nenhuma. O Codex, mesmo com
+sandbox somente leitura, consegue ler arquivos do PC, então fica restrito ao PC; se o Codex for o provedor padrão, o
+celular usa o Claude no lugar (e avisa se o Claude não estiver instalado).
+
+### Fora de casa e solução de problemas
+
+Se o PC e o celular estiverem em redes diferentes, instale o **Tailscale** nos dois. O endereço `100.x` aparece como
+uma opção na tela Celular e permite usar o app fora de casa, desde que o PC esteja ligado e o Tailscale conectado.
+
+- Se o Windows tratar o Wi-Fi como rede pública, mude-o para rede privada e permita o Python no firewall para redes
+  privadas. Não abra a porta para a internet pública.
+- Se o endereço não abrir, confira se os dois aparelhos estão na mesma rede, se o PC está ligado e tente outro endereço
+  exibido na tela. Redes de convidados podem impedir que os aparelhos se encontrem.
+- Se a chave foi trocada ou o celular foi despareado, leia o QR code novamente. O botão **Trocar a chave** desconecta
+  os celulares pareados antes.
+
 ## Seus dados
 
 Tudo o que você faz fica salvo em `data/studio/onsite.db` (SQLite, fora do git): cada verificação com acerto ou erro,

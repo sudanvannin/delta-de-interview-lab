@@ -46,6 +46,7 @@ flowchart LR
 | `studio/weblinks.py` | validação na web dos links da biblioteca (HTTP 200, `<meta refresh>`, soft 404, título coerente), usada por `validate_content --links` |
 | `studio/reviewers.py` | feedback de entrevistador para respostas escritas (Strategy): `CodexReviewer` chama o Codex CLI local com saída em JSON Schema; roda em segundo plano |
 | `studio/store.py` | SQLite com tentativas, rascunhos, textos, feedbacks, respostas do quiz, plano do dia, leituras de guias e simulados; schema versionado (`PRAGMA user_version` + `MIGRATIONS`), backup diário e exportar/importar |
+| `studio/mobile.py`, `studio/api/mobile.py` | versão mobile: o app sobe um segundo servidor em uma thread na porta `8765`, com `lan_guard` aplicando `lan_policy` e `BLOCKED_ON_LAN`; o mesmo backend serve uma SPA sem build, com cache e fila local para o offline. Os cartões são montados do conteúdo e revisados pelo agendamento Leitner |
 | `studio/datagen.py` | gera os dados mockados com seed fixa em DuckDB e Parquet |
 | `studio/validate_content.py` | validação do conteúdo (ver [Conteúdo e qualidade](conteudo.md)) |
 | `studio/docs.py` | gera os catálogos desta pasta |
@@ -86,6 +87,24 @@ o banco para a versão seguinte e roda uma única vez (`PRAGMA user_version`); u
 nova no fim da lista, nunca editando as anteriores. Na subida do servidor e ao abrir a tela Hoje, `store.backup()`
 guarda uma cópia do dia em `data/studio/backups/` (API de backup do SQLite, 14 dias). `GET /api/export` e
 `POST /api/import` levam tudo em JSON; a importação guarda antes uma cópia do banco atual.
+
+A migração 4 acrescenta as tabelas de revisão do celular:
+
+| Tabela | Conteúdo |
+|---|---|
+| `card_reviews` | estado atual de cada cartão: caixa Leitner, próxima data (`due`), quantidade de revisões, lapsos e último horário |
+| `card_log` | histórico de cada revisão, com cartão, se o aluno lembrou e horário |
+
+`card_reviews` usa intervalos de 1, 2, 4, 8, 16 e 32 dias quando o aluno acerta; quando erra, o cartão volta para a
+caixa 1 e vence no mesmo dia. A atividade diária soma `card_log` e o dia da primeira leitura de cada guia
+(`guide_reads.first_ts`) às tentativas, respostas do quiz e textos salvos.
+
+A migração 5 cria `client_events`: cada envio do celular (resposta do quiz, revisão de cartão) leva um `event_id` gerado
+antes do primeiro envio, e o reenvio da fila offline de algo que o servidor já gravou é ignorado.
+
+Pela porta do celular, o middleware também desliga `providers.TOOLS_ALLOWED` (um `ContextVar`) durante o pedido:
+`providers.resolve` troca um provedor com ferramentas (Codex) pelo primeiro sem ferramentas (Claude com `--tools ""`),
+tanto no `/api/ai/ask` quanto no revisor de respostas escritas.
 
 ## Integração contínua
 

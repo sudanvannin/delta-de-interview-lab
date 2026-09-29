@@ -20,7 +20,7 @@ para PT-BR. A interface e as explicações são em PT-BR.
 ## Comandos
 
 ```powershell
-.venv\Scripts\python.exe -m pytest tests/test_studio.py -q          # 133 testes (~45 s)
+.venv\Scripts\python.exe -m pytest tests/test_studio.py -q          # 141 testes (~80 s)
 .venv\Scripts\python.exe -m studio.validate_content [trilhas]       # schema + solução passa e starter falha (SQL/Python)
 .venv\Scripts\python.exe -m studio.validate_content --spark spark streaming   # exercícios Spark num Spark real (~4 min)
 .venv\Scripts\python.exe -m studio.validate_content --guides [arquivo]        # guias: roda cada exemplo
@@ -77,6 +77,10 @@ Consultar o conteúdo sem abrir YAML:
 | `studio/static/` | `app.js` (núcleo, roteador `ROUTES`, `ENGINES`, `PLAN_KINDS`, exercícios, Hoje, Playground), `views.js`, `study.js`, `ai.js` (painel de IA, `ROUTE_ACTIONS`), `aws.js`, `codex.js`, `app.css` (tema Grafite) |
 | `launcher/Delta.cs` → `Delta.exe` | app nativo WinForms + WebView2 (`launcher/lib`); servidor em Job Object `KILL_ON_JOB_CLOSE`; instância única; ponte `chrome.webview.postMessage("open:data|backups|logs")` |
 | `sparklab/`, `notebooks/`, `curriculum.yaml` | trilha antiga de notebooks (Jupyter), integrada na tela Spark Lab |
+| `studio/mobile.py` | servidor LAN na porta 8765, política de acesso e geração/agendamento dos cartões Leitner |
+| `studio/api/mobile.py` | endpoints de pareamento, tela Hoje, cartões e conteúdo disponível no celular |
+| `studio/static/mobile/` | SPA mobile sem build: Hoje, Quiz, Cartões, Estudo, respostas escritas, AWS, IA, progresso, cache e fila offline |
+| `studio/static/phone.js` | tela Celular no PC: liga o servidor LAN, escolhe endereço, gera QR code e troca a chave |
 | `tests/test_studio.py` | todos os testes do app (fixtures `api_client` com Spark stub, `scratch`, `fake_ai`) |
 
 ## Padrões (siga ao estender)
@@ -98,6 +102,9 @@ O código usa **Strategy + registro** em vez de `if/elif` por tipo. Docstrings e
 
 ## Armadilhas conhecidas (já custaram tempo)
 
+- **Porta 8765** (celular): tudo que for novo e perigoso precisa entrar em `BLOCKED_ON_LAN`; teste com
+  `TestClient(app, base_url="http://testserver:8765")`. Por ela, a IA só usa provedor sem ferramentas
+  (`providers.TOOLS_ALLOWED`/`resolve`): o Codex lê arquivos do PC mesmo em sandbox somente leitura.
 - **YAML**: item de lista com `": "` sem aspas vira dicionário e quebra a página (`- Planeje backfill: x`). Use aspas.
   O validador pega em takeaways, pitfalls, hints, rubric e options.
 - **Traduções**: todo trecho entre crases e todo bloco de código deve ficar idêntico ao inglês; listas mantêm tamanho.

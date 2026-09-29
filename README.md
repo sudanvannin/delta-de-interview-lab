@@ -19,6 +19,7 @@ semanas.
 | **54 guias de estudo** | Em português, com 80 exemplos executáveis, pontos para a entrevista, pegadinhas e **250 referências** a artigos originais (MapReduce, Spark, Delta, Dataflow, Kafka, CUPED), especificações (Delta, Iceberg), livros (Kleppmann, Kimball, Akidau, Kohavi, Ramalho), leis (LGPD, GDPR) e textos de engenharia (Google SRE, Amazon Builders' Library, Uber, Winand). |
 | **Biblioteca curada** | 200 recursos com autor, todos testados na web (`validate_content --links`: HTTP 200 e título da página coerente). |
 | **Abas IA e Codex** | Provedor padrão, modelo e esforço de cada um, histórico de pedidos; conta, plano e quanto resta da cota do Codex (lidos dos arquivos locais, sem gastar cota). |
+| **Versão mobile** | Quiz, cartões, guias, respostas escritas, AWS e IA no celular, com modo offline e progresso sincronizado. |
 | **Plano diário** | 4 semanas (SQL/modelagem, Spark/Streaming/ETL, system design, simulados), com revisão espaçada do que você já acertou (3, 7, 21 e 60 dias). O estudo do dia segue o que você errou e os seus pontos fracos. |
 | **Seu progresso** | Cada acerto e erro fica salvo localmente, com backup diário automático e exportar/importar. |
 | **Simulados** | Loops cronometrados por empresa, com placar. |
