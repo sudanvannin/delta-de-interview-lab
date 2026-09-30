@@ -24,7 +24,7 @@ const api = {
   del: (u) => http('DELETE', u),
 };
 
-const S = { boot: null, status: null, cleanups: [], timer: null, mock: null, today: null, lang: 'en', onLang: null };
+const S = { boot: null, status: null, cleanups: [], timer: null, mock: null, today: null, lang: 'en', onLang: null, drafts: {}, returnTo: null, lastHash: null };
 try { S.lang = localStorage.getItem('onsite.lang') === 'pt' ? 'pt' : 'en'; } catch { /* sem storage */ }
 const LEVEL = { easy: 'Facil', medium: 'Medio', hard: 'Dificil' };
 const LEVEL_PT = { easy: 'Fácil', medium: 'Médio', hard: 'Difícil' };
@@ -182,6 +182,39 @@ function loadMonaco() {
 const PYSPARK_FUNCS = 'col lit when expr sum count countDistinct approx_count_distinct avg mean min max round floor ceil abs sqrt first last collect_list collect_set array_sort array_join array_contains size explode explode_outer posexplode from_json to_json get_json_object struct array map_keys map_values row_number rank dense_rank percent_rank ntile lag lead broadcast coalesce isnull isnan concat concat_ws split substring regexp_replace regexp_extract upper lower trim length to_date to_timestamp date_trunc date_format datediff date_add date_sub add_months months_between year month dayofmonth dayofweek hour minute unix_timestamp from_unixtime current_date current_timestamp window session_window percentile_approx median stddev variance corr desc asc desc_nulls_last asc_nulls_first sha2 md5 monotonically_increasing_id greatest least nvl ifnull pandas_udf udf'.split(' ');
 const SQL_WORDS = 'SELECT FROM WHERE GROUP BY ORDER HAVING LIMIT JOIN LEFT RIGHT FULL OUTER INNER CROSS ON USING AS WITH RECURSIVE UNION ALL INTERSECT EXCEPT DISTINCT CASE WHEN THEN ELSE END AND OR NOT IN IS NULL LIKE ILIKE BETWEEN EXISTS OVER PARTITION ROWS RANGE PRECEDING FOLLOWING UNBOUNDED CURRENT ROW QUALIFY CREATE TABLE VIEW INSERT INTO VALUES UPDATE SET DELETE MERGE MATCHED DROP REPLACE CAST INTERVAL DATE TIMESTAMP COUNT SUM AVG MIN MAX ROUND COALESCE NULLIF ROW_NUMBER RANK DENSE_RANK LAG LEAD FIRST_VALUE LAST_VALUE NTILE date_trunc date_diff percentile_cont median lower upper trim length strftime generate_series unnest list string_agg FILTER ASOF'.split(' ');
 
+/* Autocomplete por contexto: o que aparece depois do ponto. */
+const WINDOW_MEMBERS = 'partitionBy orderBy rowsBetween rangeBetween unboundedPreceding unboundedFollowing currentRow'.split(' ');
+const DF_METHODS = 'select selectExpr filter where groupBy agg join crossJoin withColumn withColumns withColumnRenamed drop dropDuplicates dropDuplicatesWithinWatermark distinct orderBy sort limit union unionByName intersect exceptAll alias count collect show head take first toPandas cache persist unpersist repartition coalesce explain createOrReplaceTempView withWatermark na fillna dropna describe sample columns dtypes schema printSchema write writeStream rdd isStreaming transform unpivot hint'.split(' ');
+const COL_METHODS = 'alias cast isNull isNotNull isin between desc asc desc_nulls_last asc_nulls_first over otherwise contains startswith endswith like rlike substr getItem getField eqNullSafe'.split(' ');
+const PY_MODULES = {
+  collections: 'Counter defaultdict deque OrderedDict namedtuple ChainMap',
+  heapq: 'heappush heappop heapify heappushpop heapreplace nlargest nsmallest merge',
+  itertools: 'groupby accumulate chain combinations permutations product islice pairwise zip_longest count cycle',
+  math: 'ceil floor sqrt log log2 log10 exp inf isclose fsum prod gcd comb',
+  datetime: 'datetime date timedelta timezone',
+  re: 'match search fullmatch findall finditer sub split compile escape IGNORECASE',
+  statistics: 'mean median mode stdev pstdev variance quantiles',
+  functools: 'reduce lru_cache cache partial cmp_to_key',
+  json: 'loads dumps load dump',
+};
+const PY_MEMBERS = Object.fromEntries(Object.entries({
+  ...PY_MODULES,
+  spark: 'read readStream sql table createDataFrame range catalog conf sparkContext stop streams udf',
+  read: 'table parquet csv json format option options schema load',
+  readStream: 'format option options schema load table parquet json csv',
+  write: 'mode format option options partitionBy bucketBy saveAsTable insertInto save parquet csv json',
+  writeStream: 'format outputMode option options trigger foreachBatch queryName partitionBy start toTable',
+  na: 'drop fill replace',
+  catalog: 'listTables tableExists isCached cacheTable uncacheTable clearCache dropTempView',
+  conf: 'get set unset',
+  T: 'StructType StructField StringType IntegerType LongType DoubleType BooleanType TimestampType DateType ArrayType MapType DecimalType',
+}).map(([k, v]) => [k, v.split(' ')]));
+const PY_OBJ_METHODS = 'append extend insert pop remove sort reverse index count copy clear keys values items get setdefault update add discard union intersection difference split rsplit join strip lstrip rstrip lower upper title replace startswith endswith find format isdigit isalpha most_common elements appendleft popleft total fromkeys isoformat strftime weekday'.split(' ');
+const PY_WORDS = 'def return for in while if elif else import from as with try except finally lambda yield None True False and or not is class pass break continue sorted len range enumerate zip map filter sum min max abs set dict list tuple str int float print isinstance'.split(' ');
+const SQL_NOT_ALIAS = new Set('on where join left right inner outer full cross natural using group order limit union window having qualify as select lateral asof positional semi anti'.split(' '));
+/** Motor de cada editor aberto (o autocomplete do Python muda entre Python puro e PySpark). */
+const MODEL_ENGINE = new Map();
+
 function setupMonaco(monaco) {
   monaco.editor.defineTheme('onsite', {
     base: 'vs-dark', inherit: true,
@@ -207,36 +240,77 @@ function setupMonaco(monaco) {
     },
   });
   const K = monaco.languages.CompletionItemKind;
+  const rangeOf = (word, pos) => ({ startLineNumber: pos.lineNumber, endLineNumber: pos.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn });
+  const items = (list, kind, range, detail) => list.map((f) => ({ label: f, kind, insertText: f, detail, range }));
+  const colItem = (table, c, range, sort) => ({ label: c.name, kind: K.Field, insertText: c.name, detail: `${table}.${c.name} ${c.type}`, sortText: sort + c.name, range });
+  const uniq = (list) => { const seen = new Set(); return list.filter((i) => (seen.has(i.label + i.kind) ? false : seen.add(i.label + i.kind))); };
+
   monaco.languages.registerCompletionItemProvider('sql', {
     triggerCharacters: ['.', ' '],
     provideCompletionItems(model, pos) {
       const word = model.getWordUntilPosition(pos);
-      const range = { startLineNumber: pos.lineNumber, endLineNumber: pos.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
+      const range = rangeOf(word, pos);
       const schema = S.boot?.schema || {};
-      const items = [];
+      const aliases = sqlAliases(model.getValue(), schema);
+      const inQuery = [...new Set(Object.values(aliases))];
+      const before = model.getLineContent(pos.lineNumber).slice(0, word.startColumn - 1);
+      const dot = before.match(/([a-z_]\w*)\.$/i);
+      if (dot) {  // alias.coluna: so as colunas da tabela daquele alias
+        const name = dot[1].toLowerCase();
+        const table = aliases[name] || (schema[name] ? name : null);
+        const tables = table ? [table] : (inQuery.length ? inQuery : Object.keys(schema));
+        return { suggestions: uniq(tables.flatMap((t) => schema[t].columns.map((c) => colItem(t, c, range, '0')))) };
+      }
+      const all = [];
       Object.entries(schema).forEach(([t, info]) => {
-        items.push({ label: t, kind: K.Class, insertText: t, detail: `${info.domain} · ${info.rows} linhas`, range });
-        info.columns.forEach((c) => items.push({ label: c.name, kind: K.Field, insertText: c.name, detail: `${t}.${c.name} ${c.type}`, range }));
+        all.push({ label: t, kind: K.Class, insertText: t, detail: `${info.domain} · ${info.rows} linhas`, sortText: `2${t}`, range });
+        info.columns.forEach((c) => all.push(colItem(t, c, range, inQuery.includes(t) ? '1' : '4')));  // colunas das tabelas da consulta primeiro
       });
-      SQL_WORDS.forEach((w) => items.push({ label: w, kind: K.Keyword, insertText: w, range }));
-      const seen = new Set();
-      return { suggestions: items.filter((i) => (seen.has(i.label + i.kind) ? false : seen.add(i.label + i.kind))) };
+      SQL_WORDS.forEach((w) => all.push({ label: w, kind: K.Keyword, insertText: w, sortText: `3${w}`, range }));
+      return { suggestions: uniq(all.sort((a, b) => a.sortText.localeCompare(b.sortText))) };
     },
   });
+
   monaco.languages.registerCompletionItemProvider('python', {
-    triggerCharacters: ['.'],
+    triggerCharacters: ['.', '"', "'"],
     provideCompletionItems(model, pos) {
-      const line = model.getLineContent(pos.lineNumber).slice(0, pos.column - 1);
       const word = model.getWordUntilPosition(pos);
-      const range = { startLineNumber: pos.lineNumber, endLineNumber: pos.lineNumber, startColumn: word.startColumn, endColumn: word.endColumn };
-      if (/\bF\.\w*$/.test(line)) return { suggestions: PYSPARK_FUNCS.map((f) => ({ label: f, kind: K.Function, insertText: f, range })) };
-      if (/\bW\.\w*$|\bWindow\.\w*$/.test(line)) return { suggestions: ['partitionBy', 'orderBy', 'rowsBetween', 'rangeBetween', 'unboundedPreceding', 'unboundedFollowing', 'currentRow'].map((f) => ({ label: f, kind: K.Method, insertText: f, range })) };
-      if (/\.\w*$/.test(line)) return { suggestions: [] };
-      const tables = Object.keys(S.boot?.schema || {});
-      return { suggestions: [...tables.map((t) => ({ label: t, kind: K.Variable, insertText: t, detail: 'DataFrame', range })),
-        ...['spark', 'F', 'W', 'T', 'WORK', 'result'].map((t) => ({ label: t, kind: K.Variable, insertText: t, range }))] };
+      const range = rangeOf(word, pos);
+      const before = model.getLineContent(pos.lineNumber).slice(0, word.startColumn - 1);
+      const spark = MODEL_ENGINE.get(model.id) === 'spark';
+      const schema = S.boot?.schema || {};
+      if (spark && /(?:\bcol\(|\[)\s*["']$/.test(before)) {  // F.col("..."), df["..."]: nomes de coluna
+        return { suggestions: uniq(Object.entries(schema).flatMap(([t, info]) => info.columns.map((c) => colItem(t, c, range, '0')))) };
+      }
+      if (/["']$/.test(before)) return { suggestions: [] };
+      const dot = before.match(/(?:([A-Za-z_]\w*)|(\)|\]))\.$/);
+      if (dot) {
+        const name = dot[1];
+        if (name === 'F' || name === 'functions') return { suggestions: items(PYSPARK_FUNCS, K.Function, range) };
+        if (name === 'W' || name === 'Window') return { suggestions: items(WINDOW_MEMBERS, K.Method, range) };
+        if (name && PY_MEMBERS[name]) return { suggestions: items(PY_MEMBERS[name], name in PY_MODULES ? K.Module : K.Method, range) };
+        if (!spark) return { suggestions: items(PY_OBJ_METHODS, K.Method, range) };
+        const cols = name && schema[name] ? schema[name].columns.map((c) => colItem(name, c, range, '1')) : [];  // orders.<coluna>
+        return { suggestions: uniq([...items(DF_METHODS, K.Method, range), ...items(COL_METHODS, K.Method, range), ...cols]) };
+      }
+      if (!spark) return { suggestions: items(PY_WORDS, K.Keyword, range) };
+      return { suggestions: [...Object.keys(schema).map((t) => ({ label: t, kind: K.Variable, insertText: t, detail: 'DataFrame', range })),
+        ...items(['spark', 'F', 'W', 'T', 'WORK', 'result'], K.Variable, range), ...items(PY_WORDS, K.Keyword, range)] };
     },
   });
+}
+
+/** Tabelas e aliases da consulta (``FROM/JOIN tabela [AS] alias``); CTEs e subconsultas ficam de fora. */
+function sqlAliases(text, schema) {
+  const map = {};
+  for (const m of text.matchAll(/\b(?:from|join)\s+([a-z_]\w*)(?:\s+(?:as\s+)?([a-z_]\w*))?/gi)) {
+    const table = m[1].toLowerCase();
+    if (!schema[table]) continue;
+    map[table] = table;
+    const alias = (m[2] || '').toLowerCase();
+    if (alias && !SQL_NOT_ALIAS.has(alias)) map[alias] = table;
+  }
+  return map;
 }
 
 async function createEditor(host, { value = '', engine = 'sql', onChange, onRun, onCheck, readOnly = false } = {}) {
@@ -262,12 +336,15 @@ async function createEditor(host, { value = '', engine = 'sql', onChange, onRun,
     renderLineHighlight: 'all', smoothScrolling: !matchMedia('(prefers-reduced-motion: reduce)').matches,
     cursorBlinking: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'solid' : 'smooth', wordWrap: prose ? 'on' : 'off',
     bracketPairColorization: { enabled: true }, guides: { indentation: true }, quickSuggestions: !prose,
-    suggest: { showWords: prose }, stickyScroll: { enabled: false },
+    suggest: { showWords: prose || engineOf(engine).monaco === 'python' }, stickyScroll: { enabled: false },
+    fixedOverflowWidgets: true,  // sem isso o overflow:hidden do painel corta a lista de sugestoes perto da borda
   });
+  const modelId = ed.getModel().id;
+  MODEL_ENGINE.set(modelId, engine);
   ed.onDidChangeModelContent(() => onChange && onChange(ed.getValue()));
   if (onRun) ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => onRun());
   if (onCheck) ed.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyMod.Shift | monaco.KeyCode.Enter, () => onCheck());
-  return { getValue: () => ed.getValue(), setValue: (v) => ed.setValue(v), focus: () => ed.focus(), dispose: () => ed.dispose(), layout: () => ed.layout(), raw: ed };
+  return { getValue: () => ed.getValue(), setValue: (v) => ed.setValue(v), focus: () => ed.focus(), dispose: () => { MODEL_ENGINE.delete(modelId); ed.dispose(); }, layout: () => ed.layout(), raw: ed };
 }
 
 async function colorize(root) {
@@ -632,7 +709,7 @@ function renderStudyTab(ex, body) {
   const s = ex.study || { guides: [], library: [] };
   body.innerHTML = `<div class="study-tab">
     ${s.guides.length ? `<p class="dim" style="margin-top:0">Guias que explicam o que este exercício cobra:</p>
-    <div class="study-list">${s.guides.map((g) => `<a class="study-row" href="#/guide/${encodeURIComponent(g.id)}">
+    <div class="study-list">${s.guides.map((g) => `<a class="study-row" href="#/guide/${encodeURIComponent(g.id)}" data-guide="${esc(g.id)}" title="Abre aqui mesmo, ao lado do seu código">
       <span class="state ${g.read ? 'done' : ''}"></span>
       <span class="study-row-main"><b>${esc(g.title)}</b><span class="dim">${esc(g.summary)}</span></span>
       <span class="dim mono" style="font-size:12px">${g.minutes} min</span></a>`).join('')}</div>` : ''}
@@ -642,6 +719,44 @@ function renderStudyTab(ex, body) {
       <span class="study-row-main"><b>${esc(it.title)}</b><span class="dim">${esc(it.why)}</span></span>
       <span class="dim" style="font-size:12px">${it.free ? 'grátis' : 'pago'} ${icon('external', 'ext')}</span></a>`).join('')}</div>` : ''}
   </div>`;
+  $$('[data-guide]', body).forEach((a) => a.addEventListener('click', (e) => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.button) return;  // Ctrl+clique continua abrindo a pagina do guia
+    e.preventDefault();
+    renderGuideInline(ex, a.dataset.guide, body);
+  }));
+}
+
+/** Guia lido dentro da aba Estudo do exercicio: o editor e o codigo ficam onde estao. */
+async function renderGuideInline(ex, gid, body) {
+  body.innerHTML = `<div class="empty">${spinner('Abrindo guia...')}</div>`;
+  let g;
+  try { g = await api.get(`/api/guide/${encodeURIComponent(gid)}`); } catch (e) { body.innerHTML = `<pre class="out err">${esc(e.message)}</pre>`; return; }
+  if (!body.isConnected) return;
+  const box = (title, list, cls) => (list.length ? `<div class="guide-box ${cls}"><h2>${title}</h2><ul>${list.map((t) => `<li>${t}</li>`).join('')}</ul></div>` : '');
+  const back = `<button class="btn ghost sm" data-back>${icon('left')}<span>Voltar ao estudo do exercício</span></button>`;
+  body.innerHTML = `<div class="guide-inline">
+    <div class="guide-inline-bar">${back}<a class="btn ghost sm" href="#/guide/${encodeURIComponent(g.id)}" title="Abre o guia inteiro, com os exemplos para rodar">Página completa ${icon('external', 'ext')}</a></div>
+    <span class="dim guide-inline-meta">${esc(g.track_title)} · ${g.minutes} min de leitura</span>
+    <h2 class="guide-inline-title">${esc(g.title)}</h2>
+    <p class="dim">${esc(g.summary)}</p>
+    <div class="md">${g.body_html}</div>
+    ${g.examples.length ? `<h3>Exemplos</h3>${g.examples.map((x) => `<div class="md"><p><b>${esc(x.title)}</b></p><pre><code class="language-${engineOf(x.engine).monaco}">${esc(x.code)}</code></pre></div>`).join('')}` : ''}
+    <div class="guide-boxes">${box('Leve para a entrevista', g.takeaways, '')}${box('Pegadinhas', g.pitfalls, 'warn')}</div>
+    <div class="guide-inline-foot"><button class="btn sm ${g.read ? '' : 'primary'}" data-read>${icon('check')}<span>${g.read ? 'Lido' : 'Marcar como lido'}</span></button>${back}</div>
+  </div>`;
+  body.scrollTop = 0;
+  colorize(body);
+  $$('[data-back]', body).forEach((b) => { b.onclick = () => { renderStudyTab(ex, body); body.scrollTop = 0; }; });
+  $('[data-read]', body).onclick = async (e) => {
+    const b = e.currentTarget;
+    await api.post(`/api/guide/${encodeURIComponent(g.id)}/read`);
+    b.classList.remove('primary');
+    $('span', b).textContent = 'Lido';
+    const item = ex.study?.guides?.find((x) => x.id === g.id);
+    if (item) item.read = true;
+    refreshBoot().catch(() => {});
+    refreshHud().catch(() => {});
+  };
 }
 const LIB_KIND = { docs: 'Docs', book: 'Livro', paper: 'Paper', course: 'Curso', practice: 'Prática', video: 'Vídeo', article: 'Artigo', guide: 'Guia', tool: 'Ferramenta' };
 
@@ -818,7 +933,8 @@ async function viewExercise(rawId, { review = false } = {}) {
   makeResizable($('#gut'), $('#exl'), '--left', 'x', 0.22, 0.7);
   makeResizable($('#gut2'), $('#ide'), '--console', 'y', 0.15, 0.75);
   const cons = makeConsole(ex.engine);
-  const saveDraft = debounce((code) => api.put(`/api/exercise/${encodeURIComponent(ex.id)}/draft`, { code }).catch(() => {}), 700);
+  const putDraft = debounce((code) => api.put(`/api/exercise/${encodeURIComponent(ex.id)}/draft`, { code }).catch(() => {}), 700);
+  const saveDraft = (code) => { S.drafts[ex.id] = code; putDraft(code); };  // a volta do guia nao espera o servidor
   const btnRun = $('#b-run');
   const btnCheck = $('#b-check');
   const run = () => runEngine({ engine: ex.engine, code: S.editor.getValue(), id: ex.id, cons, buttons: [btnRun, btnCheck] });
@@ -845,7 +961,7 @@ async function viewExercise(rawId, { review = false } = {}) {
       cons.set('check', `<pre class="out err">${esc(e.message)}</pre>`, true);
     } finally { btnRun.disabled = btnCheck.disabled = false; }
   };
-  S.editor = await createEditor($('#editor'), { value: review ? ex.starter : (ex.draft ?? ex.starter), engine: ex.engine, onChange: saveDraft, onRun: run, onCheck: check });
+  S.editor = await createEditor($('#editor'), { value: review ? ex.starter : (S.drafts[ex.id] ?? ex.draft ?? ex.starter), engine: ex.engine, onChange: saveDraft, onRun: run, onCheck: check });
   if (!S.editor) return;
   onCleanup(() => { S.editor?.dispose(); S.editor = null; });
   btnRun.onclick = run;
@@ -884,7 +1000,7 @@ function reviewHtml(last, stale) {
 async function viewTextExercise(ex) {
   V.classList.add('full');
   const w = ex.writeup || {};
-  const state = { content: w.content ?? ex.template ?? '', rubric: new Set(w.rubric || []), score: w.self_score || null, done: !!w.done, mode: 'edit', tab: 'prompt', poll: null };
+  const state = { content: S.drafts[`w:${ex.id}`] ?? w.content ?? ex.template ?? '', rubric: new Set(w.rubric || []), score: w.self_score || null, done: !!w.done, mode: 'edit', tab: 'prompt', poll: null };
   const tabs = [['prompt', 'Enunciado'], ['rubric', 'Rubrica', ex.rubric.length], ['hints', 'Dicas', ex.hints.length], ...studyTab(ex), ['feedback', 'Feedback'], ['solution', 'Resposta modelo']];
   V.innerHTML = `<div class="ex-layout" id="exl">${problemPane(ex, tabs)}<div class="gutter" id="gut"></div>
     <section class="pane" id="ide" style="display:grid;grid-template-rows:auto minmax(0,1fr) auto">
@@ -954,7 +1070,7 @@ async function viewTextExercise(ex) {
   onCleanup(() => { S.onLang = null; });
   rubCount();
   makeResizable($('#gut'), $('#exl'), '--left', 'x', 0.22, 0.7);
-  S.editor = await createEditor($('#editor'), { value: state.content, engine: 'text', onChange: (v) => { state.content = v; save(); } });
+  S.editor = await createEditor($('#editor'), { value: state.content, engine: 'text', onChange: (v) => { state.content = v; S.drafts[`w:${ex.id}`] = v; save(); } });
   if (!S.editor) return;
   onCleanup(() => { S.editor?.dispose(); S.editor = null; });
   $('#b-mode').onclick = () => {
@@ -1059,6 +1175,9 @@ async function route() {
   V.classList.remove('full');
   V.scrollTop = 0;
   const hash = location.hash || '#/today';
+  const prev = S.lastHash;
+  S.lastHash = hash;
+  if (/^#\/guide\//.test(hash)) { if (prev && /^#\/(ex|review)\//.test(prev)) S.returnTo = prev; } else S.returnTo = null;  // guia -> guia mantem a volta
   document.body.classList.toggle('focus-mode', /^#\/(ex|review)\//.test(hash) || hash === '#/playground');
   markNav();
   renderMockBar();

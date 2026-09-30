@@ -122,7 +122,10 @@
     let g;
     try { g = await api.get(`/api/guide/${encodeURIComponent(id)}`); } catch (e) { errorPanel(e); return; }
     A.crumbs([{ label: 'Estudo', href: '#/study' }, { label: g.track_title }, g.title]);
+    const back = A.S.returnTo;
+    const from = back && A.exIndex(decodeURIComponent(back.replace(/^#\/(ex|review)\//, '')));
     V.innerHTML = `<div class="guide-page">
+      ${back ? `<a class="return-bar" href="${esc(back)}">${icon('left')}<span>Voltar ao exercício${from ? `: <b>${esc(from.title)}</b>` : ''}</span></a>` : ''}
       <article class="guide">
         <header class="guide-head">
           <span class="dim" style="font-size:13px">${esc(g.track_title)} · ${g.minutes} min de leitura${g.read ? ' · lido' : ''}</span>

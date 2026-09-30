@@ -552,6 +552,15 @@ svg.ext { width: 13px; height: 13px; color: var(--faint); flex: none; }
 .example .md pre { margin: 0; }
 .example-note { margin: 0; font-size: 13.5px; }
 .example-out { border-top: 1px solid var(--border); padding-top: 12px; }
+.return-bar { grid-column: 1 / -1; justify-self: start; position: sticky; top: 12px; z-index: 5; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13.5px; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.return-bar:hover { border-color: var(--accent); }
+.return-bar svg { width: 16px; height: 16px; }
+.guide-inline-bar, .guide-inline-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.guide-inline-bar { justify-content: space-between; margin-bottom: 14px; }
+.guide-inline-foot { margin-top: 18px; }
+.guide-inline-meta { font-size: 12.5px; }
+.guide-inline-title { font-size: 20px; margin: 4px 0 6px; }
+.guide-inline .guide-boxes { margin-top: 16px; }
 .guide-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 .guide-box { padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
 .guide-box h2 { font-size: 15px; margin: 0 0 8px; }
