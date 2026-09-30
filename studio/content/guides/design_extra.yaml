@@ -1,0 +1,481 @@
+guides:
+  - id: design.table-formats
+    track: design
+    title: "Formatos de tabela: Delta, Iceberg e Hudi"
+    minutes: 12
+    summary: Como um formato de tabela transforma arquivos Parquet num banco com transações, e o que muda entre Delta, Iceberg e Hudi.
+    body: |
+      Um data lake "cru" é só uma pasta de arquivos Parquet. Dois jobs escrevendo ao mesmo tempo, um leitor no meio de
+      uma reescrita ou um `DELETE` de um usuário viram problemas sem solução limpa. Os **formatos de tabela abertos**
+      (Delta Lake, Apache Iceberg e Apache Hudi) resolvem isso com a mesma ideia: os arquivos de dados continuam
+      imutáveis, e uma camada de **metadados versionados** diz quais arquivos formam a tabela em cada versão.
+
+      ## A ideia central: um log de versões
+      Cada escrita não altera arquivos existentes. Ela grava arquivos novos e publica, de forma atômica, uma nova
+      versão dos metadados dizendo "a partir de agora, a tabela é este conjunto de arquivos". Daí saem:
+
+      - **Atomicidade e isolamento**: o leitor vê a versão anterior inteira ou a nova inteira, nunca metade.
+      - **Concorrência otimista**: dois escritores tentam publicar a versão N+1; um vence e o outro reexecuta se o
+        conflito for real (os dois mexeram nos mesmos arquivos).
+      - **Time travel**: ler a versão 10 é só ler a lista de arquivos da versão 10, enquanto eles existirem.
+      - **Evolução de schema** controlada, porque o schema também é metadado versionado.
+
+      No **Delta**, o log é uma sequência de arquivos JSON numerados (`_delta_log/00000000000000000010.json`) com ações
+      `add` e `remove`, compactada periodicamente em checkpoints Parquet. No **Iceberg**, cada versão é um *snapshot*
+      que aponta para uma lista de *manifests*, e um arquivo de metadados raiz é trocado atomicamente no catálogo. O
+      **Hudi** nasceu na Uber para upserts incrementais e organiza a tabela numa *timeline* de commits.
+
+      ## Copy-on-write ou merge-on-read
+      Atualizar uma linha num arquivo imutável tem dois caminhos:
+
+      - **Copy-on-write (COW)**: reescreve o arquivo inteiro com a linha nova. Leitura rápida, escrita cara.
+      - **Merge-on-read (MOR)**: grava só a mudança (arquivos de delete ou de log) e junta na leitura. Escrita barata,
+        leitura mais cara até a compactação.
+
+      Hudi expõe os dois como tipos de tabela. Iceberg (formato v2) tem *delete files* por posição ou por igualdade. O
+      Delta usa **deletion vectors**, que marcam as linhas removidas de um arquivo sem reescrevê-lo. Para CDC com muitas
+      atualizações pequenas, MOR com compactação periódica costuma ganhar; para tabelas que são reescritas por
+      partição todo dia, COW é mais simples.
+
+      ## Manutenção: o custo que ninguém mostra no diagrama
+      Versões antigas guardam arquivos antigos. Sem manutenção, a tabela acumula milhares de arquivos pequenos e
+      metadados enormes:
+
+      - **Compactação** (Delta `OPTIMIZE`, Iceberg `rewrite_data_files`) junta arquivos pequenos.
+      - **Expiração de versões** (Delta `VACUUM`, Iceberg `expire_snapshots`) apaga fisicamente o que nenhuma versão
+        retida usa. Isso encurta o time travel, e é o passo que efetivamente remove dados apagados.
+      - **Layout** (partições, Z-order, *liquid clustering*) decide quantos arquivos cada consulta precisa ler.
+
+      ## Qual escolher?
+      Em entrevista, a resposta boa é pelos requisitos, não pela marca: quais motores precisam ler e escrever
+      (Spark, Trino, Flink, Snowflake), quem é o catálogo, volume de upserts, necessidade de time travel e o
+      ecossistema do time. Hoje os três convergiram bastante, e projetos como o Apache XTable traduzem metadados entre
+      eles sem copiar dados. Diga o que o formato garante (ACID, snapshots, evolução de schema) e o que você ainda
+      precisa operar (compactação, expiração, catálogo).
+
+      ## Como isso aparece na entrevista
+      "Como você faria upsert de CDC num data lake?", "como apagaria um usuário?" e "por que a query ficou lenta depois
+      de um mês de streaming?" são perguntas sobre formato de tabela. Mostre o log de versões, COW contra MOR e a
+      manutenção.
+    examples:
+      - title: Um log de transações em miniatura
+        engine: python
+        code: |
+          # Cada versão adiciona e remove arquivos; os dados em si nunca são alterados.
+          log = [
+              {"version": 0, "add": ["part-000.parquet", "part-001.parquet"], "remove": []},
+              {"version": 1, "add": ["part-002.parquet"], "remove": ["part-001.parquet"]},  # UPDATE reescreveu part-001
+              {"version": 2, "add": [], "remove": ["part-000.parquet"]},                      # DELETE da partição
+          ]
+
+          def files_at(version):
+              live = set()
+              for entry in log:
+                  if entry["version"] > version:
+                      break
+                  live |= set(entry["add"])
+                  live -= set(entry["remove"])
+              return sorted(live)
+
+          for v in range(3):
+              print(f"versão {v}: {files_at(v)}")
+          # part-001 e part-000 continuam no disco até a expiração (VACUUM): é o que permite o time travel.
+        note: É assim que Delta e Iceberg respondem "qual é a tabela na versão N" sem travar os leitores.
+      - title: Delta de verdade - update, histórico e time travel
+        engine: spark
+        code: |
+          path = f"{WORK}/formats_demo"
+          (spark.range(0, 5).withColumnRenamed("id", "order_id")
+               .withColumn("status", F.lit("new")).write.format("delta").save(path))
+          spark.sql(f"UPDATE delta.`{path}` SET status = 'paid' WHERE order_id < 2")
+          spark.sql(f"DESCRIBE HISTORY delta.`{path}`").select("version", "operation").show()
+          before = spark.read.format("delta").option("versionAsOf", 0).load(path)
+          now = spark.read.format("delta").load(path).withColumnRenamed("status", "status_now")
+          result = before.join(now, "order_id").orderBy("order_id")
+        note: A versão 0 continua legível depois do UPDATE; é o log que diz quais arquivos compõem cada versão.
+    takeaways:
+      - "Formato de tabela = arquivos imutáveis + metadados versionados publicados de forma atômica."
+      - "Time travel, isolamento e concorrência otimista saem do mesmo log de versões."
+      - "Copy-on-write favorece leitura; merge-on-read favorece escrita e precisa de compactação."
+      - "Compactação e expiração de versões são parte do design, não um detalhe operacional."
+      - "Escolha pelo ecossistema de motores, catálogo e padrão de escrita, não pela marca."
+    pitfalls:
+      - "Achar que DELETE remove o dado do disco: ele só some da versão atual até a expiração (VACUUM)."
+      - "Streaming gravando a cada poucos segundos sem compactação, gerando milhões de arquivos pequenos."
+      - "Dois motores escrevendo na mesma tabela sem um catálogo que coordene os commits."
+    exercises: [design.warehouse-migration, design.airbnb-lakehouse, design.cdc-to-lakehouse, spark.delta-merge, spark.delta-scd2-merge]
+    decks: [storage]
+    tags: [lakehouse, Delta, iceberg, table formats, merge-on-read, compaction]
+    references:
+      - ref: delta-protocol
+        where: "Seções Actions (add/remove), Checkpoints e Deletion Vectors."
+      - ref: iceberg-spec
+        where: "Overview e as seções Snapshots, Manifests e Row-level deletes."
+      - ref: hudi-table-types
+        where: "Table Types: quando usar Copy on Write e quando usar Merge on Read, e os tipos de consulta de cada um."
+      - ref: iceberg-maintenance
+        where: "Expire snapshots, delete orphan files, compact data files e rewrite manifests."
+      - ref: paper-delta
+        where: "Seção 3 (log de transações) e seção 4 (recursos que ele habilita)."
+      - ref: iceberg-spark-procedures
+        where: "Procedures snapshot, migrate e add_files: migrar uma tabela Hive sem copiar os dados."
+
+  - id: design.privacy-deletion
+    track: design
+    title: "Privacidade e exclusão de dados (LGPD e GDPR)"
+    minutes: 11
+    summary: Como apagar um usuário de verdade num ecossistema de dados, com prazo legal, prova de exclusão e sem quebrar os pipelines.
+    body: |
+      "O usuário pediu para ser esquecido; como você garante que os dados dele sumiram de tudo?" é uma pergunta de
+      system design cada vez mais comum. A LGPD (art. 18) e o GDPR (art. 17) dão ao titular o direito de pedir a
+      eliminação dos dados, com exceções (obrigação legal, por exemplo). Para engenharia de dados, isso vira um
+      problema distribuído: a mesma pessoa está no banco de produção, no Kafka, no lake, no warehouse, em features de
+      ML, em backups e em extrações que alguém baixou.
+
+      ## 1. Saiba onde o dado está
+      Não dá para apagar o que você não encontra. O ponto de partida é um **inventário de PII**: quais tabelas e
+      colunas têm dados pessoais, qual é a chave do titular em cada uma (e-mail, `user_id`, device id) e quem é o dono.
+      Catálogo com classificação de colunas e linhagem responde "de onde veio e para onde foi".
+
+      ## 2. Reduza o que precisa ser apagado
+      - **Minimize**: não copie PII para camadas que não precisam dela.
+      - **Pseudonimize**: nas camadas analíticas, troque o identificador por uma chave substituta e mantenha o
+        mapeamento numa tabela pequena e protegida. Apagar o mapeamento desliga o histórico da pessoa.
+      - **Crypto-shredding**: criptografe os campos pessoais com uma chave por usuário; apagar a chave torna ilegível
+        tudo o que foi gravado com ela, inclusive em backups e logs imutáveis.
+
+      ## 3. Orquestre a exclusão
+      Um serviço recebe o pedido, registra num log auditável e dispara a exclusão em cada sistema dono dos dados, com
+      estado por sistema (pendente, feito, falhou) e retries. No lakehouse:
+
+      1. `DELETE` (ou `MERGE`) nas tabelas afetadas, em lote, juntando os pedidos do dia (muitas exclusões pequenas
+         geram muitas reescritas).
+      2. Propague para tabelas derivadas: agregados que contêm o usuário precisam ser recalculados ou pelo menos não
+         podem permitir reidentificação.
+      3. **Expire as versões antigas**: com Delta ou Iceberg, o `DELETE` cria uma versão nova, mas os arquivos antigos
+         (e o time travel) continuam no disco até o `VACUUM` ou `expire_snapshots`. Com deletion vectors, a linha só
+         some fisicamente quando o arquivo é reescrito.
+      4. Kafka: tópicos com retenção curta expiram sozinhos; tópicos compactados aceitam *tombstones* por chave.
+      5. Backups: ou têm retenção menor que o prazo, ou usam crypto-shredding, ou mantêm uma lista de exclusões que é
+         reaplicada em qualquer restauração.
+
+      ## 4. Prove
+      Guarde evidência: quando o pedido chegou, o que foi apagado em cada sistema e quando. Uma verificação periódica
+      procura o identificador nas tabelas e alerta se algo "voltou" (por exemplo, por um backfill que releu dados
+      brutos antigos).
+
+      ## Como isso aparece na entrevista
+      O entrevistador quer ver o inventário, a separação entre PII e analítico, o fluxo assíncrono com prazo, a
+      expiração de versões no lakehouse, backups e a prova. Falar só "rodo um DELETE" é a resposta fraca.
+    examples:
+      - title: Quanto um pedido de exclusão atinge em cada tabela
+        engine: sql
+        code: |
+          -- Pedidos de exclusão do dia (numa plataforma real viriam de uma fila auditável)
+          WITH deletion_requests AS (
+              SELECT * FROM (VALUES (1), (2), (3)) AS t(user_id)
+          )
+          SELECT 'events' AS tabela, COUNT(*) AS linhas_do_titular
+          FROM events WHERE user_id IN (SELECT user_id FROM deletion_requests)
+          UNION ALL
+          SELECT 'posts', COUNT(*) FROM posts WHERE user_id IN (SELECT user_id FROM deletion_requests)
+          UNION ALL
+          SELECT 'users', COUNT(*) FROM users WHERE user_id IN (SELECT user_id FROM deletion_requests)
+          ORDER BY tabela
+        note: O primeiro passo de qualquer exclusão é saber, por tabela, o que pertence ao titular.
+      - title: Pseudonimização que pode ser "desligada"
+        engine: python
+        code: |
+          import hashlib
+          import hmac
+          import secrets
+
+          # Um segredo por usuário, guardado num cofre separado dos dados analíticos
+          keys = {user: secrets.token_bytes(16) for user in ("ana@example.com", "bruno@example.com")}
+
+          def pseudonym(user):
+              return hmac.new(keys[user], user.encode(), hashlib.sha256).hexdigest()[:16]
+
+          events = [(pseudonym(u), "purchase") for u in keys for _ in range(2)]
+          print("analítico guarda só pseudônimos:", events[:2])
+
+          del keys["ana@example.com"]  # exclusão: apagar o segredo
+          print("ana ainda pode ser reidentificada?", "ana@example.com" in keys)
+        note: Sem o segredo, o pseudônimo não liga mais o histórico à pessoa; em produção a mesma ideia vale para chaves de criptografia (crypto-shredding).
+    takeaways:
+      - "Exclusão começa por um inventário de PII com a chave do titular em cada tabela."
+      - "Separe PII do analítico com pseudônimos; apagar o mapeamento ou a chave desliga o histórico."
+      - "No lakehouse, DELETE sem expirar versões (VACUUM, expire_snapshots) deixa o dado no disco."
+      - "Backups precisam de retenção menor que o prazo, crypto-shredding ou reaplicação das exclusões."
+      - "Guarde prova de exclusão por sistema e verifique que o dado não volta em backfills."
+    pitfalls:
+      - "Apagar só a tabela de produção e esquecer Kafka, warehouse, features de ML e extrações."
+      - "Rodar um DELETE por pedido, gerando milhares de reescritas pequenas; agrupe por lote."
+      - "Backfill que relê dados brutos antigos e ressuscita usuários já apagados."
+    exercises: [design.gdpr-deletion, design.cdc-to-lakehouse]
+    decks: [storage, pipelines]
+    tags: [gdpr, privacy, deletion, lakehouse, Delta]
+    references:
+      - ref: lgpd-lei
+        where: "Art. 16 (eliminação após o tratamento e exceções) e art. 18, inciso VI (direito à eliminação)."
+      - ref: gdpr-art17
+        where: "Parágrafo 1 (quando o apagamento é obrigatório) e parágrafo 3 (exceções)."
+      - ref: databricks-gdpr
+        where: "O fluxo completo: DELETE, tabelas derivadas e VACUUM."
+      - ref: delta-vacuum
+        where: "Seção Remove files no longer referenced by a Delta table (VACUUM) e o período de retenção."
+      - ref: delta-deletion-vectors
+        where: "Como deletion vectors marcam linhas e quando os arquivos são reescritos."
+      - ref: kafka-log-compaction
+        where: "Seção Log Compaction: tombstones por chave e o que um consumidor atrasado ainda vê."
+      - ref: ico-erasure
+        where: "As partes sobre backups e sobre quando o pedido pode ser recusado."
+
+  - id: design.experimentation
+    track: design
+    title: "Experimentos A/B e métricas confiáveis"
+    minutes: 12
+    summary: O que um engenheiro de dados precisa garantir numa plataforma de experimentos, de logging de exposição a SRM e CUPED.
+    body: |
+      Numa empresa de produto, quase toda decisão passa por um teste A/B. A estatística é do cientista de dados; a
+      **confiabilidade dos dados** é do engenheiro. Se a exposição foi mal registrada ou a métrica é calculada de um
+      jeito diferente em cada dashboard, o teste mente com cara de ciência.
+
+      ## As peças de uma plataforma
+      1. **Atribuição**: cada unidade (usuário, device) cai numa variante de forma determinística, por exemplo
+         `hash(experiment_id + user_id) % 100`. Determinística para o mesmo usuário ver sempre a mesma variante.
+      2. **Log de exposição**: registrar quando o usuário *realmente* viu a variante, não quando foi atribuído. A
+         análise usa quem foi exposto (*triggering*).
+      3. **Eventos de métrica**: compras, cliques, sessões, já existentes no pipeline de eventos.
+      4. **Cálculo**: juntar exposição e métricas por unidade, agregar por variante e calcular diferença, intervalo
+         de confiança e p-valor, normalmente num job diário que gera o *scorecard* de cada experimento.
+
+      ## Métricas definidas uma vez
+      "Usuários ativos" calculado de três jeitos em três times gera três conclusões. A solução é uma **camada de
+      métricas** (semantic layer): a definição da métrica (fonte, filtros, agregação, grão) fica em código versionado,
+      revisado, e todas as ferramentas (scorecard, dashboard, notebook) usam a mesma definição.
+
+      ## SRM: o alarme que protege todo o resto
+      Se o experimento divide 50/50, os expostos também devem dar perto de 50/50. Uma diferença estatisticamente
+      significativa é um **sample ratio mismatch** (SRM), e quase sempre indica bug de dados: exposição logada só numa
+      variante, bots filtrados de um lado, redirecionamento que perde eventos. Com SRM, o resultado não vale; o
+      scorecard deve bloquear a leitura e o time investiga o pipeline. O teste é um qui-quadrado simples sobre as
+      contagens.
+
+      ## CUPED: menos variância, testes mais curtos
+      Parte da variação de uma métrica vem de quem o usuário já era antes do teste. O **CUPED** usa o valor da mesma
+      métrica no período anterior como covariável e subtrai a parte explicada por ele. A variância cai (muitas vezes
+      bastante), e o mesmo efeito é detectado com menos usuários ou menos dias. Para o engenheiro, isso significa
+      disponibilizar a métrica pré-experimento por unidade, com o mesmo grão e a mesma definição.
+
+      ## Armadilhas de dados
+      - Interferência entre variantes (marketplaces, redes sociais): a unidade de randomização precisa ser maior
+        (cidade, cluster de usuários).
+      - Novidade e efeitos de longo prazo: poucos dias podem enganar.
+      - Olhar o p-valor todo dia e parar quando "deu certo" infla falsos positivos; planeje a duração.
+
+      ## Como isso aparece na entrevista
+      Em "desenhe uma plataforma de experimentos", mostre atribuição determinística, log de exposição, métricas
+      centralizadas, o job do scorecard, SRM como guarda automática e o dado pré-experimento para CUPED.
+    examples:
+      - title: Detectando SRM com um qui-quadrado
+        engine: python
+        code: |
+          import math
+
+          def srm_p_value(control, treatment, expected_share=0.5):
+              total = control + treatment
+              exp_c, exp_t = total * expected_share, total * (1 - expected_share)
+              chi2 = (control - exp_c) ** 2 / exp_c + (treatment - exp_t) ** 2 / exp_t
+              return math.erfc(math.sqrt(chi2 / 2))  # qui-quadrado com 1 grau de liberdade
+
+          for c, t in [(50_210, 49_790), (50_900, 49_100)]:
+              p = srm_p_value(c, t)
+              print(f"{c} x {t}: p = {p:.2e} -> {'SRM! investigue o pipeline' if p < 0.001 else 'ok'}")
+        note: Uma diferença de 1,8% com 100 mil usuários já é um SRM claríssimo; o limiar costuma ser bem baixo (p < 0,001).
+      - title: CUPED reduzindo a variância
+        engine: python
+        code: |
+          import random
+          import statistics as st
+
+          rng = random.Random(7)
+          pre = [rng.gauss(100, 30) for _ in range(5000)]          # gasto no mês anterior ao teste
+          post = [0.8 * x + rng.gauss(20, 10) for x in pre]         # gasto durante o teste
+
+          theta = st.covariance(pre, post) / st.variance(pre)
+          mean_pre = st.mean(pre)
+          adjusted = [y - theta * (x - mean_pre) for x, y in zip(pre, post)]
+
+          print(f"variância original: {st.variance(post):8.1f}")
+          print(f"variância com CUPED: {st.variance(adjusted):8.1f}")
+          print(f"redução: {1 - st.variance(adjusted) / st.variance(post):.0%}")
+        note: A média não muda, só o ruído; por isso o mesmo efeito aparece com amostras menores.
+    takeaways:
+      - "Atribuição determinística e log de exposição são responsabilidade da engenharia de dados."
+      - "Uma camada de métricas garante que scorecard e dashboards usem a mesma definição."
+      - "SRM é um alarme de qualidade de dados: com SRM, o resultado não vale."
+      - "CUPED precisa da métrica pré-experimento por unidade, com o mesmo grão."
+      - "Randomize numa unidade que evite interferência entre variantes."
+    pitfalls:
+      - "Analisar todos os atribuídos em vez dos expostos, diluindo o efeito."
+      - "Cada time com sua própria query de métrica, gerando números diferentes para o mesmo teste."
+      - "Ignorar SRM e apresentar um resultado que vem de um bug de logging."
+    exercises: [design.experimentation-platform, design.metrics-layer, sql.platform-funnel, sql.new-user-retention]
+    decks: [pipelines]
+    tags: [experimentation, a/b testing, metrics, semantic layer, data quality]
+    references:
+      - ref: exp-guide
+        where: "Os capítulos sobre sample ratio mismatch e guardrails de confiança, e sobre estimativa de variância e sensibilidade."
+      - ref: srm-paper
+        where: "A taxonomia de causas de SRM e as regras práticas no fim do artigo."
+      - ref: ms-srm-article
+        where: "O artigo curto inteiro: SRM como trava antes de ler qualquer resultado."
+      - ref: cuped-paper
+        where: "A apresentação do método (covariável pré-experimento como control variate) e a discussão de qual covariável escolher."
+      - ref: dbt-semantic-layer
+        where: "Como semantic models e métricas são definidos uma vez e reutilizados."
+
+  - id: design.pipeline-cost
+    track: design
+    title: "Custo de pipelines: para onde vai o dinheiro"
+    minutes: 10
+    summary: Como estimar, atribuir e reduzir o custo de um pipeline de dados, e como falar disso numa entrevista.
+    body: |
+      Em nuvem, cada decisão de design tem preço. Entrevistas de nível sênior cada vez mais perguntam "quanto isso
+      custa por mês?" e "como você reduziria pela metade?". Não é preciso decorar tabela de preços; é preciso saber
+      **o que gera custo** e ter ordem de grandeza.
+
+      ## Os quatro motores de custo
+      1. **Computação**: horas de cluster ou de warehouse. Cresce com dados processados, joins, shuffles e jobs que
+         rodam mais vezes do que precisam.
+      2. **Bytes lidos**: em warehouses cobrados por consulta, o custo segue os bytes escaneados. Selecionar só as
+         colunas certas e filtrar pela partição muda a conta em ordens de grandeza.
+      3. **Armazenamento**: barato por GB, mas multiplicado por cópias, versões retidas (time travel), logs brutos
+         guardados para sempre e tabelas que ninguém usa.
+      4. **Transferência**: dados saindo da região ou da nuvem.
+
+      ## Medir e atribuir
+      Não dá para otimizar o que não é medido. Rotule recursos por time, pipeline e ambiente e mostre o custo para
+      quem gera (*showback*) ou cobre dele (*chargeback*). O vocabulário de FinOps organiza isso em três fases:
+      informar (visibilidade), otimizar e operar (governança contínua).
+
+      ## As alavancas, em ordem de retorno
+      - **Não processe o que não precisa**: cargas incrementais em vez de reprocessar tudo, partições e poda de
+        colunas, desligar pipelines e tabelas sem consumidores.
+      - **Layout de dados**: poucos arquivos grandes em formato colunar, particionamento ou clustering pelo filtro mais
+        comum.
+      - **Computação do tamanho certo**: autoscaling, desligar clusters ociosos, instâncias spot para jobs que toleram
+        reinício, separar cargas interativas de batch.
+      - **Retenção**: expirar versões e dados brutos antigos conforme a necessidade real (e a lei).
+      - **Frequência**: um job de hora em hora que alimenta um relatório diário custa 24 vezes o necessário.
+
+      ## Estimativa de guardanapo
+      Custo de consulta ≈ bytes lidos × preço por TB. Custo de cluster ≈ nós × horas × preço por nó-hora. Faça a conta
+      antes e depois de cada otimização; é assim que você conta a história na entrevista ("reduzimos de 40 TB para
+      300 GB lidos por dia").
+
+      ## Como isso aparece na entrevista
+      Em system design, feche a arquitetura com uma estimativa de custo e as alavancas. Na comportamental ("conte de
+      uma vez que você reduziu custo"), traga a medição antes, a mudança e o número depois.
+    examples:
+      - title: O efeito de partição e poda de colunas na conta
+        engine: python
+        code: |
+          price_per_tb = 6.25            # ordem de grandeza de preço por TB lido; confira a tabela do seu provedor
+          table_tb = 50                  # tabela de eventos com 1 ano
+          days, columns_total, columns_used = 365, 40, 5
+
+          scenarios = {
+              "SELECT * sem filtro": table_tb,
+              "só as 5 colunas usadas": table_tb * columns_used / columns_total,
+              "5 colunas + partição do último dia": table_tb * columns_used / columns_total / days,
+          }
+          runs_per_month = 24 * 30       # dashboard atualizado de hora em hora
+          for name, tb in scenarios.items():
+              print(f"{name:38s} {tb * 1024:9.1f} GB/consulta  US$ {tb * price_per_tb * runs_per_month:10,.2f}/mês")
+        note: O mesmo dashboard pode custar milhares ou centavos por mês; os números são ilustrativos, a proporção é o que importa.
+    takeaways:
+      - "Custo vem de computação, bytes lidos, armazenamento e transferência."
+      - "Atribua custo por time e pipeline antes de otimizar (showback/chargeback)."
+      - "Processar menos (incremental, partição, colunas) rende mais que qualquer ajuste fino."
+      - "Leve para a entrevista o antes e o depois em números."
+    pitfalls:
+      - "SELECT * em warehouse cobrado por bytes lidos."
+      - "Frequência de atualização muito maior que a de consumo."
+      - "Guardar dados brutos e versões para sempre sem política de retenção."
+    exercises: [design.warehouse-migration, beh.frugality-cloud-cost, spark.partitioned-write, etl.idempotent-partition]
+    decks: [storage, spark]
+    tags: [cloud cost, finops, partition pruning, data layout]
+    references:
+      - ref: aws-wa-cost
+        where: "Design principles e as seções Expenditure and usage awareness e Cost-effective resources."
+      - ref: bigquery-cost
+        where: "As recomendações para consultas: ler só as colunas necessárias, partições, clustering e estimar o custo antes de rodar."
+      - ref: databricks-cost
+        where: "Choose optimal resources, dynamically allocate resources e monitor and control cost."
+      - ref: finops-framework
+        where: "As fases Inform, Optimize e Operate e os domínios do framework."
+
+  - id: behavioral.big-tech-signals
+    track: behavioral
+    title: "Comportamental na Meta e no Google"
+    minutes: 9
+    summary: O que Meta e Google procuram nas perguntas comportamentais e como adaptar o banco de histórias que você montou para a Amazon.
+    body: |
+      A Amazon deixa claro o que avalia: os Leadership Principles. Meta e Google avaliam coisas parecidas, com outros
+      nomes e outro peso. Entender os sinais evita contar a história certa com a ênfase errada.
+
+      ## Google: entrevistas estruturadas
+      O Google usa entrevistas estruturadas: as mesmas perguntas e critérios para todos os candidatos de uma vaga,
+      avaliadas por rubrica. Além da parte técnica, pesam liderança (inclusive sem cargo formal), a forma de lidar
+      com ambiguidade e o que o Google chama de "Googleyness": colaborar, agir com humildade, pensar no usuário e se
+      sentir confortável sem ter todas as respostas. Perguntas típicas: "fale de um projeto em que os requisitos não
+      estavam claros", "conte uma vez em que você influenciou uma decisão sem autoridade".
+
+      ## Meta: impacto, ambiguidade e colaboração
+      A Meta costuma avaliar sinais como **impacto** (o que mudou por sua causa, em números), **lidar com
+      ambiguidade**, **conflito** e **colaboração com outros times**, **crescimento** (feedback que você recebeu e
+      mudou) e comunicação clara. A pergunta vem direta ("conte de um conflito com um colega") e o follow-up cava até
+      aparecer o que *você* fez.
+
+      ## O que muda na resposta
+      - **Escopo e nível**: para sênior, as histórias precisam ter alcance além do seu código (outros times,
+        decisões de arquitetura, mentoria).
+      - **"Eu", não "nós"**: o entrevistador quer separar a sua contribuição da do time.
+      - **Números**: latência, custo, horas economizadas, incidentes evitados, adoção.
+      - **Reflexão**: o que você faria diferente e o que aprendeu; na Meta isso pesa no sinal de crescimento.
+
+      ## Reaproveitando o banco de histórias
+      Uma boa história cobre vários sinais. A migração que você liderou serve para "ambiguidade" (Google/Meta),
+      "Think Big" e "Deliver Results" (Amazon), mudando o foco: o que era incerto e como você decidiu, ou o tamanho da
+      visão, ou o prazo. Monte uma matriz com 6 a 8 histórias nas linhas e os sinais nas colunas e garanta que cada
+      sinal tenha pelo menos duas opções.
+
+      ## Como isso aparece na entrevista
+      Espere 2 ou 3 perguntas em 45 minutos, com follow-ups longos. Respostas de 2 a 3 minutos no formato STAR e uma
+      frase final com o resultado em número.
+    examples: []
+    takeaways:
+      - "Google avalia com entrevistas estruturadas e rubrica; liderança sem cargo e ambiguidade pesam."
+      - "Meta procura impacto em números, ambiguidade, conflito, colaboração e crescimento."
+      - "Para sênior, a história precisa ter alcance além do seu próprio código."
+      - "Uma boa história cobre vários sinais; mude a ênfase conforme a pergunta."
+    pitfalls:
+      - "Responder só com 'nós' e não deixar claro o que você fez."
+      - "Histórias sem resultado mensurável ou sem reflexão sobre o que mudaria."
+      - "Usar para a Meta uma história montada só para um Leadership Principle, sem adaptar a ênfase."
+    exercises: [beh.influence-without-authority, beh.ambiguous-requirements, beh.develop-others, beh.conflict-teammate-stakeholder, beh.think-big]
+    decks: []
+    tags: [behavioral, star, influence, ambiguity]
+    references:
+      - ref: google-how-we-hire
+        where: "A seção sobre como avaliam candidatos e os atributos que procuram."
+      - ref: google-students-interviews
+        where: "O post inteiro: entrevistas estruturadas e perguntas sobre situações reais."
+      - ref: fb-get-that-job
+        where: "A parte sobre o que as entrevistas buscam além do código."
+      - ref: amazon-lps
+        where: "Compare os 16 princípios com os sinais de Meta e Google para montar sua matriz de histórias."
+      - ref: tih-behavioral
+        where: "As listas de perguntas por empresa e a seção sobre como estruturar respostas."

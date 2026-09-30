@@ -1,0 +1,321 @@
+exercises:
+  design.metrics-layer:
+    title: Camada corporativa de métricas e semântica
+    prompt: |
+      Projete uma camada semântica para 200 equipes, 1.500 analistas, 3.000 dashboards e 500 experimentos simultâneos. Hoje, usuários ativos e receita têm definições conflitantes em ferramentas diferentes. O warehouse recebe diariamente 2 TB de fatos tratados referentes a 100 milhões de usuários cadastrados. Dê suporte a 5.000 definições de métricas, 300 dimensões e 100 consultas de métricas/segundo no pico. As métricas diárias certificadas precisam estar prontas até as 08:00 UTC; consultas comuns de dashboards precisam de p95 abaixo de 3 segundos. Os experimentos precisam reproduzir as definições e os dados usados em uma decisão seis meses depois. Mudanças de definição podem exigir um backfill de um ano. A ingestão das fontes já existe.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça atividade, reconhecimento de receita, dimensões permitidas e quem aprova uma definição.
+
+      **Aborde:**
+      - contratos de métricas, grão de entidade, joins, responsáveis e certificação;
+      - semântica compartilhada entre dashboards e cálculos de experimentos;
+      - planejamento de consultas, materialização, cache e controle de acesso;
+      - versões de definições, revisões dos dados, correções históricas e backfills;
+      - correção, atualização, adoção, custo e recuperação de falhas.
+    rubric:
+      - Estima 2 TB/dia, uma leitura anual de 730 TB e a capacidade de consultas no pico sem materializar todas as combinações de dimensões.
+      - Define usuários ativos e receita líquida com grão, tempo, elegibilidade, moeda e semântica de correção.
+      - Registra versões imutáveis de métricas com responsáveis, certificação, linhagem e política de descontinuação.
+      - Declara cardinalidades de joins e impede fan-out por pré-agregação ou rejeição de caminhos de join.
+      - Trata contagens distintas e razões não aditivas sem somar usuários diários nem tirar a média das razões dos subgrupos.
+      - Usa um compilador semântico único ou planos equivalentes testados para dashboards e saídas por unidade de experimento.
+      - Atende ao p95 abaixo de três segundos usando agregações selecionadas e caches cuja chave inclui versão dos dados e escopo de autorização.
+      - Fixa versões de métricas, código, dimensões e entradas para reproduzir decisões de seis meses atrás.
+      - Publica resultados diários certificados até as 08:00 UTC com comportamento explícito para dados incompletos e alertas à equipe responsável.
+      - Faz backfill de um ano em uma versão isolada, reconcilia resultados e permite promoção atômica e rollback.
+      - Aplica permissões de linhas/colunas e acompanha custo de consultas, divergência semântica e adoção de definições certificadas.
+    reference: |
+      Eu primeiro esclareceria quais ações contam como atividade, se usuários anônimos entram na contagem, quando a receita é reconhecida, como reembolsos são atribuídos e quem arbitra definições de negócio concorrentes. Vou assumir usuários autenticados ativos diariamente em UTC, excluindo contas internas, e receita líquida reconhecida após reembolsos em uma moeda de relatório, usando uma política versionada de câmbio. Finanças aprova receita; Produto é responsável por atividade. Definições legítimas diferentes recebem nomes diferentes, em vez de compartilhar um rótulo ambíguo.
+
+      Dois TB/dia representam aproximadamente 730 TB de novos fatos por ano, antes de replicação e armazenamento derivado. A 100 consultas/s, ler até uma única partição diária por requisição exigiria 200 TB/s de leituras lógicas. Portanto, cache e agregações seletivas são necessários. Cinco mil métricas vezes 300 dimensões não é um plano útil de materialização: as combinações e cardinalidades das dimensões dominam. Eu mediria os formatos de consulta mais frequentes e definiria orçamentos de armazenamento e tempo de construção das agregações separadamente do warehouse bruto.
+
+      ```text
+      Curated facts + dimensions -> semantic compiler -> daily materializations
+                                          ^                     |
+      Git definitions -> review -> metric registry               v
+                                          -> query API -> cache / SQL engine
+                                               |-> BI adapters
+                                               |-> experiment unit-level export
+      Input manifests + compiler versions -> reproducibility archive
+      ```
+
+      Um registro de métrica contém nome, versão imutável, responsável, grão de entidade, coluna de tempo do evento, filtros, medida, agregação, dimensões permitidas, fuso horário, política de moeda e status de certificação. Modelos semânticos separados declaram entidades primárias e estrangeiras, além das cardinalidades de join. Fatos de atividade têm identidade de evento e usuário; fatos de receita têm uma linha por lançamento contábil reconhecido. Atribuições históricas de país do usuário têm intervalos de validade. Uma requisição especifica versões das métricas, intervalo, dimensões, filtros e contexto de autorização. Um resultado registra esses valores mais o manifesto de entrada e a revisão da construção.
+
+      O compilador rejeita joins ambíguos e comprova que um join de dimensão não pode multiplicar uma medida. Para receita por categoria de produto, ele agrega os lançamentos contábeis no grão declarado antes de fazer join com um mapeamento único de categoria; uma alocação muitos-para-muitos exige pesos explícitos cuja soma seja um. Razões preservam numerador e denominador e fazem a divisão após a agregação. Usuários ativos semanais exigem usuários distintos na semana, não a soma das contagens diárias. Sketches aproximados são opcionais, com erro declarado; exportações para experimentos preservam contribuições exatas por usuário. Um calendário contínuo distingue um dia completo sem atividade de uma partição ausente.
+
+      BI e experimentação usam o mesmo grafo versionado de expressões. O adaptador de experimentos exporta valores por unidade de randomização e intervalo de observação, em vez de reutilizar um total de dashboard que perdeu o grão da unidade. Casos de teste compartilhados verificam que unidades elegíveis agregadas sobre a mesma população correspondem ao resultado de BI. Jobs diários leem snapshots declarados das fontes, constroem combinações populares de dimensões e publicam um manifesto de resultados somente após todas as dependências obrigatórias passarem. Requisições menos comuns são compiladas para SQL do warehouse com estimativas de leitura, timeouts e execução assíncrona quando excedem o orçamento interativo.
+
+      As chaves de cache incluem versão da métrica, revisão dos dados, filtros, fuso horário, dimensões e escopo de permissão. A publicação muda a revisão dos dados, tornando entradas antigas do cache inacessíveis. A autorização é aplicada antes da agregação quando necessário; um total em cache global não pode expor linhas restritas de outra equipe. Armazene seis meses de manifestos de decisão e os snapshots de entrada permitidos ou entradas imutáveis suficientes por unidade para reproduzir cada decisão. Só a versão da definição não basta, porque reembolsos tardios e correções de dimensões alteram os dados. Exclusões por privacidade têm prioridade sobre a retenção de entradas pessoais, e resultados históricos afetados registram explicitamente a restrição à reprodução.
+
+      Eu buscaria fontes prontas até 06:30, agregações concluídas até 07:30 e certificação até 08:00 UTC. Os testes cobrem chaves únicas de entidade, multiplicidade de joins, reconciliação de receita com totais aprovados do livro-razão, limites de fuso horário, dimensões nulas e casos de contagem distinta. Monitore p95 de latência contra três segundos, prontidão diária, taxa de acerto do cache, bytes lidos por requisição e cobertura de certificação. Entradas ausentes mantêm visível a última revisão bem-sucedida, com sua data e aviso de desatualização; elas nunca viram receita zero. O responsável pela métrica recebe um alerta quando o tempo restante de construção ameaça o prazo.
+
+      Uma mudança na regra de atividade cria uma nova versão da métrica. Seu backfill de um ano roda em namespace separado com processamento limitado, compara coortes representativas e datas de fronteira e só publica após revisão do responsável. Fatos atrasados produzem uma nova revisão de dados sob a definição existente. Construções com falha mantêm o manifesto anterior intacto; uma versão defeituosa do compilador reverte código e manifesto publicado juntos. Eu começaria com atividade e receita em duas ferramentas de BI e um consumidor de experimentos. Governança central custa alguma flexibilidade, mas um pequeno núcleo certificado com extensões de equipes claramente identificadas facilita mais a adoção do que proibir toda métrica local.
+
+  design.experimentation-platform:
+    title: Scorecards diários confiáveis de experimentação
+    prompt: |
+      Projete a plataforma de dados para 1.000 testes A/B simultâneos em uma base de 100 milhões de usuários ativos diários. Ela recebe diariamente 500 milhões de registros de atribuição/exposição e 5 bilhões de eventos de resultado, com pico de 5x e eventos atrasados em até 48 horas. Cada experimento acompanha até 50 métricas. Decisões de atribuição precisam de p99 abaixo de 10 ms sem esperar pelo warehouse. Publique um scorecard diário até as 09:00 UTC, incluindo estimativas de efeito, incerteza, verificações de desequilíbrio da proporção amostral e redução de variância com CUPED. Preserve snapshots reproduzíveis de decisões por um ano. Equipes de Produto podem aumentar gradualmente o tráfego, lançar SDKs defeituosos ou pedir o encerramento de um teste depois de ver um resultado positivo.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça unidade de randomização, elegibilidade, semântica de exposição e política de decisão.
+
+      **Aborde:**
+      - atribuição determinística, versões de alocação e registro de atribuição versus exposição;
+      - atribuição deduplicada de resultados e cálculo de métricas por unidade;
+      - verificações de SRM, telemetria ausente e definições seguras de população;
+      - covariáveis de CUPED, intervalos de confiança e proteção contra consultas repetidas aos resultados;
+      - publicação diária, correções tardias, replay, privacidade e custo.
+    rubric:
+      - Converte 5,5 bilhões de registros/dia em taxas médias e de pico de 5x e estima armazenamento diário e expansão por experimento.
+      - Oferece atribuição estável por unidade com alocações de tráfego versionadas e p99 abaixo de 10 ms independente da análise.
+      - Separa atribuição de exposição real e registra unidade, variante, timestamp, identidade do evento e época de configuração.
+      - Deduplica resultados e faz join com unidades elegíveis e intervalos válidos de observação sem excluir unidades sem resultados.
+      - Verifica SRM contra probabilidades configuradas por época de alocação e segmentos relevantes, bloqueando a interpretação em caso de falha.
+      - Distingue desequilíbrio de atribuição de perda de exposição/logs e evita condicionar a análise primária a resultados do tratamento.
+      - Usa covariáveis pré-tratamento no CUPED, uma estimativa documentada do coeficiente e uma política explícita para histórico ausente.
+      - Calcula incerteza no nível da unidade de randomização e distingue métricas de razão de médias de razões por usuário.
+      - Define uma política de decisão com horizonte fixo ou sequencial válida e considera comparações de múltiplas métricas.
+      - Publica até as 09:00 UTC com revisões para atrasos de 48 horas, status de qualidade, versões de entrada e snapshots reproduzíveis de decisões.
+      - Permite backfills idempotentes, verificações A/A, responsáveis por alertas, controles de privacidade e cálculo compartilhado de métricas para limitar custos.
+    reference: |
+      Eu esclareceria se a randomização é por usuário, conta, dispositivo ou mercado, se a identidade entre dispositivos é estável e se uma exposição é registrada antes de o tratamento poder mudar o comportamento. Vou assumir randomização por usuário autenticado, salts estáveis por experimento e análise primária por intenção de tratar de todos os usuários elegíveis atribuídos. Análises por gatilho são secundárias e exigem um gatilho observável de forma equivalente nas duas variantes. Cada teste declara métrica primária, métricas de proteção, efeito mínimo detectável, poder estatístico, duração e regra de decisão antes do lançamento.
+
+      Os 5,5 bilhões de registros diários combinados têm média de aproximadamente 64 mil/s e pico próximo de 318 mil/s. Assumindo 300 bytes comprimidos por registro, a ingestão é de 1,65 TB/dia, ou cerca de 602 TB/ano antes de réplicas e dados derivados. Cinquenta métricas em 1.000 testes criam 50.000 análises, mas ler todos os eventos 50.000 vezes é desperdício. Medidas reutilizáveis por usuário-dia são calculadas uma vez e depois associadas apenas aos experimentos dos quais cada usuário participa; as contagens de participação determinam a expansão restante.
+
+      ```text
+      Experiment configs -> local assignment SDK -> assignment + exposure log
+      Product events -----------------------------> durable event log
+                                                        -> raw lake
+      Pre-period snapshots -> user-day measures -> cohort / unit metric jobs
+                                                        -> SRM + CUPED + inference
+                                                        -> versioned scorecard API
+      Configs + input manifests + analysis versions -> decision archive
+      ```
+
+      A atribuição aplica hash ao salt do experimento e ao ID do usuário para obter buckets estáveis, usando configuração assinada em cache local. Épocas de alocação registram aumentos de tráfego e probabilidades; intervalos de buckets preservam atribuições existentes quando possível. Camadas mutuamente exclusivas isolam testes com interferência conhecida. A latência de atribuição é medida separadamente do registro assíncrono durável. Uma fila local limitada e contadores de perda revelam falhas de registro sem fazer uma indisponibilidade do warehouse bloquear requisições do produto. Telemetria ausente invalida a análise, em vez de ser tratada como perda inofensiva de fundo.
+
+      Armazene épocas de configuração, registros de atribuição com chave por experimento e usuário, eventos de exposição com chave por ID do evento e resultados com ID do evento, usuário, tempo do evento, tempo de ingestão e versão do schema. Preserve a primeira atribuição elegível e quaisquer registros posteriores conflitantes para investigação. Métricas por unidade têm chave por experimento, usuário, versão da métrica e intervalo de análise. Elas contêm componentes aditivos e cobertura de observação. Resultados são deduplicados antes da atribuição; um left join a partir da coorte atribuída mantém usuários sem resultados como zero apenas quando a partição relevante de telemetria está completa. Duração de acompanhamento e corte de entrada são explícitos para evitar janelas desiguais de observação.
+
+      Para SRM, compare contagens de usuários distintos atribuídos com contagens esperadas pelas épocas reais de alocação, usando um teste de aderência com limite de monitoramento predefinido, como 0,001. Verificações repetidas e por segmento precisam de uma política controlada de alertas. Inspecione plataforma, país, versão do SDK e horário de entrada para localizar perdas. Contagens de exposição e conversão de atribuição para exposição são diagnósticos separados: exposição diferencial pode ser causada pelo tratamento, então remover usuários não expostos pode enviesar a estimativa. SRM com falha ou registro incompleto marca o scorecard como inválido e suprime recomendações de lançamento; isso não se corrige com subamostragem arbitrária.
+
+      CUPED usa uma medida X congelada dos 14 dias anteriores ao experimento para cada usuário e o resultado Y do experimento. O valor ajustado é `Y_adj = Y - theta * (X - mean(X))`, com `theta = Cov(Y, X) / Var(X)`. Estime e versione o coeficiente usando um procedimento predefinido que reúna os dados sem usar os rótulos das variantes; use uma alternativa quando a variância for zero ou a amostra insuficiente. Histórico ausente é tratado com imputação constante mais um indicador de ausência, nunca excluindo usuários novos. Nenhuma atividade posterior à atribuição entra na covariável. Reporte efeitos ajustados e não ajustados e a redução observada de variância; CUPED não corrige randomização ou registro enviesados.
+
+      Agregue contribuições independentes por usuário para calcular intervalos de confiança, preservando termos de covariância para métricas de razão ou usando bootstrap por usuário. Receita por sessão é uma razão de totais, não a média de razões individuais. Consultas diárias repetidas são descritivas sob uma política de horizonte fixo; um p-valor diário positivo não pode encerrar o experimento antes do prazo. Como alternativa, implante um método sequencial validado separadamente. Decisões de métrica primária e métricas de proteção usam regras predefinidas de multiplicidade, enquanto recortes exploratórios continuam identificados como exploratórios.
+
+      O scorecard das 09:00 usa um corte declarado de ingestão e marca os dois dias de eventos mais recentes como provisórios. Eventos atrasados em até 48 horas criam novas revisões, e snapshots de decisão retêm a coorte, configuração, entradas e código estatístico exatos. Alerte para p99 de atribuição acima de 10 ms, previsão de atraso, conflitos de variantes, completude de telemetria e falhas nas verificações de qualidade. Testes A/A verificam calibração de falsos positivos e comportamento do CUPED. O replay roda em tabelas isoladas por unidade e promove atomicamente um scorecard validado. Restrições de identidade e políticas de retenção se aplicam ao arquivo histórico. Eu faria um piloto com um teste de baixo risco e injetaria perda de logs específica de uma variante antes de escalar; confiança estatística vale mais do que adicionar métricas a um scorecard defeituoso.
+
+  design.clickstream-logging:
+    title: Registro governado de eventos mobile e web
+    prompt: |
+      Projete uma plataforma de registro de eventos de produto para 80 milhões de usuários ativos diários na web, iOS e Android. Ela processa 8 bilhões de eventos/dia com média de 600 bytes transmitidos, com pico de 8x. Há 400 tipos de evento sob responsabilidade de 60 equipes, e versões mobile permanecem ativas por seis meses. Eventos online devem chegar a tabelas analíticas validadas em até cinco minutos no p99. Dispositivos podem ficar offline por 72 horas, reenviar lotes ou ter relógios incorretos. Equipes downstream precisam de sessões diárias definidas por um intervalo de inatividade de 30 minutos. Mantenha payloads aceitos que permitam replay por 14 dias e eventos tratados por 180 dias, sujeitos às políticas de consentimento e exclusão. Mantenha o volume médio aceito de transmissão abaixo de 5 TB/dia conforme a instrumentação cresce.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça garantias de entrega, consentimento, identidade do evento e quais tipos de evento podem ser amostrados.
+
+      **Aborde:**
+      - buffers do SDK, novas tentativas, confirmações e governança de produtores;
+      - publicação de schemas, validação, quarentena e compatibilidade com clientes antigos;
+      - escala de ingestão, identidade do evento, deduplicação e tratamento de relógios;
+      - eventos atrasados em 72 horas e sessionização correta downstream;
+      - completude, privacidade, controles de custo e operações de replay.
+    rubric:
+      - Estima aproximadamente 93 mil eventos/s em média, 741 mil/s no pico, 4,8 TB/dia e custos de retenção e estado de dedupe.
+      - Usa uma fila persistente limitada no SDK, IDs estáveis de evento, confirmações de lotes e novas tentativas com jitter e perdas observáveis.
+      - Aplica contratos de eventos versionados com responsáveis e compatibilidade para versões mobile ativas por seis meses.
+      - Confirma somente ingestão durável e separa registros válidos, em quarentena, duplicados e rejeitados por política.
+      - Preserva tempos do evento, envio e ingestão e trata desvio de relógio sem fingir que todos os tempos de evento são confiáveis.
+      - Define deduplicação limitada em streaming mais um caminho durável de reconciliação para chegadas em 72 horas e reenvios mais antigos.
+      - Cria sessões por identidade explícita e intervalo de 30 minutos, incluindo eventos atrasados que unem sessões entre dias.
+      - Atende ao p99 de cinco minutos para eventos online e publica status de revisão/completude para clientes atrasados.
+      - Contabiliza eventos aceitos por plataforma e schema e alerta responsáveis sobre validação, lacunas de sequência e falhas de atualização.
+      - Mantém volume abaixo de 5 TB/dia com orçamentos de payload e amostragem documentada que protege âncoras de sessão e eventos críticos.
+      - Permite replay idempotente de quarentena, backfills isolados, aplicação de consentimento, minimização de PII e controles de retenção/exclusão.
+    reference: |
+      Eu esclareceria se a meta de cinco minutos começa na criação ou no recebimento pelo servidor, qual consentimento permite armazenamento e quais eventos precisam estar completos. Vou assumir que a atualização entre criação online e tabela só é mensurável para clientes com relógio confiável; a latência entre recebimento e tabela sempre é medida. Confirmações de compra e âncoras de sessão não são amostradas. Eventos diagnósticos de alta frequência podem ser amostrados. Sessões usam uma identidade de instalação com consentimento; vincular identidades autenticadas entre dispositivos é um produto analítico separado e explicitamente versionado.
+
+      Oito bilhões de eventos/dia têm média de cerca de 93 mil/s e pico de 741 mil/s. A 600 bytes transmitidos, são 4,8 TB/dia e aproximadamente 444 MB/s no pico antes de replicação. Quatorze dias representam 67,2 TB com o mesmo tamanho por registro, e 180 dias são 864 TB antes de compressão colunar ou metadados extras. Se um teste de carga suportar 5 mil eventos/s por partição do log, o pico precisa de aproximadamente 149 partições; comece perto de 300 para margem e verifique limites de bytes e consumidores. Reter 72 horas de chaves de dedupe de 32 bytes custa sozinho 768 GB antes do overhead do armazenamento de estado.
+
+      ```text
+      Web / mobile SDK -> regional collectors -> durable partitioned log
+                                                   -> consent/schema validator
+                                                        |-> quarantine + reasons
+                                                        |-> accepted raw archive
+                                                        -> dedupe -> curated events
+      Schema registry + tracking plans ------------------------^
+      Curated events -> session recomputation -> versioned session tables
+      Client counters + collector manifests -> completeness accounting
+      ```
+
+      O SDK cria um ID aleatório de evento uma vez, persiste-o com o payload em uma fila limitada e o reutiliza em cada tentativa. IDs de lote identificam tentativas de transporte, não eventos analíticos. Uploads usam compressão, limites de bytes, backoff exponencial com jitter e confirmações por evento ou por lote completo sem ambiguidade. O coletor confirma apenas após replicação durável do log. Encerramentos do navegador e filas mobile cheias ainda podem perder eventos; a remoção da fila segue prioridades declaradas e incrementa contadores de perda. Eu nunca prometeria coleta exatamente uma vez a partir de um cliente offline.
+
+      O envelope contém ID do evento, ID de instalação, token autenticado opcional, tipo do evento, versão do schema, versão do SDK/app, sequência do cliente, tempo do evento no dispositivo, tempo de envio, tempo de ingestão no servidor, versão do consentimento e probabilidade de amostragem. O plano de instrumentação nomeia responsável, finalidade, propriedades permitidas, classificação de campos sensíveis, orçamento de payload e classe de retenção. CI valida payloads representativos e impede mudanças incompatíveis sob uma versão existente. Novos campos obrigatórios ou mudanças de significado exigem nova versão. O servidor aceita versões antigas suportadas por seis meses e as normaliza em um modelo canônico sem inventar valores indisponíveis.
+
+      Verificações de consentimento e propriedades proibidas precedem a retenção analítica. Eventos válidos segundo o schema e falhas têm caminhos separados; schema ausente é distinguido de payload malformado. Mantenha schemas publicados em cache local, coloque versões não resolvidas em quarentena com retenção limitada e alerte o responsável pelo lançamento. Não aceite silenciosamente JSON arbitrário durante uma indisponibilidade do registro. Eventos brutos aceitos são particionados por data de ingestão para replay, eventos tratados por data efetiva do evento e quarentena por data da falha e schema. A quarentena tem acesso restrito e as mesmas regras de privacidade dos demais armazenamentos de payloads.
+
+      A deduplicação usa ID de evento, com horizonte de estado de quatro dias cobrindo atrasos de 72 horas mais margem. A reconciliação diária deduplica partições afetadas contra IDs canônicos, tratando reenvios mais longos dentro da retenção bruta; replays mais antigos exigem entradas retidas explícitas e nunca ignoram filtros de exclusão. Payloads conflitantes para o mesmo ID vão para quarentena. Preserve timestamps originais, estime o desvio de relógio com observações de envio/recebimento quando defensável e sinalize desvios excessivos. Um relógio não confiável usa uma alternativa documentada de tempo de ingestão e um indicador de qualidade, em vez de apresentar silenciosamente o tempo inferido como exato.
+
+      O cálculo de sessões ordena a atividade aceita de cada instalação pelo tempo efetivo do evento, com ID do evento como desempate determinístico. Um intervalo maior que 30 minutos inicia uma sessão. Leia datas adjacentes para que a meia-noite não divida atividade contínua. Chegadas atrasadas podem unir duas sessões; recalcule o intervalo da identidade afetada até os primeiros limites estáveis de inatividade em ambos os lados, invalide linhas antigas de sessão e publique uma nova revisão. IDs de sessão são derivados do primeiro evento, então consumidores precisam tratar IDs substituídos. Publique sessões diárias provisórias e finalize após 72 horas mais margem de processamento; revise explicitamente correções posteriores excepcionais.
+
+      Monitore p99 de atualização online contra cinco minutos, idade da fila, confirmações duráveis, lag de validação, taxa de quarentena, taxa de duplicatas, desvio de relógio e lacunas de sequência por versão do SDK. Reconcilie cada lote aceito em resultados válidos únicos, duplicados, em quarentena ou rejeitados por política. Contadores de clientes revelam provável perda antes do coletor, mas não comprovam eventos que nunca saíram de um dispositivo. Responsáveis recebem alertas sobre tipos críticos ausentes e picos de validação. O reparo de quarentena preserva IDs e registra a proveniência do reparo; backfills escrevem uma revisão separada antes da promoção.
+
+      A 4,8 TB/dia, restam apenas 0,2 TB/dia de margem média de transmissão. Aplique orçamentos de tamanho de propriedades, agregue diagnósticos ruidosos no dispositivo e amostre somente classes aprovadas de eventos com probabilidades registradas. Contagens ponderadas não restauram sessões exatas, então âncoras de sessão não são amostradas. Limites de taxa isolam instrumentação descontrolada por responsável. Eu testaria reenvios offline, SDKs de seis meses atrás, junções de sessões na meia-noite e uma indisponibilidade de schema antes de integrar todas as equipes. Maior durabilidade no cliente consome bateria e armazenamento; o contrato de entrega deve expor esse trade-off em vez de esconder perdas.
+
+  design.gdpr-deletion:
+    title: Exclusão auditável em todo o ambiente de dados
+    prompt: |
+      Projete uma plataforma de exclusão de usuários para 300 milhões de contas e 20.000 solicitações verificadas de exclusão/dia, com rajadas ocasionais de 10x. Dados pessoais estão distribuídos em 150 tópicos Kafka com retenção de sete dias, um lakehouse Delta de 5 PB com 4.000 tabelas, dois warehouses e features de ML online/offline. A organização também tem backups diários retidos por 90 dias e exportações downstream sob responsabilidade de outras equipes. Para este exercício, a área de Privacidade definiu um prazo obrigatório específico por solicitação, nunca superior a 30 dias após o recebimento; não assuma que 30 dias é uma regra legal universal. Bloqueie o acesso comum em até 24 horas e produza evidências auditáveis de conclusão. Alguns registros regulados têm retenção legal aprovada. Os backups existentes não têm chaves de criptografia por usuário.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça escopo de identidade, exceções aprovadas, tratamento de backups e o que conta como conclusão verificada.
+
+      **Aborde:**
+      - descoberta, resolução de identidade, linhagem e plano de controle de exclusão;
+      - supressão imediata versus remoção física em logs e armazenamento analítico;
+      - cobertura de warehouses, features de ML, exportações, snapshots e backups;
+      - novas tentativas, comprovação, escalonamento por prazo e prevenção de restauração dos dados excluídos;
+      - custo de exclusão, controles de acesso, retenções legais e testes de restauração.
+    rubric:
+      - Dimensiona 20 mil solicitações/dia, rajadas de 10x, distribuição de tarefas por armazenamento e amplificação de reescrita sem propor uma leitura de 5 PB por usuário.
+      - Resolve aliases de contas e gerações de identidade contra um inventário com responsáveis de todos os armazenamentos e exportações.
+      - Usa uma máquina de estados durável de solicitações/tarefas com chaves de idempotência, prazos específicos, novas tentativas e escalonamento.
+      - Bloqueia acesso comum em até 24 horas e impede ingestão, replay e restauração de ressuscitarem dados excluídos.
+      - Explica por que tombstones do Kafka se aplicam a chaves correspondentes e por que compactação não garante exclusão física imediata.
+      - Separa exclusão lógica no Delta de reescrita de arquivos, retenção de time travel, VACUUM e limpeza de versões de objetos.
+      - Cobre cópias de recuperação dos warehouses, features online/offline, datasets de treinamento, caches e confirmações de exportações downstream.
+      - Identifica o conflito dos backups de 90 dias e especifica uma política aprovada que impeça seu uso ou uma mudança concreta de retenção/purge.
+      - Registra evidências de conclusão e verificação específicas por armazenamento, mantendo dados pessoais fora dos logs gerais de auditoria.
+      - Trata retenções legais como exceções restritas e delimitadas, com responsáveis e expiração, em vez de declarar todas as solicitações totalmente apagadas.
+      - Monitora idade da exclusão, margem até o prazo, lacunas de cobertura, falhas de adaptadores e testa recuperação com supressão reaplicada.
+    reference: |
+      Eu pediria à área de Privacidade o prazo e o escopo exatos de cada solicitação verificada, identificaria quais retenções legais se aplicam e decidiria se a retenção inacessível de backups é uma exceção aprovada ou se a destruição física é obrigatória. Vou assumir que o acesso comum deve parar em até 24 horas e que todos os sistemas ativos devem concluir antes do prazo atribuído. Um backup de 90 dias não pode atender a uma exigência de purge físico em 30 dias sem mudanças. Esse conflito é um requisito de implementação a resolver, não um detalhe a esconder em um e-mail de conclusão.
+
+      Vinte mil solicitações/dia são apenas 0,23/s, ou 2,3/s em um dia com 10x sustentado. Porém, criar cegamente uma tarefa para cada solicitação e cada uma das 4.000 tabelas resulta em 80 milhões de tarefas de tabela/dia. Ler 5 PB por solicitação é inviável. Construa um inventário de dados pessoais com responsáveis e um índice de titular para ativos/partições durante a ingestão; depois agrupe solicitações por tabela e arquivo afetados. Se 1% do lake precisar ser reescrito diariamente, são 50 TB/dia antes da amplificação de leitura/escrita; meça essa fração e reserve capacidade para rajadas e novas tentativas.
+
+      ```text
+      Verified request -> identity resolver -> suppression registry
+                                -> durable deletion workflow
+      Asset inventory + lineage -> store adapters
+                                    |-> Kafka / raw archives
+                                    |-> Delta / warehouses / exports
+                                    |-> online features / training data / caches
+                                    |-> backups / object versions
+      Adapter receipts + verification -> restricted evidence ledger -> status API
+      Restore / replay gate <---------------- suppression registry
+      ```
+
+      Uma solicitação tem ID aleatório, token protegido do titular, geração de identidade, horário de recebimento, prazo, escopo, versão da política e estado. A resolução de identidade captura aliases históricos de conta, dispositivo e perfil antes de os mapeamentos desaparecerem. Uma tarefa tem chave por solicitação, ativo e geração de exclusão; registra tentativas, marco de progresso na origem, horário de remoção lógica, evidências de remoção física, verificação e exceções. Os estados distinguem pendente, suprimido, em purge, em verificação, concluído, exceção e falha. A conclusão exige todas as confirmações e verificações obrigatórias contra um inventário versionado de ativos, não apenas uma contagem de chamadas de API bem-sucedidas.
+
+      Primeiro publique a supressão e invalide caches de consulta. Ingestão e replay a verificam antes de confirmar registros pessoais. Cada adaptador registra um marco de progresso, remove dados existentes correspondentes e verifica escritas posteriores ao marco; isso trata um produtor que leu antes da supressão, mas confirmou depois. O serviço de supressão usa um registro durável replicado, com tokens derivados por chave e restritos, retidos apenas conforme aprovado para impedir restauração dos dados. Um cliente que retorna recebe uma nova geração de identidade; uma solicitação antiga de exclusão não pode reviver o histórico antigo nem apagar acidentalmente uma nova conta autorizada separadamente.
+
+      Tópicos de eventos Kafka com chave por ID de evento não podem apagar todos os eventos de um usuário com um único tombstone por usuário. A retenção de sete dias limita a permanência normal, mas rotação de segmentos, atraso de exclusão, réplicas e cópias em armazenamento por camadas exigem verificação. A supressão impede uso downstream nesse intervalo. Tópicos de estado compactados com chave por usuário recebem tombstones correspondentes, com consumidores monitorados para não perderem marcadores de exclusão. Elegibilidade para compactação não prova que bytes desapareceram. Um tópico cuja retenção não consegue cumprir o prazo precisa de substituição explícita por uma versão sem os dados excluídos ou outro caminho aprovado de purge, não de uma promessa de que o processo de limpeza eventualmente terminará.
+
+      No Delta, exclusões em lote identificam arquivos afetados usando o índice. Com deletion vectors, a exclusão lógica pode deixar payloads em arquivos atuais; execute `REORG TABLE ... APPLY (PURGE)` e depois `VACUUM` após o intervalo aplicável de retenção segura. Acompanhe arquivos reescritos e verifique separadamente a remoção de objetos obsoletos, versões e réplicas. Coordene com leitores de longa duração em vez de definir retenção zero. Warehouses precisam de tratamento equivalente de cópias de recuperação e exportações. Remova chaves de features online, linhas offline, vetores em cache e extrações de treinamento; encaminhe modelos que possam conter informação pessoal a uma política explícita de avaliação e retreinamento, em vez de afirmar que excluir features faz um modelo esquecer automaticamente.
+
+      Backups existentes não têm uma chave por usuário para destruir. Se Privacidade aprovar impedir o uso dos dados de backup até a expiração programada, aplique credenciais isoladas, acesso exclusivo para restauração e supressão/exclusão obrigatória antes de um ambiente restaurado poder atender tráfego; registre a exceção e a expiração honestamente. Se purge físico for obrigatório até o prazo, substitua conjuntos de backup afetados por backups verificados sem os dados excluídos e destrua todas as cópias antigas, ou reduza e aplique a retenção antes de prometer a garantia. Destruir uma chave compartilhada apagaria usuários não relacionados e não é uma solução seletiva. Retenções legais preservam apenas registros delimitados, com acesso restrito separado e datas de revisão.
+
+      Evidências incluem versão do adaptador, ativos cobertos, marcos de processamento, commits de tabelas, manifestos de arquivos removidos, destinação dos backups e contagens de verificação. Logs comuns não contêm identificadores brutos. Verificações independentes inspecionam buscas pelo titular e inventários selecionados de armazenamento; as evidências comprovam execução sobre o inventário conhecido, não ausência absoluta em cópias desconhecidas. Reconcilie o inventário com ativos reais do catálogo e bloqueie a integração de armazenamentos sem responsável por exclusão. Alerte para supressão se aproximando de 24 horas, adaptadores com falha, exportações sem confirmação e margem até o prazo inferior a sete dias. Novas tentativas são idempotentes, uma indisponibilidade retoma tarefas inacabadas e testes de restauração incluem deliberadamente usuários excluídos. Eu primeiro comprovaria uma exclusão de ponta a ponta com escrita concorrente e restauração de backup; depois mediria o custo de reescrita antes de ampliar a cobertura.
+
+  design.batch-orchestration:
+    title: Operação de dois mil jobs diários dependentes
+    prompt: |
+      Projete uma plataforma batch diária que executa 2.000 jobs dependentes em 80 equipes. As fontes entregam 40 TB/dia entre 00:00 e 03:00 UTC. A maioria dos jobs leva em média 12 minutos de execução usando um slot padrão de worker, mas a cadeia mais longa de dependências leva três horas. Trezentas saídas críticas devem estar prontas até as 07:00 UTC em pelo menos 99,5% dos dias; as demais têm prazo até o meio-dia. A plataforma tem 160 slots padrão de workers e quotas separadas de consultas ao warehouse. Falhas transitórias afetam 3% das tentativas. Equipes pedem regularmente backfills de 90 dias, e alguns jobs consomem a saída do dia anterior. Use Airflow ou Dagster como orquestrador; o processamento já roda em serviços externos de Spark e SQL.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça intervalos de dados, completude das fontes, dependências críticas e responsáveis antes de agendar jobs.
+
+      **Aborde:**
+      - modelagem de dependências, agendamento orientado a dados e admissão pelo caminho crítico;
+      - estado durável da orquestração, novas tentativas, publicação idempotente e recuperação de jobs externos;
+      - reexecuções específicas por partição e backfills limitados;
+      - previsão de prazos, alertas, escalonamento e responsabilidade das equipes;
+      - confiabilidade do scheduler, pools de recursos, segredos e controles de custo.
+    rubric:
+      - Calcula 400 slot-horas/dia de base, overhead de novas tentativas e a diferença entre capacidade e o caminho crítico de três horas.
+      - Modela dependências por job e partição de dados, incluindo ligações com o dia anterior e manifestos de completude das fontes.
+      - Separa estado do scheduler/controle da execução externa em Spark/SQL e usa metadados duráveis de alta disponibilidade.
+      - Usa eventos de dados prontos ou sensores com validação de partição, em vez de tratar horário ou chegada de arquivo como completude.
+      - Aplica novas tentativas limitadas com jitter a falhas transitórias e falha rapidamente em erros de contrato ou código determinísticos.
+      - Torna reexecuções idempotentes por meio de entradas fixadas, saídas em staging, publicação atômica e bloqueio de concorrência por versão.
+      - Reconecta a jobs externos após confirmações perdidas e evita submissões ou publicações duplicadas.
+      - Aplica pools de workers e warehouse, prioriza dependências críticas e preserva capacidade para o trabalho diário.
+      - Planeja backfills de 90 dias pelo conjunto completo de dependências, com concorrência limitada e ordem correta para jobs com estado.
+      - Prevê atrasos das 07:00 pela duração restante do caminho crítico e encaminha um incidente acionável ao responsável e substituto.
+      - Define sucesso diário de 99,5%, monitora saúde do scheduler/filas e custo e testa failover e recuperação de backfill.
+    reference: |
+      Eu esclareceria se o objetivo de 99,5% significa que toda saída crítica está pronta em um dia bem-sucedido, se atrasos das fontes contam contra ele e quais transformações exigem o estado de ontem. Vou assumir que todas as 300 saídas críticas devem estar completas e validadas até as 07:00 UTC, incluindo atrasos upstream. Cada job declara responsável, substituto, partições de entrada, contrato de saída, classe de recurso e nível de prazo. O intervalo diário é um dia de calendário UTC, independentemente de quando sua execução realmente ocorre.
+
+      Dois mil jobs vezes 12 minutos equivalem a 400 slot-horas padrão/dia. Com 160 slots, o limite inferior ideal é 2,5 horas, ignorando barreiras de dependência e quotas do warehouse. Uma probabilidade independente de falha transitória de 3% adiciona aproximadamente 3,1% de tentativas esperadas com repetições ilimitadas; tentativas limitadas, backoff e assimetria exigem margem adicional. Da chegada final das fontes às 03:00 até as 07:00, uma cadeia de três horas deixa uma hora de folga. Mais workers não encurtam uma cadeia sequencial, então eu priorizaria suas entradas upstream e mediria percentis de duração antes de assumir o SLA.
+
+      ```text
+      Source deliveries -> partition completeness manifests -> asset events
+                                                                |
+      Versioned job contracts -> Airflow scheduler <-> metadata database
+                                      -> resource pools -> Spark / SQL services
+                                      <- external job handles / completion
+                                      -> output checks -> publication manifests
+      Runtime history + dependency graph -> deadline predictor -> owner alerts
+      Backfill planner -----------------> isolated low-priority runs
+      ```
+
+      Os metadados do job identificam digest do código, entradas, mapeamento de partições, ativo de saída, demanda de recursos, timeout, política de novas tentativas e rota de plantão. Uma execução lógica é identificada por job, intervalo de dados e revisão desejada da saída; tentativas são registros separados. Cada tentativa armazena manifestos imutáveis de entrada, ID da execução externa, início/fim, status e versão de saída. O grafo considera partições: o saldo de ontem alimentando o saldo de hoje é uma ligação entre partições datadas, não um ciclo inexplicado em um DAG do mesmo dia. Valide ciclos no grafo e responsáveis ausentes antes da implantação.
+
+      Eu usaria Airflow para despachar trabalho e manteria datasets grandes em armazenamento externo, passando apenas identificadores e manifestos pelos metadados de orquestração. Produtores das fontes publicam marcadores de completude depois que arquivos esperados e checksums estão presentes. Eventos de ativos despertam fluxos elegíveis, mas as tarefas ainda verificam se todas as partições e versões obrigatórias estão prontas; uma notificação de atualização sozinha não comprova completude. A espera usa sensores adiáveis ou um mecanismo equivalente que economize recursos. Uma reconciliação periódica encontra eventos perdidos e dispara exatamente o trabalho lógico ausente.
+
+      Uma tarefa lê versões fixadas de entrada e escreve em um local de staging específico da tentativa. A validação precede um commit atômico de tabela ou um manifesto de publicação atualizado por compare-and-swap. Uma concessão temporária com geração de bloqueio impede que uma tentativa antiga publique depois de uma reexecução mais nova vencer. Se a saída for confirmada, mas a confirmação se perder, a nova tentativa procura a revisão de saída desejada e retorna sucesso, em vez de acrescentar dados novamente. Para submissão externa de Spark ou SQL, persista um token determinístico de execução, use idempotência de submissão quando suportada e, caso contrário, consulte execuções existentes por esse token antes de submeter. Uma submissão não resolvida permanece em reconciliação, em vez de iniciar outro job cegamente.
+
+      Erros transitórios de capacidade e rede recebem três tentativas limitadas com backoff exponencial e jitter. Schemas inválidos e erros determinísticos de código falham imediatamente para a equipe responsável. Timeouts consideram o prazo restante; repetir uma tarefa conhecida de duas horas às 06:30 não salva as 07:00. Reserve, inicialmente, 120 dos 160 slots para o trabalho diário atual e permita até 40 para backfills, recuperando capacidade ociosa quando seguro. A concorrência do warehouse tem seu próprio pool, então um slot Spark livre não implica permissão para lançar uma consulta SQL cara. Prioridades se propagam aos ancestrais de saídas críticas.
+
+      Um backfill completo de 90 dias representa 180.000 execuções lógicas e aproximadamente 36.000 slot-horas. Com 40 slots, a duração ideal é 900 horas, ou 37,5 dias; concluir mais rápido exige capacidade adicional ou escopo menor. O planejador calcula o conjunto completo de dependências downstream afetadas e fixa código e entradas históricos. Datas independentes rodam em paralelo, enquanto jobs com estado cumulativo processam datas em ordem a partir de um estado inicial validado. Backfills escrevem uma nova revisão, validam cobertura de partições e depois promovem um conjunto consistente de saídas. Eles não podem sobrescrever partições ativas concorrentemente sem o controle de versão da publicação.
+
+      Monitore atraso de fontes, idade da fila, percentis de duração, heartbeat do scheduler, latência do banco de metadados, novas tentativas, custo de processamento e atualização das publicações. Um previsor de prazo combina p95 de duração do caminho crítico restante com esperas por recursos e aciona o plantão quando a folga cai abaixo de 30 minutos. Um incidente de causa raiz lista saídas críticas bloqueadas e chega ao responsável pela fonte e aos responsáveis dos consumidores afetados, evitando centenas de alertas downstream. Mostre os últimos dados bem-sucedidos com seu intervalo, em vez de marcar uma execução incompleta como saudável. Defina o numerador do SLO como dias em que todas as saídas críticas passam pela publicação até as 07:00, sobre os dias de calendário elegíveis.
+
+      Schedulers de alta disponibilidade e um banco de metadados com backup recuperam o estado da orquestração; jobs externos podem continuar durante o failover, então a recuperação reconcilia seus identificadores antes de reenviar. Mantenha segredos em conexões gerenciadas e restrinja direitos de publicação por equipe. Eu reproduziria um dia com fonte atrasada, encerraria um scheduler após submissão externa e executaria um backfill concorrente contra a cadeia crítica. Isolar recursos sacrifica alguma utilização, mas torna o prazo defensável e permite reexecuções seguras sem depender da memória de um operador.
+
+  design.warehouse-migration:
+    title: Migração de warehouse para lakehouse na nuvem sem indisponibilidade
+    prompt: |
+      Projete uma migração de um warehouse Hive/Hadoop on-premises para um lakehouse Iceberg ou Delta na nuvem. A origem contém 3 PB de dados lógicos em 12.000 tabelas, cresce 30 TB/dia e atende 4.000 pipelines agendados e 20.000 consultas analíticas/dia. Há um link dedicado de 40 Gbit/s, assumindo apenas 60% de utilização sustentada. Conclua a migração em seis meses. Os consumidores devem manter nomes de tabelas funcionais e leituras ininterruptas; a defasagem de dados críticos deve permanecer abaixo de duas horas. Os produtores da origem continuam durante a migração, incluindo sobrescritas de partições e exclusões. Você pode manter novas escritas em buffer brevemente em um ponto de corte acordado. Limite a sobreposição a oito semanas por onda de migração e explique o custo da operação dupla.
+
+      Faça perguntas de esclarecimento primeiro. Esclareça responsabilidade pelas escritas, compatibilidade de consultas, suporte a snapshots, atraso aceitável no cutover e requisitos de rollback.
+
+      **Aborde:**
+      - inventário, ondas por dependência, compatibilidade e roteamento de consumidores;
+      - cópia histórica consistente mais mudanças e exclusões contínuas;
+      - processamento em paralelo e reconciliação com os mesmos limites de entrada;
+      - cutover de leitura, transferência controlada de autoridade de escrita, rollback e desativação;
+      - paridade de segurança, largura de banda, custo de nuvem, atualização e recuperação de falhas.
+    rubric:
+      - Calcula largura de banda efetiva de 3 GB/s, aproximadamente 259 TB/dia e um limite inferior de recuperação do atraso incluindo crescimento de 30 TB/dia.
+      - Inventaria 12 mil tabelas e dependências de consumidores/produtores e planeja ondas limitadas dentro de seis meses.
+      - Estabelece snapshots consistentes da origem e um marco durável de mudanças que inclui sobrescritas, exclusões e mudanças de schema.
+      - Usa manifestos idempotentes de cópia e gerações ordenadas de partições para que cópias antigas não sobrescrevam mudanças mais novas.
+      - Distingue movimentação física de dados de mudança de metadados ou formato de tabela e testa compatibilidade de leitores/produtores.
+      - Executa jobs representativos nos dois ambientes com versões de entrada correspondentes e reconcilia contagens, nulos, chaves, checksums e totais de negócio.
+      - Preserva nomes dos consumidores por uma abstração de roteamento/catálogo e valida consistência de snapshots entre tabelas.
+      - Condiciona o cutover de leitura à paridade e defasagem abaixo de duas horas e deixa leitores em andamento terminarem com segurança.
+      - Bloqueia produtores antigos e troca a autoridade em um marco registrado sem escritas duplas independentes e descontroladas.
+      - Define rollback antes e depois da transferência de escrita, incluindo replicação de novas mudanças da nuvem antes de voltar ao ambiente on-premises.
+      - Orça transferência, duplicação de armazenamento/processamento, paridade de segurança, prazos das ondas e desativação baseada em evidências.
+    reference: |
+      Eu esclareceria se ausência de indisponibilidade se aplica apenas a leituras, por quanto tempo novas escritas podem ficar em buffer, quais consumidores usam caminhos HDFS diretamente e se todos os produtores de partições podem publicar metadados de commit. Vou assumir que leituras permanecem disponíveis durante todo o processo e que o limite de duas horas de defasagem também se aplica na transferência. Todas as escritas devem passar por um ponto controlável de publicação antes de sua tabela migrar. Consumidores de caminhos diretos e recursos Hive não suportados são bloqueios explícitos dessa onda, não surpresas deixadas para a noite do cutover.
+
+      Quarenta Gbit/s são 5 GB/s; com 60% de utilização, temos 3 GB/s, cerca de 259 TB/dia em unidades decimais. Uma cópia estática de 3 PB leva aproximadamente 11,6 dias. Após reservar 30 TB/dia para novos dados, a redução ideal do backlog é 229 TB/dia, ou aproximadamente 13,1 dias para o histórico. Isso exclui novas tentativas, metadados, validação, reescritas e tráfego concorrente. Seis meses adicionam aproximadamente 5,4 PB com 180 dias de crescimento, então o ambiente final pode se aproximar de 8,4 PB sem retenção. Capacidade de rede sozinha não é o plano de seis meses.
+
+      ```text
+      Hive/HDFS -> consistent file manifests -> copy workers -> cloud staging
+      Writer commit journal ------------------> ordered applier -> Iceberg tables
+      Source jobs ----------------------------> shadow cloud jobs
+                           matching boundaries -> reconciliation ledger
+      Consumers -> stable query/catalog gateway -> source or cloud routing epoch
+      Wave controller -> read promotion -> fenced writer handoff -> retirement
+      ```
+
+      Inventarie responsável, tamanho, esquema de partições, formatos, modos de escrita, retenção, dependências, ACLs e planos representativos de consultas de cada tabela. Agrupe produtores e consumidores fortemente acoplados em ondas, começando com uma tabela somente de acréscimo, uma tabela de partições mutáveis e uma carga SQL difícil. Acompanhe estados de descoberta, cópia, sincronização, validação, promoção de leitura, promoção de escrita e desativação. Uma linha do manifesto contém tabela, partição, geração da origem, caminho do arquivo, tamanho, checksum, versão do schema e commit de destino. Uma época de roteamento mapeia um grupo consistente de consumidores para suas versões de datasets de origem ou destino.
+
+      Estabeleça um marco na origem usando snapshot HDFS ou manifesto imutável de arquivos mantido pelo produtor e coordenado com o metastore. Inicie o registro de commits antes desse marco. Uma listagem de diretório feita durante sobrescritas não é um snapshot consistente. O registro contém substituições confirmadas de partições, partições removidas, arquivos adicionados e mudanças de schema com gerações monotônicas. Onde não existir esse registro, exija manifestos dos produtores ou bloqueie temporariamente a publicação enquanto cria uma base; reler horários de modificação não comprova completude de exclusões. Preserve arquivos do snapshot até a conclusão da cópia e verificação.
+
+      Copie arquivos para caminhos na nuvem pertencentes ao destino, com checksums e status retomável por arquivo. Construa metadados de tabela no destino apenas para gerações completas e depois aplique entradas posteriores do registro em ordem. Uma substituição atualiza atomicamente toda a partição afetada; uma exclusão é uma operação explícita. Compare a geração antes da publicação para que uma tentativa antiga de cópia em massa não substitua dados mais novos. Escolha Iceberg e teste as combinações exatas de mecanismo e catálogo. Procedimentos de conversão de metadados são úteis para arquivos existentes compatíveis, mas não movem bytes do HDFS para armazenamento na nuvem. Reescreva codificações não suportadas e teste explicitamente decimais, timestamps, valores nulos de partição, UDFs e comportamento de permissões.
+
+      Execute transformações selecionadas de produção nos dois ambientes com marcos fixados de entrada da origem e snapshots equivalentes no destino. Desative notificações, exportações e outros efeitos externos nos jobs de sombra. Reconcilie contagens de linhas, unicidade de chaves, contagens de nulos e hashes canônicos de linhas de cada partição copiada, além de totais monetários exatos e agregações importantes de negócio. Checksums de arquivos verificam cópias de bytes; normalização canônica de linhas trata reescritas de formato. Comparações de ponto flutuante usam tolerâncias absolutas e relativas acordadas. Divergências são classificadas em dados ausentes, diferenças semânticas ou mudanças esperadas aprovadas pelo responsável. Apenas contagens de linhas iguais nunca autorizam promoção.
+
+      Eu exigiria sete execuções diárias consecutivas sem diferenças críticas inexplicadas, defasagem do destino abaixo de duas horas e p95 de consultas críticas no máximo 20% pior que a referência antes da promoção de leitura. Um gateway estável ou views de compatibilidade preservam nomes e primeiro roteiam um grupo canário. Consultas fixam a época de roteamento para que uma única instrução não misture tabelas de origem e destino no meio da execução. Tabelas relacionadas usam um manifesto de publicação validado porque snapshots individuais não são automaticamente uma transação entre tabelas. Consultas existentes na origem terminam enquanto novas consultas usam a época selecionada do destino.
+
+      Mantenha o produtor on-premises como autoridade durante a migração de leitura. Para transferir a escrita, bloqueie sua publicação, armazene novas entradas em buffer durável, registre a geração final da origem, espere a sincronização do destino e troque uma época de autoridade com concessão temporária para o produtor na nuvem. Leitores continuam no último snapshot completo enquanto a fila limitada é processada. Se isso ameaçar a defasagem de duas horas, aborte antes da transferência. Antes de começarem as escritas na nuvem, rollback é uma mudança de roteamento para a origem ainda atualizada. Depois disso, rollback exige replicação reversa de cada commit da nuvem para uma representação compatível na origem, seguida de outra transferência com bloqueio de produtores. Sem esse caminho comprovado, use recuperação adiante em vez de prometer rollback instantâneo.
+
+      Orce bytes copiados multiplicados pelas tarifas de transferência, PB-mês duplicados, slot-horas dos jobs de sombra, requisições de objetos, leituras de validação e esforço de suporte. Separe reescritas de transformações da movimentação de armazenamento quando possível e limite a sobreposição de cada onda a oito semanas. Monitore backlog de cópia, lag do registro, gerações ausentes, erros de consultas, gasto na nuvem e paridade de políticas. Uma queda do link retoma manifestos; uma indisponibilidade do catálogo congela a promoção. Desative cópias da origem apenas após a janela de rollback, aprovação dos responsáveis, verificações de retenção e comprovação de que nenhum consumidor ativo ainda é roteado para lá. Eu ensaiaria uma nova tentativa após perda de transferência e uma falha na transferência de escrita antes de ampliar a primeira onda.

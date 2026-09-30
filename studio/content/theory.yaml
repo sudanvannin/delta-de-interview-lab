@@ -576,3 +576,198 @@ decks:
         answer: 1
         explain: |
           Backoff exponencial limitado reduz pressao sobre a API e jitter evita que muitos workers repitam juntos; idempotencia torna as tentativas seguras. Um deadline ou SLA com alerta impede que retries infinitos escondam atraso ou indisponibilidade.
+
+  - id: aws
+    title: AWS para dados
+    questions:
+      - id: aws.q01
+        q: |
+          A data engineer successfully uploads an object to Amazon S3 and immediately issues a GET and a LIST for its key. Which statement is correct?
+        options: ["S3 provides strong read-after-write consistency for PUT and DELETE operations, including new objects and overwrites, in all AWS Regions.", "The GET is eventually consistent, so the application must sleep before reading the object.", "Only new keys are strongly consistent; overwrites require versioning to be visible.", "LIST can lag indefinitely even after a successful PUT, so the key must be stored in a separate database."]
+        answer: 0
+        explain: |
+          O S3 oferece consistência forte de leitura após gravação para PUT e DELETE, inclusive para novos objetos, sobrescritas e operações LIST após uma resposta de sucesso. A pegadinha é aplicar o antigo modelo de consistência eventual ou supor que versionamento seja necessário para enxergar uma sobrescrita.
+
+      - id: aws.q02
+        q: |
+          A team stores objects that are accessed about once per month but must remain available with millisecond access when requested. Which S3 storage class is the best fit among these choices?
+        options: ["S3 Glacier Deep Archive, because it has the lowest storage price and millisecond reads.", "S3 Standard-IA, because it is designed for infrequently accessed data that still needs millisecond access.", "S3 One Zone-IA, because it is always more durable than S3 Standard-IA across Availability Zones.", "S3 Glacier Flexible Retrieval, because archived objects are immediately readable without a restore."]
+        answer: 1
+        explain: |
+          O S3 Standard-IA é voltado a objetos acessados com menor frequência, mas que ainda precisam de acesso em milissegundos. Glacier exige restauração antes da leitura, e One Zone-IA armazena os dados em uma única Availability Zone, portanto não é sempre mais durável que Standard-IA.
+
+      - id: aws.q03
+        q: |
+          A lake team wants objects older than 180 days to move automatically to S3 Glacier Deep Archive. Which mechanism should it configure?
+        options: ["An S3 bucket policy that changes the storage class during every GET.", "An Athena view that rewrites object metadata when a query runs.", "An S3 Lifecycle rule with a transition action based on object age.", "A Kinesis Data Firehose buffer hint that archives objects after delivery."]
+        answer: 2
+        explain: |
+          Uma regra do S3 Lifecycle pode executar uma ação de transição após um número de dias e mover objetos para outra classe, inclusive Glacier Deep Archive. Uma bucket policy controla acesso, e Athena ou Firehose não são mecanismos gerais para transições automáticas de objetos já armazenados.
+
+      - id: aws.q04
+        q: |
+          A workload produces a very high request rate for objects in an S3 data lake. Which design best uses S3 request scaling guidance?
+        options: ["Put every object in one prefix and rely on the bucket name to distribute requests.", "Use only sequential keys, because S3 request performance is independent of key prefixes.", "Add more Availability Zones to the bucket; S3 request limits are assigned per Availability Zone.", "When one prefix is a hot spot, distribute the workload across multiple prefixes so requests can scale in parallel."]
+        answer: 3
+        explain: |
+          O S3 escala o desempenho de requisições por prefixo particionado; distribuir uma carga muito concentrada entre vários prefixos permite paralelismo. A distribuição não é feita escolhendo Availability Zones do bucket, e o nome do bucket sozinho não substitui o desenho de prefixos.
+
+      - id: aws.q05
+        q: |
+          A company requires server-side encryption for S3 objects and wants a customer-managed key with key-policy control and KMS auditability. Which choice meets the requirement?
+        options: ["Use SSE-KMS with an AWS KMS key and grant the required KMS permissions.", "Use SSE-S3 and edit the S3 object ACL to make the encryption key customer-managed.", "Use S3 versioning; versions are encrypted with a key selected by the application.", "Use client-side encryption only; S3 cannot use KMS keys for server-side encryption."]
+        answer: 0
+        explain: |
+          SSE-KMS usa uma chave do AWS KMS para a criptografia no lado do servidor e permite controlar o uso por políticas da chave, IAM e recursos do KMS. SSE-S3 é a configuração padrão gerenciada pelo S3; ACLs e versionamento não transformam essa chave em uma chave gerenciada pelo cliente.
+
+      - id: aws.q06
+        q: |
+          What is the primary role of the AWS Glue Data Catalog and a Glue crawler in a lake architecture?
+        options: ["The crawler executes Spark transformations and the Catalog stores the transformed rows.", "The Data Catalog stores table metadata, while a crawler scans supported data sources to infer or update schemas and partitions.", "The Catalog is an object store that replaces S3, and crawlers copy every data file into it.", "The crawler grants end-user permissions, while the Catalog encrypts every S3 object with a separate key."]
+        answer: 1
+        explain: |
+          O Data Catalog é um repositório central de metadados, como localização, schema e partições; o crawler examina fontes suportadas e pode inferir ou atualizar esses metadados. Ele não substitui o S3, não armazena as linhas dos arquivos e não é o mecanismo principal de autorização do usuário.
+
+      - id: aws.q07
+        q: |
+          A scheduled AWS Glue job rereads the same S3 input files on every run. Which change can make supported S3 inputs incremental?
+        options: ["Add more DPUs; extra compute changes which files were previously processed.", "Run the crawler after every task; crawlers automatically deduplicate the job output.", "Enable Glue job bookmarks and use the job consistently so it persists input state between successful runs.", "Use an IAM policy with `s3:DeleteObject`; deleting old files is what bookmarks mean."]
+        answer: 2
+        explain: |
+          Job bookmarks persistem o estado de elementos do job e, para fontes S3 compatíveis, ajudam a identificar arquivos já processados e ler dados novos em execuções futuras. Aumentar DPUs ou executar crawler não cria estado incremental, e excluir objetos não é o significado de bookmark.
+
+      - id: aws.q08
+        q: |
+          In AWS Glue ETL terminology, what does one DPU represent according to the documented resource model?
+        options: ["One DPU is one vCPU and 4 GB of memory.", "One DPU is one EC2 instance, regardless of worker type.", "One DPU is a logical S3 partition and has no compute meaning.", "One DPU is equivalent to 4 vCPUs and 16 GB of memory."]
+        answer: 3
+        explain: |
+          No modelo documentado do Glue ETL, uma DPU equivale a 4 vCPUs e 16 GB de memória; DPUs medem os recursos de computação alocados e ajudam a calcular o custo. DPU não é sinônimo de uma instância EC2 nem de uma partição do S3.
+
+      - id: aws.q09
+        q: |
+          Under Athena's default SQL pricing model, which change usually reduces query cost?
+        options: ["Partition the data, use a columnar format, and select only needed columns so Athena scans fewer bytes.", "Add `ORDER BY` to every query; sorting makes Athena charge per returned row instead of scanned data.", "Store the data in S3 Standard-IA; Athena charges no scan fee for infrequent-access objects.", "Run the query from a larger Lambda function; Athena pricing is based on Lambda memory."]
+        answer: 0
+        explain: |
+          No modelo padrão, Athena cobra pela quantidade de dados escaneados; particionamento, formato colunar e projeção de colunas reduzem os bytes lidos. `ORDER BY` não troca a unidade de cobrança, a classe de armazenamento não elimina a cobrança de consulta e Lambda não define o preço de uma consulta SQL comum.
+
+      - id: aws.q10
+        q: |
+          A table has predictable date partitions and millions of partition values. Which statement correctly describes Athena partition pruning and partition projection?
+        options: ["A partition predicate makes Athena read every partition, while projection copies every partition into Glue.", "A predicate on the partition key can prune partitions; projection can calculate partition values from table properties and avoid a `GetPartitions` lookup for Athena.", "Partition projection works for Redshift Spectrum and EMR in exactly the same way and ignores the table's S3 layout.", "Projection removes the need for a partition predicate because Athena scans all projected values at no cost."]
+        answer: 1
+        explain: |
+          Um predicado na chave de partição permite ao Athena ignorar partições que não correspondem à consulta. Partition projection calcula valores e locais a partir das propriedades da tabela e pode evitar a chamada `GetPartitions`; ela é uma funcionalidade de consulta do Athena, não uma cópia de partições nem uma licença para omitir filtros.
+
+      - id: aws.q11
+        q: |
+          A team wants to turn raw CSV data in S3 into partitioned Parquet with Snappy compression using Athena SQL. Which feature is designed for this?
+        options: ["An IAM permission boundary attached to the Athena workgroup.", "An S3 bucket ACL combined with `MSCK REPAIR TABLE`.", "A `CREATE TABLE AS SELECT` (CTAS) query that writes the transformed result to S3.", "A CloudTrail data event that converts records after they are read."]
+        answer: 2
+        explain: |
+          CTAS permite extrair, transformar e carregar dados no S3 com uma consulta; pode criar a tabela, converter para Parquet com compressão Snappy e definir partições. ACL, CloudTrail e permission boundary controlam acesso ou auditoria, mas não executam essa transformação de dados.
+
+      - id: aws.q12
+        q: |
+          Which statement best distinguishes Amazon Redshift distribution keys from sort keys?
+        options: ["A distribution key encrypts rows, while a sort key chooses the KMS key for the table.", "A distribution key controls SQL result ordering, while a sort key chooses the cluster's Availability Zone.", "Both keys do the same thing: they replicate every row to every node.", "A distribution key influences which node slice stores a row and can reduce join movement; a sort key orders data on disk and can enable block skipping for filters."]
+        answer: 3
+        explain: |
+          A distribuição determina como as linhas são colocadas nos slices e uma boa chave de distribuição pode reduzir movimentação em joins. A sort key organiza os dados em disco, permitindo ao otimizador ignorar blocos fora do intervalo filtrado; nenhuma das duas é uma chave de criptografia ou de Availability Zone.
+
+      - id: aws.q13
+        q: |
+          A Redshift user must query Parquet files in S3 without first loading them into local Redshift tables. Which capability is intended for this use case?
+        options: ["Redshift Spectrum with external tables and an external schema.", "Redshift `VACUUM`, which imports files into the sorted region.", "Redshift Serverless snapshots, which expose every S3 object as a local table.", "Amazon S3 Lifecycle, which turns external files into Redshift blocks."]
+        answer: 0
+        explain: |
+          Redshift Spectrum usa tabelas externas para consultar dados estruturados ou semiestruturados diretamente no S3, sem carregá-los para tabelas locais. VACUUM reorganiza dados do Redshift, snapshots não transformam objetos em tabelas locais e Lifecycle gerencia o ciclo de vida no S3.
+
+      - id: aws.q14
+        q: |
+          A team wants an analytics endpoint without provisioning a long-lived Redshift cluster. Which Redshift Serverless concept should it use?
+        options: ["A Spectrum partition folder, which is the only Serverless compute resource.", "A Serverless workgroup associated with a namespace; AWS manages the compute resources for the endpoint.", "A Glue crawler configured as a Redshift node type.", "An S3 access point that automatically becomes a Redshift database."]
+        answer: 1
+        explain: |
+          No Redshift Serverless, um workgroup é o conjunto de recursos de computação disponível e está associado a um namespace; a AWS gerencia a infraestrutura do endpoint. Uma pasta Spectrum, crawler ou access point S3 não é um recurso de computação Serverless do Redshift.
+
+      - id: aws.q15
+        q: |
+          Which pairing correctly describes common Redshift data movement commands?
+        options: ["`COPY` exports query results to S3, while `UNLOAD` imports files from S3 into a table.", "`COPY` changes a table's sort key, while `UNLOAD` changes its distribution style.", "`COPY` loads data from a source such as S3 into Redshift, while `UNLOAD` writes query results to one or more files in S3.", "`COPY` and `UNLOAD` are KMS APIs that never read or write data."]
+        answer: 2
+        explain: |
+          `COPY` é o comando de carga, frequentemente lendo arquivos no S3 para tabelas Redshift; `UNLOAD` exporta o resultado de uma consulta para arquivos no S3, normalmente em paralelo. Eles não alteram diretamente chaves de ordenação ou distribuição e não são APIs do KMS.
+
+      - id: aws.q16
+        q: |
+          A long-running EMR cluster needs cheap, interruptible capacity for stateless Spark work. Which placement is generally the safest Spot choice?
+        options: ["Use Spot for the primary node only, because its termination cannot affect the cluster.", "Use Spot for core nodes that hold persistent HDFS data and keep all task nodes On-Demand.", "Use Spot for the application master on core capacity, because task nodes are never interrupted.", "Use Spot for task nodes, while keeping primary and usually core capacity On-Demand when their availability or data matters."]
+        answer: 3
+        explain: |
+          Task nodes processam dados, mas não mantêm dados persistentes no HDFS; se forem terminados, o impacto tende a ser limitado, o que os torna um bom alvo para Spot. O primary e os core nodes têm papéis mais críticos, então manter capacidade On-Demand reduz o risco de indisponibilidade ou perda de capacidade persistente.
+
+      - id: aws.q17
+        q: |
+          What is the main operational benefit of Amazon EMR Serverless for intermittent Spark or Hive jobs?
+        options: ["It automatically provisions, scales, and releases workers for jobs without requiring the team to configure and operate an EMR cluster.", "It is a replacement for S3 that stores the input data inside the driver process.", "It guarantees that every job runs on Spot Instances with no interruption risk.", "It requires a permanently running cluster so that all worker capacity is reserved."]
+        answer: 0
+        explain: |
+          O EMR Serverless fornece um runtime gerenciado, calcula e provisiona workers conforme o job, escala durante a execução e libera os recursos ao terminar. Ele não substitui o S3, não promete Spot sem interrupções e não exige um cluster permanente.
+
+      - id: aws.q18
+        q: |
+          In Amazon Kinesis Data Streams provisioned capacity mode, what throughput does one shard support under the documented shard model?
+        options: ["10 MB/s writes and 10 MB/s reads, with no record-count limit.", "Up to 1 MB/s and 1,000 records/s for writes, and up to 2 MB/s for reads.", "Exactly 1 GB/s for both reads and writes, regardless of shard count.", "2 MB/s writes and 1 MB/s reads, because reads are always the bottleneck."]
+        answer: 1
+        explain: |
+          Um shard suporta até 1 MB/s ou 1.000 registros por segundo na escrita e até 2 MB/s na leitura no modelo documentado. Portanto, aumentar consumidores não transforma um único shard em 10 MB/s de escrita; é preciso dimensionar ou alterar a capacidade do stream.
+
+      - id: aws.q19
+        q: |
+          A stream has unpredictable traffic and several consumers that need independent read throughput. Which combination is most appropriate?
+        options: ["Use provisioned mode with shared `GetRecords` throughput; it automatically scales shards and gives every consumer a private pipe.", "Use S3 Lifecycle with a Kinesis partition key; it provides streaming reads without shards.", "Consider on-demand capacity for unpredictable traffic and enhanced fan-out for consumers that need dedicated per-shard read throughput.", "Use enhanced fan-out only with Firehose; Kinesis Data Streams cannot register enhanced consumers."]
+        answer: 2
+        explain: |
+          O modo on-demand é adequado quando o tráfego é imprevisível porque o stream escala shards conforme o volume; enhanced fan-out fornece a cada consumidor registrado uma vazão dedicada de até 2 MB/s por shard, sem compartilhar o limite de leitura comum. Firehose é outro serviço, e enhanced fan-out pertence ao Kinesis Data Streams.
+
+      - id: aws.q20
+        q: |
+          A team needs a fully managed path that buffers streaming records and delivers them to S3 or Redshift without operating consumers, brokers, or delivery code. Which service is the best fit?
+        options: ["Kinesis Data Streams, because it is primarily a managed destination-delivery pipeline with no consumer application.", "Amazon MSK, because it is a serverless S3 delivery buffer and does not expose Kafka concepts.", "AWS Glue crawler, because crawlers continuously deliver records to every configured sink.", "Amazon Data Firehose, because it is managed for delivery to destinations such as S3 and Redshift and can also read from an existing Kinesis stream."]
+        answer: 3
+        explain: |
+          O Amazon Data Firehose é um serviço totalmente gerenciado para entregar dados em tempo real a destinos como S3 e Redshift, podendo usar um Kinesis Data Stream existente como origem. Kinesis Data Streams exige consumidores para processar os registros, MSK é Kafka gerenciado e crawler é descoberta de metadados, não entrega contínua.
+
+      - id: aws.q21
+        q: |
+          A conventional AWS Lambda function must run for 25 minutes in one synchronous invocation. What is the correct conclusion?
+        options: ["It exceeds the standard Lambda timeout limit of 900 seconds (15 minutes); the workload should be split or moved to a service suited to longer jobs.", "It is valid if the function has at least 1 GB of memory.", "It is valid only when the function is invoked from S3.", "Lambda has no timeout limit when the handler is written in Python."]
+        answer: 0
+        explain: |
+          Para uma função Lambda convencional, o timeout configurável vai de 1 a 900 segundos, ou 15 minutos; 25 minutos excedem esse limite. Memória, linguagem e origem da invocação não removem o limite padrão, então o trabalho deve ser dividido ou executado em outro serviço.
+
+      - id: aws.q22
+        q: |
+          Which choice best distinguishes AWS Step Functions from Amazon MWAA for a data workflow?
+        options: ["Step Functions is only for SQL, while MWAA is only for object storage.", "Step Functions is a serverless state-machine orchestrator for AWS services; MWAA provides managed Apache Airflow for Python DAGs and requires an environment to be deployed.", "MWAA is a Kinesis shard mode, while Step Functions is an S3 storage class.", "They are identical services with the same workflow definition format and operating model."]
+        answer: 1
+        explain: |
+          Step Functions coordena estados, ramificações, retries e serviços AWS como uma máquina de estados serverless. MWAA oferece Apache Airflow gerenciado, no qual as DAGs normalmente são escritas em Python, mas exige um ambiente MWAA provisionado e tem o modelo operacional do Airflow.
+
+      - id: aws.q23
+        q: |
+          A role has an IAM `Allow` for `s3:GetObject`, and Lake Formation grants the user access to selected rows and columns of a registered table. An AWS Organizations SCP explicitly denies `s3:GetObject`. What is the result?
+        options: ["The request succeeds because an identity-based Allow always overrides an SCP.", "The request succeeds because Lake Formation grants are evaluated after and cancel all IAM policy effects.", "The request is denied because an applicable explicit Deny overrides Allows; Lake Formation's row or column filtering does not cancel that deny.", "The request succeeds but returns all rows because an SCP cannot affect data-plane access."]
+        answer: 2
+        explain: |
+          Na avaliação de políticas do IAM, um explicit Deny aplicável prevalece sobre qualquer Allow, inclusive um Allow da role. Lake Formation pode aplicar permissões de tabela, linha, coluna ou célula por serviços integrados, mas não transforma um pedido já negado por uma política explícita em permitido.
+
+      - id: aws.q24
+        q: |
+          Which statement correctly combines AWS observability and cost-accounting behavior for a data platform?
+        options: ["CloudTrail records only application payloads, S3 GET and PUT requests are free, and tags appear in billing automatically.", "CloudTrail replaces IAM authorization, internet data transfer is always free, and cost allocation tags never need activation.", "CloudTrail data events are always enabled and free, same-Region S3 transfers are always charged, and any resource tag is automatically a billing dimension.", "CloudTrail management events record control-plane API activity while data events require configuration; S3 requests and applicable data transfer can incur charges, and user-defined cost allocation tags must be activated for billing reports."]
+        answer: 3
+        explain: |
+          CloudTrail registra atividade de API; management events cobrem operações de control plane por padrão, enquanto data events precisam ser configurados conforme o caso. O S3 cobra tipos de requisição e transferências aplicáveis, e tags definidas pelo usuário precisam ser ativadas no Billing and Cost Management para aparecerem como dimensões de alocação de custos.

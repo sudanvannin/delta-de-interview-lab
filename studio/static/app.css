@@ -220,6 +220,7 @@ select { padding-right: 26px; }
 .pi-kind.k-datacamp { color: var(--text); }
 .pi-kind.k-mock { color: var(--text); }
 .pi-kind.k-sparklab { color: var(--text); }
+.pi-kind.k-review { color: var(--accent); }
 .pi-title { font-weight: 500; }
 .pi-meta { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 3px; align-items: center; color: var(--muted); font-size: 12px; }
 .pi-right { display: flex; align-items: center; gap: 10px; white-space: nowrap; color: var(--muted); font: 400 12px var(--font-mono); }
@@ -551,6 +552,15 @@ svg.ext { width: 13px; height: 13px; color: var(--faint); flex: none; }
 .example .md pre { margin: 0; }
 .example-note { margin: 0; font-size: 13.5px; }
 .example-out { border-top: 1px solid var(--border); padding-top: 12px; }
+.return-bar { grid-column: 1 / -1; justify-self: start; position: sticky; top: 12px; z-index: 5; display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); color: var(--text); font-size: 13.5px; box-shadow: 0 6px 18px rgba(0, 0, 0, .35); }
+.return-bar:hover { border-color: var(--accent); }
+.return-bar svg { width: 16px; height: 16px; }
+.guide-inline-bar, .guide-inline-foot { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.guide-inline-bar { justify-content: space-between; margin-bottom: 14px; }
+.guide-inline-foot { margin-top: 18px; }
+.guide-inline-meta { font-size: 12.5px; }
+.guide-inline-title { font-size: 20px; margin: 4px 0 6px; }
+.guide-inline .guide-boxes { margin-top: 16px; }
 .guide-boxes { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px; }
 .guide-box { padding: 18px 20px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
 .guide-box h2 { font-size: 15px; margin: 0 0 8px; }
@@ -577,3 +587,37 @@ svg.ext { width: 13px; height: 13px; color: var(--faint); flex: none; }
 .ref-meta .free { color: var(--ok-text); }
 .ref-meta .lib-kind { min-width: 0; padding: 1px 6px; font-size: 11px; }
 .ref-where { margin-top: 4px; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+
+/* ------------------------------------------------------------------ apoio de IA (ai.js) */
+.hud-ai { font: 600 12px var(--font-ui); padding: 5px 11px; border-radius: 8px; border: 1px solid var(--accent); color: var(--accent-text, var(--accent)); background: transparent; cursor: pointer; }
+.hud-ai:hover, body.ai-open .hud-ai { background: var(--accent-soft); }
+.ai-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 100vw); background: var(--surface); border-left: 1px solid var(--border); display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; z-index: 45; box-shadow: -16px 0 40px rgba(0, 0, 0, .35); }
+.ai-panel[hidden] { display: none; }
+.ai-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--border); }
+.ai-head .spacer { flex: 1; }
+.ai-prov { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.ai-prov button { background: transparent; border: 0; color: var(--muted); padding: 4px 11px; font: 500 12px var(--font-ui); cursor: pointer; }
+.ai-prov button.on { background: var(--accent-soft); color: var(--text); }
+.ai-prov button:disabled { opacity: .4; cursor: not-allowed; }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 14px; border-bottom: 1px solid var(--border); }
+.ai-actions:empty { display: none; }
+.ai-actions .chip { cursor: pointer; }
+.ai-thread { overflow: auto; padding: 12px 14px; display: grid; gap: 10px; align-content: start; }
+.ai-msg.user { justify-self: end; background: var(--accent-soft); padding: 8px 11px; border-radius: 10px; max-width: 92%; font-size: 13px; }
+.ai-msg.bot { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; min-width: 0; }
+.ai-msg .md { font-size: 13.5px; overflow-wrap: anywhere; }
+.ai-msg .md pre { max-width: 100%; overflow: auto; }
+.ai-meta { font-size: 11.5px; margin-top: 6px; }
+.ai-ask { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--border); align-items: end; }
+.ai-ask textarea { resize: vertical; min-height: 40px; max-height: 200px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font: 13px var(--font-ui); }
+.ai-inline { margin-top: 10px; }
+@media (min-width: 1200px) { body.ai-open #main, body.ai-open .main { margin-right: 460px; } }
+
+/* ------------------------------------------------------------------ aba AWS (aws.js) */
+.aws-analogs { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+.aws-analog { border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; }
+.aws-analog p { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+.aws-sub { font: 600 12px var(--font-ui); text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 0 0 6px; }
+.aws-module .lab-ex { display: flex; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border); color: inherit; text-decoration: none; }
+.aws-interview { margin-top: 12px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+.aws-interview .btn { margin-left: auto; }

@@ -292,7 +292,10 @@
             const result = await A.api.post('/api/quiz/answer', { qid: questions[state.index].id, choice });
             state.results[state.index] = { choice, correct: !!result.correct, answer: Number(result.answer) };
             if (result.correct) state.score += 1;
+            A.S.lastAnswer = { question_id: questions[state.index].id, choice };
             draw();
+            const next = A.$('#quiz-next', stage);
+            if (next) next.insertAdjacentHTML('beforebegin', `<button class="btn sm" data-ai-task="quiz.explain" data-ai-title="Explicar com IA" data-ai-payload='${A.esc(JSON.stringify(A.S.lastAnswer))}'>${A.icon('study')} Explicar com IA</button>`);
           } catch (error) {
             state.busy = false;
             buttons.forEach((button) => { button.disabled = false; });
@@ -474,6 +477,7 @@
         };
         try {
           const table = await A.api.get(`/api/table/${encodeURIComponent(name)}?limit=50`);
+          A.S.lastTable = { table: name, sample: { columns: table.columns, rows: table.rows.slice(0, 5), row_count: table.row_count } };
           if (token !== drawToken || location.hash !== routeHash) return;
           const sample = A.$('.data-sample', A.V);
           if (sample) sample.innerHTML = A.renderTable(table, { maxHeight: '520px' });
@@ -495,6 +499,7 @@
         const data = await A.api.get('/api/sparklab');
         const modules = data.modules || [];
         const next = data.next;
+        A.S.sparklabModule = next?.module || data.modules?.[0]?.id;
         const warning = data.jupyter ? '' : `<section class="panel" style="border-color:var(--border);background:var(--accent-soft)"><div class="eyebrow">JupyterLab desligado</div><h2>Inicie o ambiente do Spark Lab</h2><p class="lead">O notebook track precisa do JupyterLab na porta 8888. O comando abaixo inicia o JupyterLab e este app.</p><pre class="out">powershell -ExecutionPolicy Bypass -File .\\start.ps1</pre></section>`;
         renderPage(`<div><div class="eyebrow">Trilha de notebooks · Spark</div><h1>Spark Lab</h1><p class="lead">Esta é a trilha de notebooks do Spark Lab anterior: use o JupyterLab para estudar e resolva os exercícios autocorrigidos com <code>check()</code>.</p></div>${warning}
           <div class="stack">${modules.map((module) => `<section class="panel module ${next?.module === module.id ? 'is-next' : ''}">
@@ -625,6 +630,15 @@
     }).join('')}</div></section>`;
   }
 
+  /* Assuntos (tags) com menor taxa de acerto, com exercicios e guia para atacar cada um. */
+  function weakTopicsHtml(topics) {
+    if (!topics.length) return '<div class="empty">Ainda sem dados: aparecem aqui os assuntos em que você mais erra (a partir de 2 tentativas).</div>';
+    return `<div style="display:grid;gap:10px">${topics.map((t) => `<div class="row" style="justify-content:space-between;align-items:flex-start;padding:8px 0;border-bottom:1px solid var(--border)">
+      <div><b>${A.esc(t.tag)}</b><div class="dim" style="font-size:12px">${t.solved}/${t.attempted} resolvidos · ${t.attempts} tentativas${t.guide ? ` · <a href="#/guide/${encodeURIComponent(t.guide.id)}">${A.esc(t.guide.title)}</a>` : ''}</div>
+      <div class="row" style="margin-top:6px">${t.exercises.map((id) => `<a class="chip" href="#/ex/${encodeURIComponent(id)}">${A.esc(A.exIndex(id)?.title || id)}</a>`).join('')}</div></div>
+      <b class="tnum" style="color:${t.accuracy < 0.5 ? 'var(--bad)' : 'var(--medium)'}">${Math.round(t.accuracy * 100)}%</b></div>`).join('')}</div>`;
+  }
+
   function recentAttemptsHtml(recent) {
     if (!recent?.length) return '<div class="empty">Ainda não há tentativas registradas.</div>';
     return `<div class="recent-list">${recent.map((attempt) => `<div class="recent-item"><span class="state ${attempt.passed ? 'done' : 'tried'}" title="${attempt.passed ? 'Aprovado' : 'Não aprovado'}"></span><div class="recent-title"><a href="#/ex/${encodeURIComponent(attempt.exercise_id)}">${A.esc(attempt.title || attempt.exercise_id)}</a><div class="dim" style="font-size:12px">${A.esc(attempt.track || '')}${attempt.reason ? ` · ${A.esc(attempt.reason)}` : ''}</div></div><div class="recent-meta"><span class="${attempt.passed ? 'recent-pass' : 'recent-fail'}">${attempt.passed ? 'passou' : 'falhou'}</span><span>${A.esc(A.ago(attempt.ts))}</span><span>${A.esc(A.fmtMs(attempt.ms))}</span></div></div>`).join('')}</div>`;
@@ -657,11 +671,43 @@
           <section class="panel hud-frame"><div class="panel-head"><h2>Atividade · 26 semanas</h2><span class="dim">${Number(data.active_days || 0)} dias ativos</span></div>${heatmapHtml(data.heatmap)} </section>
           <div class="progress-track-grid">${tracks.map(progressTrackHtml).join('')}</div>
           <div class="grid-2"><section class="panel"><div class="panel-head"><h2>Quiz por deck</h2><span class="dim tnum">${quiz.correct}/${quiz.answered}</span></div>${deckRows}</section><section class="panel"><div class="panel-head"><h2>Trilhas extras</h2></div><div class="row" style="justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--border)"><span><a href="#/sparklab">Spark Lab</a></span><b class="tnum">${spark.done}/${spark.total}</b></div><div class="row" style="justify-content:space-between;padding:10px 0"><span><a href="#/datacamp">DataCamp</a></span><b class="tnum">${datacamp.done} feitos · ${datacamp.doing} fazendo · ${datacamp.total} no total</b></div>${progressBar(spark.done, spark.total, 'cyan')}</section></div>
-          <div class="grid-2"><section class="panel"><div class="panel-head"><h2>Tentativas recentes</h2><span class="dim">${(data.recent || []).length}</span></div>${recentAttemptsHtml(data.recent || [])}</section><section class="panel"><div class="panel-head"><h2>Últimos simulados</h2><a class="btn ghost sm" href="#/mocks">Abrir simulados</a></div>${mockTable}</section></div>`);
+          <div class="grid-2"><section class="panel"><div class="panel-head"><h2>Tentativas recentes</h2><span class="dim">${(data.recent || []).length}</span></div>${recentAttemptsHtml(data.recent || [])}</section><section class="panel"><div class="panel-head"><h2>Últimos simulados</h2><a class="btn ghost sm" href="#/mocks">Abrir simulados</a></div>${mockTable}</section></div>
+          <section class="panel"><div class="panel-head"><h2>Pontos fracos</h2><span class="dim">${Number(data.reviews_due || 0)} revisão(ões) pendente(s)</span></div>${weakTopicsHtml(data.weak_topics || [])}</section>
+          <section class="panel" id="storage-panel"><div class="panel-head"><h2>Seus dados</h2><span class="dim" id="storage-version"></span></div><div id="storage-body" class="dim">Carregando...</div></section>`);
+        wireStorage();
       } catch (error) {
         renderPage(errorPanel(error));
       }
     })();
+  }
+
+  /* Painel "Seus dados": onde o progresso fica, backups diarios, exportar e importar. */
+  async function wireStorage() {
+    const body = document.getElementById('storage-body');
+    if (!body) return;
+    const info = await A.api.get('/api/storage');
+    const last = info.backups[info.backups.length - 1];
+    document.getElementById('storage-version').textContent = `schema v${info.schema_version}`;
+    body.innerHTML = `<p style="margin:0 0 10px">Cada verificação (acerto ou erro, tempo e motivo), rascunho, resposta do quiz, texto, simulado e guia lido fica salvo em <code>${A.esc(info.path)}</code>, fora do git.</p>
+      <p style="margin:0 0 12px">Backup automático diário em <code>${A.esc(info.backup_dir)}</code> (últimos 14 dias). ${last ? `Último: <b>${A.esc(last)}</b>.` : 'Nenhum ainda.'}</p>
+      <div class="row"><a class="btn sm" href="/api/export" download>${A.icon('external')} Exportar progresso (JSON)</a>
+      <label class="btn ghost sm" style="cursor:pointer">Importar...<input type="file" accept="application/json,.json" id="import-file" hidden></label>
+      ${window.chrome?.webview ? '<button class="btn ghost sm" data-native-open="data">Abrir pasta dos dados</button><button class="btn ghost sm" data-native-open="backups">Abrir backups</button>' : ''}</div>`;
+    /* no app nativo (Delta.exe, WebView2) a pagina pede ao app para abrir a pasta no Explorer */
+    body.querySelectorAll('[data-native-open]').forEach((b) => b.addEventListener('click', () => window.chrome.webview.postMessage(`open:${b.dataset.nativeOpen}`)));
+    document.getElementById('import-file').addEventListener('change', async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (!confirm('Importar substitui o progresso atual por este arquivo. O banco atual vai antes para a pasta de backups. Continuar?')) return;
+      try {
+        const res = await A.api.post('/api/import', JSON.parse(await file.text()));
+        A.toast(`Progresso importado (${Object.values(res.tables).reduce((a, b) => a + b, 0)} registros).`, 'ok');
+        A.refreshBoot();
+        viewProgress();
+      } catch (error) {
+        A.toast(`Não consegui importar: ${A.esc(error.message)}`, 'err');
+      }
+    });
   }
 
   A.registerView(/^#\/quiz$/, viewQuizHome);
