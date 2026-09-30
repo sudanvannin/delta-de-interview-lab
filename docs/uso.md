@@ -62,6 +62,12 @@ seguinte, na frente dos outros.
 - SQL roda no DuckDB, Python num processo isolado, Spark num Spark 4 local de verdade.
 - Abas do enunciado: **Tabelas** (schema e amostra), **Dicas** (progressivas), **Estudo** (guias e leituras ligados ao
   exercício) e **Solução** (com a explicação "Como pensar").
+- Na aba **Estudo**, o guia abre ali mesmo, ao lado do seu código. **Página completa** leva ao guia inteiro (com os
+  exemplos para rodar), e o botão **Voltar ao exercício** no topo traz você de volta com o código como estava.
+- Autocomplete: no SQL, `alias.` lista as colunas daquela tabela, e as colunas das tabelas da consulta aparecem
+  primeiro; no PySpark, depois do ponto aparecem os métodos de DataFrame, de Column, de `spark.read`/`write`/
+  `writeStream` e de `F.`/`W.`/`T.`, e `F.col("` sugere nomes de coluna; no Python, os métodos de `str`, `list` e
+  `dict` e os de `collections`, `heapq`, `itertools` etc.
 - **EN / PT** no topo: enunciados em inglês, como na entrevista, ou traduzidos. Nomes de tabela, coluna e código
   nunca são traduzidos.
 - O botão de cronômetro marca o tempo de entrevista do exercício.
