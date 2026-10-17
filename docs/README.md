@@ -3,6 +3,7 @@
 | Documento | O que tem |
 |---|---|
 | [Como usar](uso.md) | instalação, rotina diária, atalhos, simulados, estudo, Spark Lab |
+| [Curso de Spark](curso-spark.md) | curso do zero à entrevista em 11 módulos, com analogias, código e perguntas, alinhado aos notebooks do Spark Lab |
 | [Arquitetura](arquitetura.md) | como o app funciona por dentro: servidor, motores de execução, correção, plano diário |
 | [Conteúdo e qualidade](conteudo.md) | formato do conteúdo, como adicionar exercícios e guias, validações e como o material foi produzido |
 | [Catálogo de exercícios](exercicios.md) | os 121 exercícios por trilha e os simulados *(gerado)* |
