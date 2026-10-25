@@ -23,7 +23,7 @@ from pyspark.sql import DataFrame, Window
 from pyspark.sql import functions as F
 
 from sparklab.shuffle import data
-from sparklab.shuffle.meter import Measure, best_of, described, fmt_bytes, measure, same_result, show, side_by_side
+from sparklab.shuffle.meter import Measure, best_of, described, fmt_bytes, measure, same_result, side_by_side
 
 BUCKETS = 8
 BUCKETED = data.LAB / "bucketed"
@@ -314,6 +314,10 @@ def report(r: Result, plans: bool = False) -> str:
     return "\n".join(out)
 
 
+def _arrow(before, after) -> str:
+    return "-" if before is None else f"{before} -> {after}"
+
+
 def summary(results: list[Result], markdown: bool = False) -> str:
     if markdown:
         lines = ["| # | Experimento | Shuffle antes | Shuffle depois | Exchange | Tempo antes | Tempo depois |",
@@ -321,7 +325,7 @@ def summary(results: list[Result], markdown: bool = False) -> str:
         for r in results:
             b, a = r.before, r.after
             lines.append(f"| {r.exp.num} | {r.exp.title} | {fmt_bytes(b.shuffle_write)} | "
-                         f"{fmt_bytes(a.shuffle_write)} | {show(b.exchanges)} -> {show(a.exchanges)} | "
+                         f"{fmt_bytes(a.shuffle_write)} | {_arrow(b.exchanges, a.exchanges)} | "
                          f"{b.seconds:.1f} s | {a.seconds:.1f} s |")
         return "\n".join(lines)
     lines = [f"\n{'=' * 78}", "RESUMO", f"{'#':>2}  {'experimento':<40}{'shuffle antes -> depois':>24}"
@@ -330,7 +334,7 @@ def summary(results: list[Result], markdown: bool = False) -> str:
         b, a = r.before, r.after
         lines.append(f"{r.exp.num:>2}  {r.exp.title:<40}"
                      f"{fmt_bytes(b.shuffle_write) + ' -> ' + fmt_bytes(a.shuffle_write):>24}"
-                     f"{show(b.exchanges) + ' -> ' + show(a.exchanges):>10}"
+                     f"{_arrow(b.exchanges, a.exchanges):>10}"
                      f"{f'{b.seconds:.1f}s -> {a.seconds:.1f}s':>16}")
     return "\n".join(lines)
 

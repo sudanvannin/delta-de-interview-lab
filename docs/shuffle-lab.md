@@ -55,22 +55,22 @@ Os bytes de shuffle são determinísticos (mesma base, mesmo plano); os tempos v
 
 ## Resultados
 
-Uma execução de `python -m sparklab.shuffle` numa máquina Linux de 4 núcleos e 16 GB, Spark 4.0.4, Java 21.
-Shuffle = bytes gravados pelos stages para o shuffle (comprimidos, como ficam em disco).
+Uma execução de `python -m sparklab.shuffle --repeat 2` (tempo = a melhor de 2) numa máquina Linux de 4 núcleos
+e 16 GB, Spark 4.0.4, Java 21. Shuffle = bytes gravados pelos stages para o shuffle (comprimidos, como ficam em disco).
 
 | # | Experimento | Shuffle antes | Shuffle depois | Exchange | Tempo antes | Tempo depois |
 |---|---|---:|---:|:---:|---:|---:|
-| 1 | Broadcast join | 47.8 MB | 1.5 KB | 3 -> 1 | 6.8 s | 2.1 s |
-| 2 | Bucketing | 106.8 MB | 0 B | 2 -> 0 | 5.8 s | 2.8 s |
-| 3 | Agregar antes do join | 58.0 MB | 13.3 MB | 3 -> 3 | 3.6 s | 2.9 s |
-| 4 | Agregação que combina no mapa | 13.8 MB | 321.9 KB | 1 -> 1 | 3.2 s | 0.6 s |
-| 5 | RDD: reduceByKey x groupByKey | 2.6 MB | 61.1 KB | - | 8.2 s | 4.1 s |
-| 6 | count distinct exato x aproximado | 49.2 MB | 6.8 MB | 2 -> 1 | 4.3 s | 1.8 s |
-| 7 | Uma passada só: agregação condicional | 33.2 MB | 22.8 MB | 4 -> 1 | 6.7 s | 3.8 s |
-| 8 | Reaproveitar o particionamento | 424.5 MB | 216.1 MB | 3 -> 2 | 14.9 s | 10.0 s |
-| 9 | ID sequencial sem janela global | 207.5 MB | 0 B | 1 -> 0 | 20.6 s | 2.8 s |
-| 10 | Ordenar só dentro da partição | 207.8 MB | 0 B | 1 -> 0 | 9.0 s | 2.5 s |
-| 11 | Menos arquivos: coalesce x repartition | 213.0 MB | 0 B | 1 -> 0 | 6.3 s | 1.7 s |
+| 1 | Broadcast join | 47.8 MB | 1.5 KB | 3 -> 1 | 3.1 s | 1.1 s |
+| 2 | Bucketing | 106.8 MB | 0 B | 2 -> 0 | 3.7 s | 1.8 s |
+| 3 | Agregar antes do join | 58.0 MB | 13.3 MB | 3 -> 3 | 2.4 s | 2.2 s |
+| 4 | Agregação que combina no mapa | 13.8 MB | 321.9 KB | 1 -> 1 | 1.8 s | 0.4 s |
+| 5 | RDD: reduceByKey x groupByKey | 2.6 MB | 61.1 KB | - | 4.6 s | 3.3 s |
+| 6 | count distinct exato x aproximado | 49.2 MB | 6.8 MB | 2 -> 1 | 3.7 s | 1.0 s |
+| 7 | Uma passada só: agregação condicional | 33.2 MB | 22.8 MB | 4 -> 1 | 4.6 s | 2.6 s |
+| 8 | Reaproveitar o particionamento | 424.5 MB | 216.1 MB | 3 -> 2 | 11.8 s | 8.1 s |
+| 9 | ID sequencial sem janela global | 207.5 MB | 0 B | 1 -> 0 | 17.9 s | 1.1 s |
+| 10 | Ordenar só dentro da partição | 207.8 MB | 0 B | 1 -> 0 | 5.1 s | 2.1 s |
+| 11 | Menos arquivos: coalesce x repartition | 213.0 MB | 0 B | 1 -> 0 | 5.4 s | 1.5 s |
 
 Como ler: no 3 o número de `Exchange` não muda, mas o que atravessa cai 77%; no 7 os bytes caem pouco, mas são 4
 leituras e 4 shuffles a menos (e nenhum join); o 5 é RDD, sem plano SQL. Em todos, o resultado do "depois" foi
