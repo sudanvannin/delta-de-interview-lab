@@ -166,3 +166,25 @@ modules:
       - {source: Databricks, title: "Expectations (qualidade de dados em pipelines)", url: "https://docs.databricks.com/aws/en/dlt/expectations"}
       - {source: Delta, title: "Table deletes, updates, and merges", url: "https://docs.delta.io/latest/delta-update.html"}
       - {source: Spark, title: "Submitting Applications (spark-submit)", url: "https://spark.apache.org/docs/4.0.4/submitting-applications.html"}
+
+  - id: m08
+    title: Laboratorio de shuffle
+    notebook: notebooks/08_shuffle_lab.ipynb
+    summary: Medir quanto uma query shuffla e evitar ou encolher o shuffle em 11 experimentos antes x depois, numa base de 5 milhoes de pedidos.
+    topics: [shuffle, Exchange, broadcast join, bucketing, agregacao parcial, reuso de particionamento, approx_count_distinct, coalesce, REST API da UI]
+    exercises:
+      - {id: m08.ex1, title: Agregar antes do join, level: 2}
+      - {id: m08.ex2, title: Metricas numa passada so, level: 2}
+      - {id: m08.ex3, title: Um shuffle so para janela e join, level: 3}
+    references:
+      - {source: Spark, title: "RDD Programming Guide: Shuffle operations", url: "https://spark.apache.org/docs/4.0.4/rdd-programming-guide.html#shuffle-operations"}
+      - {source: Spark, title: "Performance Tuning (AQE, broadcast, particoes)", url: "https://spark.apache.org/docs/4.0.4/sql-performance-tuning.html"}
+      - {source: Spark, title: "Hints (BROADCAST, MERGE, REPARTITION...)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-qry-select-hints.html"}
+      - {source: Spark, title: "CREATE TABLE ... CLUSTERED BY (bucketing)", url: "https://spark.apache.org/docs/4.0.4/sql-ref-syntax-ddl-create-table-datasource.html"}
+      - {source: Spark, title: "DataFrameWriter.bucketBy", url: "https://spark.apache.org/docs/4.0.4/api/python/reference/pyspark.sql/api/pyspark.sql.DataFrameWriter.bucketBy.html"}
+      - {source: Spark, title: "approx_count_distinct", url: "https://spark.apache.org/docs/4.0.4/api/python/reference/pyspark.sql/api/pyspark.sql.functions.approx_count_distinct.html"}
+      - {source: Spark, title: "Web UI (Stages, SQL / DataFrame)", url: "https://spark.apache.org/docs/4.0.4/web-ui.html"}
+      - {source: Spark, title: "Monitoring: REST API (de onde o medidor tira os numeros)", url: "https://spark.apache.org/docs/4.0.4/monitoring.html#rest-api"}
+      - {source: Databricks, title: "Diagnosticar problemas com a Spark UI (skew, spill, shuffle)", url: "https://docs.databricks.com/aws/en/optimizations/spark-ui-guide/"}
+      - {source: Databricks, title: "Adaptive query execution", url: "https://docs.databricks.com/aws/en/optimizations/aqe"}
+      - {source: Databricks, title: "Liquid clustering (layout de arquivos no lugar do bucketing)", url: "https://docs.databricks.com/aws/en/delta/clustering"}

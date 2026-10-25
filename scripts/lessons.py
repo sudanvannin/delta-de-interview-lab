@@ -1725,3 +1725,418 @@ A silver junta as tres fontes e deixa tudo com o tipo e o nome certos. Antes de 
            "Confira contagens apos cada join; defina a granularidade antes de escrever.",
            "Tudo em Delta: da para reprocessar, auditar e voltar no tempo."),
 ]
+
+# =====================================================================================  08
+LESSONS["08_shuffle_lab"] = [
+    (M, """# 08 - Laboratorio de shuffle: medir e evitar
+
+**Ao final deste notebook voce vai saber:**
+- o que e um shuffle, por que ele custa caro e onde ele aparece (`Exchange` no plano, *Shuffle Write* na Spark UI);
+- **medir** quanto uma query shuffla, em bytes, em vez de adivinhar;
+- os 4 jeitos de evitar ou encolher um shuffle - e reconhecer quando o Spark ja faz isso sozinho.
+
+**Tempo estimado:** 90 min | **Pre-requisitos:** modulos 03 e 04.
+
+O notebook e uma sequencia de **experimentos**: a mesma pergunta respondida de dois jeitos (**antes x depois**),
+medidos e conferidos (os dois tem que dar o mesmo resultado). Em tres deles quem escreve o "depois" e voce.
+
+| principio | experimentos |
+|---|---|
+| **A. Nao mova o lado grande** | 1 broadcast join, 2 bucketing |
+| **B. Mova menos dados** | 3 agregar antes do join, 4 agregacao que combina no mapa, 5 `reduceByKey`, 6 distinct aproximado |
+| **C. Faca um shuffle so** | 7 agregacao condicional, 8 reaproveitar o particionamento |
+| **D. Nao peca um shuffle a toa** | 9 id sem janela global, 10 `sortWithinPartitions`, 11 `coalesce` |
+
+> **So quer ver os numeros?** No terminal, na pasta do projeto: `python -m sparklab.shuffle` roda os 11 experimentos
+> e imprime um resumo (`--plans` mostra os planos, `--only 1,8` escolhe experimentos)."""),
+    (C, """@setup
+from sparklab.shuffle.experiments import lab_session, tables, write_bucketed
+from sparklab.shuffle.meter import measure, compare, count_exchanges
+
+spark = lab_session()  # a mesma sessao, com o broadcast automatico desligado (veja abaixo)
+t = tables(spark)      # na primeira vez gera a base em data/shuffle_lab (~1 min)
+orders, customers, products = t.orders, t.customers, t.products
+print(f"orders={orders.count():,}  customers={customers.count():,}  products={products.count():,}")"""),
+
+    (M, """## A base
+Um e-commerce gerado pelo proprio Spark (`sparklab/shuffle/data.py`): deterministico (sempre os mesmos dados) e
+sem download.
+
+| tabela | linhas | papel |
+|---|---|---|
+| `orders` | 5 milhoes | fato: 1 linha por pedido (`customer_id`, `product_id`, `order_ts`, `status`, `channel`, `amount`...) |
+| `customers` | 200 mil | dimensao "grande" (`state`, `city`, `segment`...) |
+| `products` | 5 mil | dimensao pequena (`category`, `brand`, `price`) |
+
+Por padrao o Spark faz broadcast sozinho de tabelas com menos de 10 MB (`spark.sql.autoBroadcastJoinThreshold`) - e
+`customers` cabe nisso aqui. **No laboratorio esse automatico esta desligado** (`lab_session()`), para simular o
+mundo real em que a dimensao de clientes tem 100 milhoes de linhas, e para que **voce** decida quando usar broadcast.
+
+Quer mais dados? `tables(spark, n_orders=20_000_000)` (ou `python -m sparklab.shuffle.data --orders 20000000`)."""),
+
+    (M, f"""## O que e um shuffle (e por que doi)
+Transformacoes **estreitas** (`select`, `filter`, `withColumn`, `union`, `coalesce`) trabalham em cada particao
+sozinha. Transformacoes **largas** (`groupBy`, `join`, `distinct`, `orderBy`, window, `repartition`) precisam juntar
+linhas com a mesma chave que estao espalhadas por varias particoes. Isso e o **shuffle**:
+
+```
+ stage 1 (map)                                    stage 2 (reduce)
+ particao 0 --\\                              /--> task 0: linhas com hash(chave) % 8 == 0
+ particao 1 ---+--> arquivos de shuffle -----+---> task 1: linhas com hash(chave) % 8 == 1
+ particao 2 --/    (disco local, por destino) \\--> ...
+```
+
+O preco de cada linha que atravessa: **serializar**, **gravar em disco** (*shuffle write*), **ler pela rede** na task
+do outro lado (*shuffle read*) e desserializar. E o shuffle e uma **barreira**: o stage 2 so comeca quando o stage 1
+inteiro termina. E nele que aparecem os problemas classicos: spill, skew, tasks lentas, falta de memoria.
+
+No plano fisico, **shuffle = `Exchange`**:
+
+| no plano | o que e |
+|---|---|
+| `Exchange hashpartitioning(k, 8)` | shuffle por hash de `k` em 8 particoes (groupBy, join, window, `repartition(k)`) |
+| `Exchange rangepartitioning(k ...)` | shuffle por faixas de valores (`orderBy`) |
+| `Exchange SinglePartition` | tudo para **uma** particao (window sem `partitionBy`) |
+| `Exchange RoundRobinPartitioning(n)` | `repartition(n)` sem coluna |
+| `BroadcastExchange` | **nao** e shuffle: o lado pequeno e copiado inteiro para cada executor |
+| `ReusedExchange` | um shuffle ja feito na mesma query, reaproveitado |
+
+{leia(("Spark: Shuffle operations", f"{SPARK}/rdd-programming-guide.html#shuffle-operations"),
+      ("Databricks: diagnosticar com a Spark UI", f"{DBX}/optimizations/spark-ui-guide/"))}"""),
+
+    (M, """## O mapa: o que causa shuffle
+`count_exchanges(df)` conta os `Exchange` do plano **sem executar** a query. Antes de rodar, tente adivinhar cada linha:"""),
+    (C, """por_cliente = Window.partitionBy("customer_id").orderBy("order_ts")
+ops = {
+    "select + filter + withColumn": orders.select("order_id", "amount").filter("amount > 100")
+                                          .withColumn("x", F.col("amount") * 2),
+    "union": orders.union(orders),
+    "coalesce(4)": orders.coalesce(4),
+    "groupBy": orders.groupBy("status").count(),
+    "distinct": orders.select("customer_id").distinct(),
+    "join (sort-merge)": orders.join(customers, "customer_id"),
+    "join (broadcast)": orders.join(F.broadcast(products), "product_id"),
+    "orderBy": orders.orderBy("order_ts"),
+    "sortWithinPartitions": orders.sortWithinPartitions("order_ts"),
+    "window com partitionBy": orders.withColumn("r", F.row_number().over(por_cliente)),
+    "repartition(8)": orders.repartition(8),
+    "join + groupBy pela MESMA chave": orders.join(customers, "customer_id").groupBy("customer_id").agg(F.sum("amount")),
+    "join + groupBy por OUTRA chave": orders.join(customers, "customer_id").groupBy("state").agg(F.sum("amount")),
+}
+for nome, df in ops.items():
+    print(f"{nome:<34} {count_exchanges(df)}")"""),
+    (M, """Repare nas duas ultimas linhas: depois do join por `customer_id` os dados **ja estao** particionados por
+`customer_id`, entao o `groupBy("customer_id")` nao precisa de outro shuffle. Por `state`, precisa. Essa ideia
+(o Spark reaproveita o particionamento que ja existe) volta no experimento 8."""),
+
+    (M, f"""## Como medir
+O plano diz **quantos** shuffles ha; nao diz **quanto** cada um move. Para isso, `measure(df, "nome")`:
+
+1. executa a query inteira com `df.write.format("noop")` - roda o plano todo, mas nao grava nada e nao traz linhas
+   para o Python (um `count()` mediria outra coisa: o Spark poda as colunas que o count nao usa);
+2. le as metricas da **API REST da Spark UI** (`/api/v1/applications/.../stages`): o *shuffle write* de cada stage
+   e o plano final, depois do AQE.
+
+`compare(antes, depois, keys=[...])` mede as duas versoes, mostra lado a lado e confere se o resultado e o mesmo.
+Cada query aparece com o nome do experimento nas abas **Jobs** e **SQL / DataFrame** da UI: abra
+http://localhost:4040 e confira os mesmos numeros la.
+
+> Os **bytes** de shuffle sao deterministicos (mesma base, mesmo plano). Os **tempos** variam com a maquina e com o
+> aquecimento da JVM - rode de novo se algo parecer estranho.
+
+{leia(("Spark: REST API da UI", f"{SPARK}/monitoring.html#rest-api"), ("Spark: Web UI", f"{SPARK}/web-ui.html"))}"""),
+    (C, """m = measure(orders.groupBy("status").agg(F.sum("amount")), "aquecimento")
+print(m)
+print(m.plan)"""),
+
+    # ------------------------------------------------------------------ A
+    (M, f"""## A. Nao mova o lado grande
+### Experimento 1 - Broadcast join
+**Pergunta:** receita por categoria (`orders` x `products`).
+
+```
+SORT-MERGE JOIN                                   BROADCAST HASH JOIN
+ orders (5 mi) ---shuffle---\\                      products (5 mil) --copia inteira--> cada executor
+                             >-- ordena e junta    orders: cada particao junta no lugar, SEM shuffle
+ products -------shuffle----/
+```
+Com o broadcast automatico desligado, o Spark faz sort-merge: shuffla os **dois** lados. Com `F.broadcast(products)`
+o lado grande nao se mexe. Sobra so o shuffle do `groupBy("category")`, minusculo porque ja vai pre-agregado.
+
+{leia(("Spark: Join Strategy Hints", f"{SPARK}/sql-ref-syntax-qry-select-hints.html"))}"""),
+    (C, """def receita_por_categoria(prods):
+    return (orders.join(prods, "product_id")
+            .groupBy("category").agg(F.round(F.sum("amount"), 2).alias("receita")))
+
+antes = receita_por_categoria(products)
+depois = receita_por_categoria(F.broadcast(products))
+compare(antes, depois, keys=["category"], label="1. broadcast", show_plans=True);"""),
+    (M, """**Quando usar:** o lado pequeno cabe com folga na memoria de cada executor (e do driver, que monta o broadcast):
+dimensoes de milhares a alguns milhoes de linhas, depois de filtrar e selecionar so as colunas usadas.
+**Cuidado:** broadcast de algo grande derruba o job (OOM) - por isso o Spark so faz sozinho abaixo de 10 MB."""),
+
+    (M, f"""### Experimento 2 - Bucketing: pagar o shuffle uma vez, na escrita
+**Pergunta:** pedidos enriquecidos com estado e segmento do cliente (`orders` x `customers`, as duas "grandes").
+
+Broadcast nao serve quando os dois lados sao grandes. Mas se a mesma juncao roda **todo dia**, da para pagar o shuffle
+**uma vez**: gravar as duas tabelas com `bucketBy(8, "customer_id")`. Os arquivos ficam divididos pelo mesmo hash que
+o join usaria, e o Spark le o bucket *i* de cada lado na mesma task - sem `Exchange`.
+
+O `repartition(8, "customer_id")` antes do `bucketBy` (dentro de `write_bucketed`) faz cada bucket virar **um**
+arquivo; sem ele, cada task gravaria um arquivo por bucket.
+
+{leia(("PySpark: DataFrameWriter.bucketBy", f"{PYAPI}/reference/pyspark.sql/api/pyspark.sql.DataFrameWriter.bucketBy.html"),
+      ("Spark: CREATE TABLE ... CLUSTERED BY", f"{SPARK}/sql-ref-syntax-ddl-create-table-datasource.html"))}"""),
+    (C, """# preparo, uma vez: grava as duas tabelas com 8 buckets por customer_id (este E o shuffle que voce paga)
+print(measure(lambda: write_bucketed(spark, orders, "orders"), "bucketing - gravar orders"))
+print(measure(lambda: write_bucketed(spark, customers, "customers"), "bucketing - gravar customers"))
+spark.sql("DESCRIBE EXTENDED lab_orders_bucketed").filter("col_name in ('Num Buckets', 'Bucket Columns')").show()"""),
+    (C, """cols = ["order_id", "customer_id", "order_ts", "amount", "state", "segment"]
+antes = orders.join(customers, "customer_id").select(cols)
+depois = spark.table("lab_orders_bucketed").join(spark.table("lab_customers_bucketed"), "customer_id").select(cols)
+compare(antes, depois, keys=["order_id"], label="2. bucketing", show_plans=True);"""),
+    (M, """Os `Exchange` sumiram; os `Sort` continuam (por padrao o Spark nao confia na ordem dos arquivos de um bucket).
+
+**Na vida real:** bucketing vale para tabelas grandes juntadas sempre pela mesma chave, com o **mesmo numero de
+buckets** dos dois lados. Delta Lake nao tem bucketing: no lakehouse, organizar os arquivos (*liquid clustering*,
+Z-order) serve para **ler menos**; no Iceberg existe o *storage-partitioned join*, a mesma ideia do bucketing."""),
+
+    # ------------------------------------------------------------------ B
+    (M, """## B. Mova menos dados
+Se o shuffle e inevitavel, o objetivo passa a ser **diminuir o que atravessa**: menos linhas, menos colunas,
+valores ja combinados.
+
+### Experimento 3 - Agregar antes do join (exercicio)
+**Pergunta:** receita por estado do cliente. A versao ingenua junta os 5 milhoes de pedidos com os clientes e so
+depois agrega - os 5 milhoes atravessam o shuffle do join:"""),
+    (C, """ingenua = (orders.join(customers, "customer_id")
+           .groupBy("state").agg(F.round(F.sum("amount"), 2).alias("receita")))
+print(measure(ingenua, "3. agregar antes do join - ingenua"))"""),
+    *ex("m08.ex1", "Agregar antes do join",
+        "Calcule a mesma `receita` (soma de `amount`, 2 casas) por `state` shufflando **no maximo a metade** dos "
+        "bytes da versao ingenua. Colunas: `state`, `receita`.",
+        "resposta = None  # TODO",
+        steps=["Cada cliente tem ~25 pedidos. Somando por cliente **antes** do join, o lado de orders encolhe de "
+               "5 milhoes para 200 mil linhas.",
+               "`por_cliente = orders.groupBy('customer_id').agg(F.sum('amount').alias('receita'))`.",
+               "Junte `por_cliente` com `customers` e agregue por `state`: "
+               "`.groupBy('state').agg(F.round(F.sum('receita'), 2).alias('receita'))`.",
+               "Rode o `compare` da proxima celula para ver a diferenca."]),
+    (C, """compare(ingenua, resposta, keys=["state"], label="3. agregar antes do join", show_plans=True);"""),
+    (M, """Repare no plano: o `groupBy("customer_id")` ja deixa os dados particionados por `customer_id`, entao o join **nao**
+shuffla esse lado de novo. E por que o shuffle nao tem exatamente 200 mil linhas? Cada particao manda **no maximo
+uma linha por cliente** (agregacao parcial); a soma final de cada cliente acontece do outro lado. E o assunto do
+proximo experimento."""),
+
+    (M, f"""### Experimento 4 - Agregacao que combina no mapa
+**Pergunta:** receita por produto.
+
+Todo `groupBy` vira **duas** agregacoes no plano: `HashAggregate (partial)` -> `Exchange` -> `HashAggregate (final)`.
+Funcoes que **combinam** valores parciais (`sum`, `count`, `min`, `max`, `avg`) reduzem cada particao a uma linha por
+chave **antes** do shuffle. `collect_list`, `collect_set` (e UDAFs que guardam tudo) nao reduzem nada: todos os valores
+precisam ir para o outro lado.
+
+{leia(("Spark: GROUP BY", f"{SPARK}/sql-ref-syntax-qry-select-groupby.html"))}"""),
+    (C, """antes = orders.groupBy("product_id").agg(
+    F.round(F.aggregate(F.collect_list("amount"), F.lit(0.0), lambda acc, x: acc + x), 2).alias("receita"))
+depois = orders.groupBy("product_id").agg(F.round(F.sum("amount"), 2).alias("receita"))
+compare(antes, depois, keys=["product_id"], label="4. combina no mapa");"""),
+
+    (M, """### Experimento 5 - RDD: `reduceByKey` x `groupByKey`
+O classico de entrevista e o mesmo mecanismo do experimento 4, na API de RDD: `groupByKey` manda cada par
+`(chave, valor)` para o shuffle; `reduceByKey` soma dentro de cada particao primeiro (*map-side combine*).
+RDD em Python processa linha a linha (lento), entao usamos so o primeiro milhao de pedidos."""),
+    (C, """import operator
+pares = orders.filter("order_id <= 1000000").select("product_id", "amount").rdd.map(tuple)
+
+a = measure(lambda: pares.groupByKey().mapValues(sum).collectAsMap(), "5. groupByKey")
+b = measure(lambda: pares.reduceByKey(operator.add).collectAsMap(), "5. reduceByKey")
+print(a)
+print(b)
+print("mesmo resultado:", all(abs(a.result[k] - b.result[k]) < 0.01 for k in a.result))"""),
+    (M, """> No DataFrame voce raramente precisa pensar nisso: `groupBy().agg(F.sum(...))` ja faz o *combine*. Em RDD, prefira
+> `reduceByKey` / `aggregateByKey` a `groupByKey`."""),
+
+    (M, f"""### Experimento 6 - `count distinct` exato x aproximado
+**Pergunta:** quantos clientes distintos compraram cada produto?
+
+O distinct exato precisa de **2 shuffles**: primeiro por `(product_id, customer_id)` para deduplicar os pares, depois
+por `product_id` para contar. O `approx_count_distinct` (HyperLogLog++) resume cada grupo num *sketch* de poucas
+centenas de bytes antes do shuffle: 1 shuffle so, pequeno, em troca de um erro controlado (`rsd`, padrao 5%).
+
+{leia(("PySpark: approx_count_distinct",
+       f"{PYAPI}/reference/pyspark.sql/api/pyspark.sql.functions.approx_count_distinct.html"))}"""),
+    (C, """exato = orders.groupBy("product_id").agg(F.count_distinct("customer_id").alias("clientes"))
+aprox = orders.groupBy("product_id").agg(F.approx_count_distinct("customer_id").alias("clientes"))
+compare(exato, aprox, label="6. distinct aproximado")
+
+erro = (exato.withColumnRenamed("clientes", "exato")
+        .join(aprox.withColumnRenamed("clientes", "aprox"), "product_id")
+        .select((F.abs(F.col("aprox") - F.col("exato")) / F.col("exato")).alias("erro")))
+erro.agg(F.round(100 * F.avg("erro"), 1).alias("erro_medio_%"), F.round(100 * F.max("erro"), 1).alias("erro_max_%")).show()"""),
+    (M, """**Quando usar:** dashboards, monitoramento, exploracao - onde alguns % de erro nao mudam a decisao. Para
+faturamento, nao. Pergunta comum de entrevista: "como contar usuarios unicos por dia em 1 bilhao de eventos?"
+(resposta: HyperLogLog, que ainda permite somar os sketches de varios dias)."""),
+
+    # ------------------------------------------------------------------ C
+    (M, """## C. Faca um shuffle so
+### Experimento 7 - Uma passada so: agregacao condicional (exercicio)
+**Pergunta:** para cada cliente: ultima compra, receita (sem os cancelados), quantos pedidos cancelados e quantos
+pedidos no app. A versao abaixo e o jeito "um DataFrame por metrica": 4 leituras de `orders`, 4 shuffles, 3 joins."""),
+    (C, """receita = (orders.filter(F.col("status") != "canceled").groupBy("customer_id")
+           .agg(F.round(F.sum("amount"), 2).alias("receita")))
+cancelados = orders.filter(F.col("status") == "canceled").groupBy("customer_id").agg(F.count("*").alias("cancelados"))
+app = orders.filter(F.col("channel") == "app").groupBy("customer_id").agg(F.count("*").alias("pedidos_app"))
+ultima = orders.groupBy("customer_id").agg(F.max("order_ts").alias("ultima_compra"))
+
+separadas = (ultima.join(receita, "customer_id", "left")
+             .join(cancelados, "customer_id", "left")
+             .join(app, "customer_id", "left")
+             .fillna(0, subset=["cancelados", "pedidos_app"]))
+print(count_exchanges(separadas))"""),
+    *ex("m08.ex2", "Metricas numa passada so",
+        "Calcule as mesmas 4 metricas por `customer_id` com **um unico `Exchange`** no plano. Colunas: "
+        "`customer_id`, `ultima_compra`, `receita` (2 casas), `cancelados`, `pedidos_app`.",
+        "resposta = None  # TODO",
+        steps=["Um so `orders.groupBy('customer_id').agg(...)` com as 4 metricas dentro.",
+               "Receita sem cancelados: `F.sum(F.when(F.col('status') != 'canceled', F.col('amount')))` - o `when` "
+               "sem `otherwise` vira nulo, e `sum` ignora nulos.",
+               "Contagens condicionais: `F.count_if(F.col('status') == 'canceled')`.",
+               "Confira com `count_exchanges(resposta)` e depois rode o `compare` da proxima celula."]),
+    (C, """compare(separadas, resposta, keys=["customer_id"], label="7. uma passada so");"""),
+    (M, """Os joins da versao separada nem custaram shuffle extra (cada agregacao ja sai particionada por `customer_id`), mas
+foram 4 leituras, 4 shuffles e 3 sort-merge joins com `Sort`. Esse padrao (`sum(when(...))`, `count_if`, o
+"pivot manual") e um dos mais pedidos em entrevistas de SQL."""),
+
+    (M, """### Experimento 8 - Reaproveitar o particionamento (exercicio)
+Cada operador largo **exige** uma distribuicao dos dados; o Spark so insere um `Exchange` quando a distribuicao atual
+**nao** satisfaz a exigencia (regra *EnsureRequirements*):
+
+| operador | exige | e satisfeito por |
+|---|---|---|
+| `groupBy(a, b)` / window `partitionBy(a, b)` | linhas com o mesmo (a, b) juntas | hash(a, b), **hash(a)** ou hash(b) |
+| sort-merge join por `a` | os dois lados com hash(a) e o mesmo numero de particoes | so hash(a) |
+
+Ou seja: particionar por **menos** colunas satisfaz um agrupamento por **mais** colunas (todas as linhas de um
+cliente, de qualquer canal, estao na mesma particao). O contrario nao.
+
+**Pergunta:** numerar as compras de cada cliente **por canal** e juntar os dados do cliente. A janela exige
+(customer_id, channel), o join exige customer_id - e o Spark shuffla `orders` **duas vezes**:"""),
+    (C, """w = Window.partitionBy("customer_id", "channel").orderBy("order_ts", "order_id")
+lenta = orders.withColumn("n_no_canal", F.row_number().over(w)).join(customers, "customer_id")
+print(count_exchanges(lenta))
+lenta.explain()"""),
+    *ex("m08.ex3", "Um shuffle so para janela e join",
+        "Reescreva `lenta` para o plano ter **no maximo 2 `Exchange`** (orders shufflado uma vez so), sem mudar o "
+        "resultado.",
+        "resposta = None  # TODO",
+        steps=["Qual particionamento satisfaz as duas exigencias, (customer_id, channel) e customer_id? "
+               "Releia a tabela acima.",
+               "Particione orders **antes** da janela: `orders.repartition('customer_id')`.",
+               "Depois aplique a mesma janela `w` e o mesmo join.",
+               "Confira com `count_exchanges(resposta)`."]),
+    (C, """compare(lenta, resposta, keys=["order_id"], label="8. reaproveitar o particionamento");"""),
+    (M, """Esse e o unico caso deste notebook em que **acrescentar** um `repartition` diminui o shuffle: ele substitui os dois
+shuffles que o Spark faria por um so. Fora desse caso, `repartition` "por precaucao" so acrescenta shuffle - confira
+sempre no plano."""),
+
+    # ------------------------------------------------------------------ D
+    (M, f"""## D. Nao peca um shuffle a toa
+### Experimento 9 - ID sequencial sem janela global
+**Pergunta:** dar um id unico para cada pedido.
+
+`row_number()` sobre uma janela **sem `partitionBy`** manda todas as linhas para **uma** particao
+(`Exchange SinglePartition`) e ordena tudo numa task so - o Spark ate avisa no log:
+*No Partition Defined for Window operation!*
+
+`monotonically_increasing_id()` e unico **sem shuffle** (o id da particao vai nos bits altos), mas tem buracos.
+Precisa de 1..N sem buracos? `rdd.zipWithIndex()` tambem nao shuffla (roda um job a mais para contar as particoes).
+
+{leia(("PySpark: monotonically_increasing_id",
+       f"{PYAPI}/reference/pyspark.sql/api/pyspark.sql.functions.monotonically_increasing_id.html"))}"""),
+    (C, """antes = orders.withColumn("seq", F.row_number().over(Window.orderBy("order_ts", "order_id")))
+depois = orders.withColumn("seq", F.monotonically_increasing_id())
+compare(antes, depois, label="9. id sem janela global")
+depois.select("order_id", "seq").show(3)"""),
+    (M, """> **O Spark 4 ja salva um caso parecido:** "top 10 pedidos" com `row_number()` sobre janela global e
+> `filter(rn <= 10)` vira `TakeOrderedAndProject` (cada particao manda so o seu top 10). Confira com
+> `orders.withColumn("rn", F.row_number().over(Window.orderBy(F.desc("amount")))).filter("rn <= 10").explain()`."""),
+
+    (M, """### Experimento 10 - Ordenar so dentro da particao
+**Pergunta:** gravar os pedidos ordenados por data (arquivos ordenados comprimem melhor e deixam o leitor pular
+arquivos pelo min/max de cada um).
+
+`orderBy` e uma ordenacao **global**: amostra os dados (um job a mais), faz um shuffle por faixas
+(`rangepartitioning`) e ordena. Para gravar arquivos ordenados basta **cada arquivo** estar ordenado:
+`sortWithinPartitions` ordena cada particao no lugar."""),
+    (C, """antes = orders.orderBy("order_ts")
+depois = orders.sortWithinPartitions("order_ts")
+compare(antes, depois, keys=["order_id"], label="10. sortWithinPartitions");"""),
+
+    (M, """### Experimento 11 - Menos arquivos: `coalesce` x `repartition`
+**Pergunta:** juntar a saida em 2 arquivos.
+
+`repartition(n)` redistribui tudo (round-robin) com shuffle. `coalesce(n)` so junta particoes vizinhas, sem shuffle.
+**Cuidado:** o `coalesce` vale para o stage inteiro - se ha muito trabalho antes dele (joins, UDFs), esse trabalho
+todo roda em `n` tasks. Nesse caso `repartition(n)` pode sair mais rapido mesmo pagando o shuffle."""),
+    (C, """antes = orders.repartition(2)
+depois = orders.coalesce(2)
+compare(antes, depois, keys=["order_id"], label="11. coalesce");"""),
+
+    (M, f"""## O que o Spark ja faz sozinho
+Antes de "otimizar", confira no plano - muita coisa ja vem pronta:
+
+- **Filtros e colunas descem antes do shuffle** (*predicate pushdown*, *column pruning*): `join` seguido de `filter`
+  gera o mesmo plano que `filter` seguido de `join`, e so as colunas usadas atravessam o shuffle.
+- **Reuso de particionamento:** join + `groupBy` pela mesma chave, ou window + join pela mesma chave: sem `Exchange` extra.
+- **`ReusedExchange`:** a mesma subconsulta usada duas vezes na query e shufflada uma vez so.
+- **AQE** (ligado por padrao): junta particoes pequenas depois do shuffle, troca sort-merge por broadcast quando um lado
+  fica pequeno em tempo de execucao e divide particoes com skew em joins (modulo 04).
+
+{leia(("Spark: Adaptive Query Execution", f"{SPARK}/sql-performance-tuning.html#adaptive-query-execution"),
+      ("Databricks: AQE", f"{DBX}/optimizations/aqe"))}"""),
+    (C, """filtrada = orders.join(customers, "customer_id").filter("state = 'SP' and amount > 100").select("order_id", "amount")
+filtrada.explain()  # Filter e so as colunas usadas aparecem ABAIXO do Exchange de cada lado
+
+total = orders.groupBy("customer_id").agg(F.sum("amount").alias("total"))
+duas_vezes = total.join(total.withColumnRenamed("total", "total2"), "customer_id")
+m = measure(duas_vezes, "ReusedExchange")
+print(m.plan)       # o segundo lado e ReusedExchange: o groupBy e shufflado uma vez so"""),
+
+    (M, """## Checklist: antes de aceitar um shuffle
+1. **O lado pequeno cabe em broadcast?** (depois de filtrar e selecionar as colunas)
+2. **Da para agregar ou filtrar antes** do join? Selecione so as colunas necessarias.
+3. **A agregacao combina?** `sum/count/max` e sketches (`approx_count_distinct`, `percentile_approx`) sim;
+   `collect_list` nao.
+4. **Varias metricas sobre a mesma tabela?** Uma passada so, com `sum(when(...))` / `count_if`.
+5. **Varios operadores pela mesma chave?** Particione uma vez pela chave **comum** (a de menos colunas).
+6. **Precisa mesmo de ordem global, id contiguo ou repartition?** `sortWithinPartitions`,
+   `monotonically_increasing_id`, `coalesce`.
+7. **Junta sempre as mesmas tabelas grandes pela mesma chave?** Bucketing (ou o layout equivalente do seu formato).
+8. **Meca:** `Exchange` no plano, *Shuffle Write* na aba Stages. Otimizacao sem medida e palpite."""),
+    quiz(
+        ("Que operador do plano fisico indica um shuffle? `BroadcastExchange` e shuffle?",
+         "`Exchange` (hashpartitioning, rangepartitioning, SinglePartition, RoundRobinPartitioning). `BroadcastExchange` "
+         "nao e shuffle: o lado pequeno e coletado e copiado inteiro para cada executor, e o lado grande nao se mexe."),
+        ("Por que `groupBy().agg(sum)` shuffla muito menos que `groupBy().agg(collect_list)`?",
+         "`sum` combina valores parciais: cada particao manda uma linha por chave (agregacao parcial antes do "
+         "Exchange). `collect_list` precisa de todos os valores do outro lado, entao todas as linhas atravessam."),
+        ("Uma query faz `groupBy('a', 'b')` e depois uma window `partitionBy('a')`. Quantos shuffles? E com um "
+         "`repartition('a')` no comeco?",
+         "Dois: hash(a, b) nao satisfaz o agrupamento so por a. Com `repartition('a')` antes, um so: hash(a) satisfaz "
+         "(a, b) e (a). Custo: esse unico shuffle leva as linhas cheias, sem a agregacao parcial do groupBy."),
+        ("Por que `row_number()` sobre `Window.orderBy('ts')`, sem `partitionBy`, e perigoso numa tabela grande?",
+         "Todas as linhas vao para uma unica particao (`Exchange SinglePartition`) e sao ordenadas numa task so: sem "
+         "paralelismo e com risco de falta de memoria. Para id unico: `monotonically_increasing_id` ou `zipWithIndex`."),
+        ("Bucketing elimina o shuffle de um join. Qual o custo e quando compensa?",
+         "O shuffle e pago na escrita (gravar as tabelas com `bucketBy`). Compensa quando as mesmas tabelas grandes "
+         "sao juntadas ou agrupadas muitas vezes pela mesma chave, com o mesmo numero de buckets dos dois lados."),
+    ),
+    resumo("Shuffle = `Exchange` no plano = serializar, gravar em disco e ler pela rede; e uma barreira entre stages.",
+           "Meca antes de otimizar: `measure()` / aba Stages (*Shuffle Write*) e `count_exchanges()` / `explain()`.",
+           "A. Nao mova o lado grande (broadcast, bucketing). B. Mova menos (pre-agregar, agregacoes que combinam, "
+           "sketches).",
+           "C. Shuffle uma vez so (agregacao condicional, particionar pela chave comum). D. Nao peca shuffle a toa "
+           "(janela global, `orderBy`, `repartition`).",
+           "O Spark ja faz pushdown, pruning, reuso de particionamento, `ReusedExchange` e AQE: confira o plano antes."),
+]

@@ -19,7 +19,8 @@ semanas.
 | **Simulados** | Loops cronometrados por empresa, com placar. |
 | **Quiz de teoria** | 70 perguntas em 6 decks, com explicação e revisão dos erros. |
 | **Dados mockados** | 28 tabelas (~250 mil linhas) de e-commerce, rede social, corridas, hospedagem, streaming, anúncios, RH e ETL bruto, com as armadilhas de propósito. |
-| **Spark Lab** | A trilha original de notebooks Jupyter (8 módulos com correção por `check()`), integrada ao app. |
+| **Spark Lab** | A trilha original de notebooks Jupyter (9 módulos com correção por `check()`), integrada ao app. |
+| **Laboratório de shuffle** | 11 experimentos antes x depois sobre 5 milhões de pedidos, com os bytes de shuffle medidos pela API da Spark UI. |
 
 <table>
   <tr>
@@ -48,6 +49,7 @@ O Spark local liga em segundo plano (~30 s na primeira vez). Detalhes em [docs/u
 - [Como usar](docs/uso.md): rotina diária, atalhos, estudo, simulados
 - [Arquitetura](docs/arquitetura.md): servidor, motores de execução, correção e plano
 - [Conteúdo e qualidade](docs/conteudo.md): formato, validações e como o material foi produzido
+- [Laboratório de shuffle](docs/shuffle-lab.md): medir e evitar shuffle, com os resultados medidos
 - Catálogos gerados: [exercícios](docs/exercicios.md), [guias](docs/estudo.md), [biblioteca](docs/biblioteca.md),
   [quiz](docs/teoria.md), [dados](docs/dados.md)
 
@@ -63,6 +65,7 @@ studio/                 o app delta
   validate_content.py   validação de todo o conteúdo
   docs.py               gera os catálogos em docs/
 sparklab/, notebooks/   trilha de notebooks do Spark Lab
+  shuffle/              laboratório de shuffle: base, medidor e experimentos
 tests/                  testes (app e soluções do Spark Lab)
 docs/                   documentação
 ```
@@ -78,7 +81,7 @@ docs/                   documentação
 
 ## Spark Lab (trilha de notebooks)
 
-A trilha que deu origem ao projeto continua disponível no JupyterLab: 8 módulos, do setup ao projeto final medallion,
+A trilha que deu origem ao projeto continua disponível no JupyterLab: 9 módulos, do setup ao laboratório de shuffle,
 com exercícios corrigidos no notebook (`check("m03.ex2", resposta)`, `hint(...)`, `solution(...)`).
 
 | # | Módulo | Exercícios |
@@ -91,6 +94,7 @@ com exercícios corrigidos no notebook (`check("m03.ex2", resposta)`, `hint(...)
 | 05 | Lakehouse com Delta (MERGE, time travel, schema evolution, OPTIMIZE, SCD2) | 5 |
 | 06 | Structured Streaming (janelas, watermark, foreachBatch) | 3 |
 | 07 | Projeto final: medallion bronze/silver/gold | 3 |
+| 08 | Laboratório de shuffle (medir e evitar: broadcast, bucketing, pré-agregação, reuso de particionamento) | 3 |
 
 Para adicionar um exercício de notebook: escreva a solução em `sparklab/solutions/mXX.py` com
 `@exercise("mXX.exN", hint=...)`, adicione em `curriculum.yaml` e em `scripts/lessons.py` e rode `pytest tests -k mXX`.
@@ -100,5 +104,6 @@ Para adicionar um exercício de notebook: escreva a solução em `sparklab/solut
 - **`HADOOP_HOME and hadoop.home.dir are unset` ou erro ao escrever arquivos**: rode pelo `start.ps1` (ou `. .\env.ps1`).
 - **Primeira sessão do Spark demora**: o Delta baixa os jars do Maven na primeira vez (ficam em `tools/ivy`).
 - **Porta 4040 ocupada**: outra sessão Spark está aberta; a nova usa 4041.
-- **Resetar os dados**: `python -m studio.datagen --force` (delta) e `python -m sparklab.datagen` (Spark Lab).
+- **Resetar os dados**: `python -m studio.datagen --force` (delta), `python -m sparklab.datagen` (Spark Lab) e
+  `python -m sparklab.shuffle.data --force` (laboratório de shuffle).
 - **Resetar o progresso**: apague `data/studio/onsite.db`.

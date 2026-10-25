@@ -12,8 +12,10 @@ import pytest
 # progresso dos testes vai para um banco temporario, nao para o do aluno
 os.environ["SPARKLAB_PROGRESS_DB"] = os.path.join(tempfile.mkdtemp(), "progress.db")
 
-from sparklab import check as chk  # noqa: E402
 from sparklab.session import get_spark  # noqa: E402
+
+# o pacote sparklab exporta a funcao check, que esconde o modulo sparklab.check em `from sparklab import check`
+chk = importlib.import_module("sparklab.check")
 
 
 @pytest.fixture(scope="session")
@@ -54,3 +56,14 @@ def test_wrong_value_fails(spark):
     assert not chk.check("m01.ex1", 1, spark=spark)
     assert not chk.check("m04.ex1", spark.range(10), spark=spark)
     assert not chk.check("m05.ex1", "caminho/que/nao/existe", spark=spark)
+
+
+def test_m08_slow_versions_fail(spark):
+    """No laboratorio de shuffle o resultado certo nao basta: a versao que shuffla demais tem que reprovar."""
+    from sparklab.shuffle.experiments import EXPERIMENTS, tables
+    from sparklab.solutions.m08 import naive_revenue_by_state, slow_m08_ex3
+
+    separate_metrics = next(e for e in EXPERIMENTS if e.num == 7).before(tables(spark))
+    assert not chk.check("m08.ex1", naive_revenue_by_state(spark), spark=spark)
+    assert not chk.check("m08.ex2", separate_metrics, spark=spark)
+    assert not chk.check("m08.ex3", slow_m08_ex3(spark), spark=spark)
