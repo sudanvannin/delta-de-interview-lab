@@ -338,7 +338,11 @@ def quiz_answer(body: dict = Body(...)):
     q = catalog().questions.get(body.get("qid", ""))
     if not q:
         raise HTTPException(404, "pergunta nao encontrada")
-    correct = int(body.get("choice", -1)) == q["answer"]
+    try:
+        choice = int(body.get("choice", -1))
+    except (TypeError, ValueError):
+        raise HTTPException(400, "choice deve ser um numero") from None
+    correct = choice == q["answer"]
     store.record_answer(q["id"], q["deck"], correct)
     return {"correct": correct, "answer": q["answer"]}
 
@@ -593,7 +597,10 @@ def library(track: str | None = None, kind: str | None = None):
 @app.put("/api/settings")
 def settings(body: dict = Body(...)):
     if "start_date" in body:
-        date.fromisoformat(body["start_date"])
+        try:
+            date.fromisoformat(body["start_date"])
+        except (TypeError, ValueError):
+            raise HTTPException(400, "start_date deve estar no formato AAAA-MM-DD") from None
         store.set_setting("start_date", body["start_date"])
         store._write("DELETE FROM plans WHERE day = ?", (store.today(),))
     if "auto_spark" in body:
